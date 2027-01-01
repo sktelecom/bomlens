@@ -285,14 +285,12 @@ fi
 # qualifier, so the main pass reads the SBOM without them, and each distro they
 # name gets a pass of its own below (its packages and an operating-system
 # component for that distro). Snap packages with no known distro are not matched.
-SNAP_PASS_GROUPS=""; SNAP_UNCHECKED=0; SNAP_FULL=""
+SNAP_PASS_GROUPS=""; SNAP_FAILED=""; SNAP_UNCHECKED_LIST='[]'; SNAP_FULL=""
 SNAP_SEL='(((.purl // "") | test("^pkg:(rpm|deb|apk)/")) and any((.properties // [])[]?; .name == "bomlens:snap"))'
 if command -v jq >/dev/null 2>&1 && jq -e "any(.components[]?; $SNAP_SEL)" "$SBOM_TRIVY" >/dev/null 2>&1; then
     SNAP_FULL="$SBOM_TRIVY"
     SNAP_PASS_GROUPS="$(jq -r "[.components[]? | select($SNAP_SEL)
         | ((.properties // [])[] | select(.name == \"bomlens:snap-base-distro\") | .value)] | unique | .[]" "$SNAP_FULL" 2>/dev/null)"
-    SNAP_UNCHECKED="$(jq "[.components[]? | select($SNAP_SEL)
-        | select(any((.properties // [])[]?; .name == \"bomlens:snap-base-distro\") | not)] | length" "$SNAP_FULL" 2>/dev/null || echo 0)"
     trivy_nosnap="$(mktemp)"
     if jq ".components |= map(select($SNAP_SEL | not))" "$SNAP_FULL" > "$trivy_nosnap" 2>/dev/null; then
         SBOM_TRIVY="$trivy_nosnap"
@@ -463,10 +461,9 @@ if [ -n "$trivy_ok" ] && [ -n "$SNAP_FULL" ]; then
            && trivy sbom --quiet --format json --output "$snap_out" --exit-code 0 "$snap_in" 2>>"$TRIVY_ERR"; then
             snap_outs+=("$snap_out")
         else
-            SNAP_UNCHECKED=$((SNAP_UNCHECKED + $(jq "[.components[]? | select($SNAP_SEL)
-                | select(any((.properties // [])[]?; .name == \"bomlens:snap-base-distro\" and .value == \"$g\"))] | length" "$SNAP_FULL" 2>/dev/null || echo 0)))
+            SNAP_FAILED="$SNAP_FAILED $g"
             rm -f "$snap_out"
-            echo "[security] WARN: Trivy could not match the snap packages of $g; they were not checked." >&2
+            echo "[security] WARN: Trivy could not match the snap packages of $g; they are listed as not checked." >&2
         fi
         rm -f "$snap_in"
     done
@@ -480,15 +477,17 @@ if [ -n "$trivy_ok" ] && [ -n "$SNAP_FULL" ]; then
         fi
         rm -f "${snap_outs[@]}"
     fi
-    if [ "${SNAP_UNCHECKED:-0}" -gt 0 ]; then
-        tmp_sn="$(mktemp)"
-        if jq --argjson n "$SNAP_UNCHECKED" '
-            if .ScanError then . else . + {ScanError: {Engine: "Trivy", Scope: "snap-packages", NotChecked: $n,
-                Message: ("Packages inside snaps (" + ($n | tostring) + ") were not checked for vulnerabilities: the snap has no known base distro, or its distro could not be matched. The other components were.")}} end' \
-            "$JSON" > "$tmp_sn" 2>/dev/null; then mv "$tmp_sn" "$JSON"; else rm -f "$tmp_sn"; fi
-        echo "[security] WARN: ${SNAP_UNCHECKED} snap package(s) were NOT checked for vulnerabilities (no known base distro)." >&2
-    fi
-    rm -f "${trivy_nosnap:-}"
+    # The snap packages no pass matched: no known base distro, or a pass that
+    # failed. They are listed as unchecked components below, like any component
+    # no check could reach; the scan itself did not fail.
+    SNAP_UNCHECKED_LIST="$(jq -c --arg failed "$SNAP_FAILED" "
+        (\$failed | split(\" \") | map(select(. != \"\"))) as \$f
+        | [.components[]? | select($SNAP_SEL)
+            | ([(.properties // [])[]? | select(.name == \"bomlens:snap-base-distro\") | .value] | first) as \$d
+            | select(\$d == null or (\$d | IN(\$f[])))
+            | {Name: .name, Version: (.version // \"\"), PURL: (.purl // \"\"), Reason: \"snap-distro\"}]" "$SNAP_FULL" 2>/dev/null)" || SNAP_UNCHECKED_LIST='[]'
+    [ -n "$SNAP_UNCHECKED_LIST" ] || SNAP_UNCHECKED_LIST='[]'
+    [ "$SNAP_FULL" = "$SBOM_MATCH" ] || [ "$SNAP_FULL" = "$SBOM_TRIVY" ] || rm -f "$SNAP_FULL"
 fi
 
 # Ensure .Results exists even when Trivy omits it (e.g. SBOM with no components).
@@ -951,6 +950,10 @@ if { [ -z "$SCAN_ERR" ] || [ "$SCAN_SCOPE" = "os-packages" ]; } && [ -f "$SCRIPT
         | unique_by([.Name, .Version, .Reason, (if .Reason == "class-fingerprint" then .PURL else "" end)])' "$SBOM" 2>/dev/null || echo '[]')
     rm -f "$_found"
     [ -n "$UNCHECKED" ] || UNCHECKED='[]'
+    # Snap packages no pass matched (see the snap passes above).
+    if [ "$SNAP_UNCHECKED_LIST" != '[]' ]; then
+        UNCHECKED="$(echo "$UNCHECKED" | jq -c --argjson s "$SNAP_UNCHECKED_LIST" '. + $s | unique_by([.Name, .Version, .Reason, .PURL])' 2>/dev/null)" || UNCHECKED='[]'
+    fi
     tmp_u="$(mktemp)"
     if echo "$UNCHECKED" | jq --slurpfile j "$JSON" \
         '. as $u | $j[0] + {UncheckedComponents: {Count: ($u | length), Components: $u}}' \
@@ -1150,7 +1153,7 @@ fi
         echo "|-----------|---------|------|--------|"
         echo "$UNCHECKED" | jq -r --argjson max "$UNCHECKED_MAX" 'def cell: tostring | gsub("[|\n]"; " ");
             .[0:$max][] |
-            "| \(.Name | cell) | \(.Version | cell) | \(.PURL | cell) | \({"no-version": "no version", "no-identifier": "no package purl and no matched CPE", "repository-purl": "repository purl (pkg:github, ...), which Trivy does not query", "unsupported-ecosystem": "package ecosystem with no vulnerability data source (pkg:cocoapods)", "class-fingerprint": "found from class fingerprints only; versions are candidates"}[.Reason] // .Reason) |"'
+            "| \(.Name | cell) | \(.Version | cell) | \(.PURL | cell) | \({"no-version": "no version", "no-identifier": "no package purl and no matched CPE", "repository-purl": "repository purl (pkg:github, ...), which Trivy does not query", "unsupported-ecosystem": "package ecosystem with no vulnerability data source (pkg:cocoapods)", "class-fingerprint": "found from class fingerprints only; versions are candidates", "snap-distro": "package in a snap whose base distro is unknown, or could not be matched"}[.Reason] // .Reason) |"'
         if [ "$UNCHECKED_N" -gt "$UNCHECKED_MAX" ]; then
             echo ""
             echo "… and $((UNCHECKED_N - UNCHECKED_MAX)) more, listed in \`UncheckedComponents\` in \`$(basename "$JSON")\`."
@@ -1249,6 +1252,7 @@ R_REPO="$(sec_s reason_repository_purl 'repository purl (pkg:github, ...), which
 TH_INTRO="$(sec_s th_introduced 'Introduced by')"
 R_UNSUP="$(sec_s reason_unsupported_ecosystem 'package ecosystem with no vulnerability data source (pkg:cocoapods)')"
 R_FINGERPRINT="$(sec_s reason_class_fingerprint 'found from class fingerprints only; versions are candidates')"
+R_SNAP="$(sec_s reason_snap_distro 'package in a snap whose base distro is unknown, or could not be matched')"
 {
     cat <<HTMLHEAD
 <!DOCTYPE html>
@@ -1364,10 +1368,10 @@ HTMLHEAD
         fi
         echo "</div>"
         echo "<div class=\"table-scroll\"><table aria-labelledby=\"${REPORT_BOX_ID}\"><thead><tr><th>${TH_COMP}</th><th>${TH_VER}</th><th>${TH_PURL}</th><th>${TH_REASON}</th></tr></thead><tbody>"
-        echo "$UNCHECKED" | jq -r --argjson max "$UNCHECKED_MAX" --arg nv "$R_NOVER" --arg ni "$R_NOID" --arg rp "$R_REPO" --arg us "$R_UNSUP" --arg cf "$R_FINGERPRINT" '.[0:$max][] |
+        echo "$UNCHECKED" | jq -r --argjson max "$UNCHECKED_MAX" --arg nv "$R_NOVER" --arg ni "$R_NOID" --arg rp "$R_REPO" --arg us "$R_UNSUP" --arg cf "$R_FINGERPRINT" --arg sn "$R_SNAP" '.[0:$max][] |
             "<tr><td class=\"grow\">" + (.Name|tostring|@html) + "</td><td class=\"ver\">" + (.Version|tostring|@html) + "</td>" +
             "<td class=\"purl\">" + (.PURL|tostring|@html) + "</td>" +
-            "<td>" + ({"no-version": $nv, "no-identifier": $ni, "repository-purl": $rp, "unsupported-ecosystem": $us, "class-fingerprint": $cf}[.Reason] // .Reason | @html) + "</td></tr>"'
+            "<td>" + ({"no-version": $nv, "no-identifier": $ni, "repository-purl": $rp, "unsupported-ecosystem": $us, "class-fingerprint": $cf, "snap-distro": $sn}[.Reason] // .Reason | @html) + "</td></tr>"'
         echo "</tbody></table></div>"
         if [ "$UNCHECKED_N" -gt "$UNCHECKED_MAX" ]; then
             echo "<p class=\"legend\">$(sec_s unchecked_more '&hellip; and %s more, listed in <code>UncheckedComponents</code> in <code>%s</code>.' "$(report_num "$((UNCHECKED_N - UNCHECKED_MAX))")" "$JSON_FILE_HTML")</p>"

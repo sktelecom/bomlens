@@ -959,6 +959,7 @@
       "noIdentifier": "No identifier",
       "repositoryPurl": "Repository purl (not queried by Trivy)",
       "classFingerprint": "Found from class fingerprints only (candidate versions)",
+      "snapDistro": "In a snap whose base distro is unknown or could not be matched",
       "unknown": "Unknown"
     },
     "uncheckedTruncated": "Showing the first {{shown}} of {{count}}.",

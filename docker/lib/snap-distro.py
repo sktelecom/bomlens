@@ -18,9 +18,10 @@ The distro of a snap is, in this order:
   - its own os-release (etc/os-release, then usr/lib/os-release), which a base
     snap has. Ubuntu Core (ID=ubuntu-core, VERSION_ID=N) is Ubuntu N.04;
   - for an app snap, the base named in meta/snap.yaml: the os-release of an
-    installed revision of that base snap, else the name (core22 is Ubuntu 22.04).
-A snap on base "bare" or with no base (snapd) has no distro: its purls lose the
-distro qualifier. Files are read only inside the snap's own folder, which must
+    installed revision of that base snap, else the name (core22 is Ubuntu 22.04);
+  - for a snap with no base (snapd) or base "bare", the release it was built on,
+    snapcraft-os-release-id and -version-id in snap/manifest.yaml.
+A snap with none of these has no distro: its purls lose the distro qualifier. Files are read only inside the snap's own folder, which must
 lie inside the scanned root. Every revision is kept: a revision left on disk
 after a refresh is installed software with its own versions.
 
@@ -119,10 +120,32 @@ def base_of(root, snap_dir):
     return None
 
 
+def built_on(root, snap_dir):
+    """The release the snap was built on, from snap/manifest.yaml."""
+    base = inside(root, snap_dir)
+    path = os.path.realpath(os.path.join(base, "snap/manifest.yaml")) if base else ""
+    if not base or not path.startswith(base + os.sep) or not os.path.isfile(path):
+        return None
+    vals = {}
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            for line in f:
+                m = re.match(r"^snapcraft-os-release-(id|version-id):\s*['\"]?([A-Za-z0-9._-]+)['\"]?\s*$", line)
+                if m:
+                    vals[m.group(1)] = m.group(2)
+    except OSError:
+        return None
+    return normalize(vals.get("id"), vals.get("version-id"))
+
+
 def snap_distro(root, snap_dir, prefix):
     own = os_release(root, snap_dir)
     if own:
         return own
+    return from_base(root, snap_dir, prefix) or built_on(root, snap_dir)
+
+
+def from_base(root, snap_dir, prefix):
     base = base_of(root, snap_dir)
     if not base or base == "bare":
         return None

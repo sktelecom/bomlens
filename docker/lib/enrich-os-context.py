@@ -235,7 +235,7 @@ def enrich(path):
         # An SBOM with no OS packages at all (a source scan) has nothing to
         # report; one that HAS them and still matched nothing does — those
         # packages carry no distro version, so their CVEs cannot be matched.
-        unmatched = _os_pkg_tally(purls)
+        unmatched = _os_pkg_tally(root_purls)
         if unmatched:
             _set_property(doc, "bomlens:os-context-unmatched", unmatched)
             _write(path, doc)

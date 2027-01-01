@@ -41,11 +41,12 @@ mkbase() {  # mkbase <name> <rev> <N>: a base snap as Ubuntu builds it
     printf 'name: %s\ntype: base\n' "$1" > "$d/meta/snap.yaml"
     printf 'packages:\n- libc6=2.39-0ubuntu8\n- bash=5.2.21-2ubuntu4\n' > "$d/usr/share/snappy/dpkg.yaml"
 }
-mkapp() {  # mkapp <name> <rev> <base line, or empty>
+mkapp() {  # mkapp <name> <rev> <base line, or empty> [built-on release]
     local d="$R/snap/$1/$2"
     mkdir -p "$d/meta" "$d/snap"
     printf 'name: %s\nversion: 1\n%s\n' "$1" "$3" > "$d/meta/snap.yaml"
     printf 'name: %s\n' "$1" > "$d/snap/manifest.yaml"
+    [ -z "${4:-}" ] || printf "snapcraft-os-release-id: ubuntu\nsnapcraft-os-release-version-id: '%s'\n" "$4" >> "$d/snap/manifest.yaml"
 }
 mkbase core24 2307 24
 mkbase core22 1 22; mkbase core22 2 22
@@ -53,7 +54,7 @@ mkbase core18 3 18
 mkapp firefox 9372 "base: core24"
 mkapp gimp 5 "base: core22"
 mkapp oldapp 1 "base: core20"
-mkapp snapd 28332 ""
+mkapp snapd 28332 "" 22.04
 mkapp barefoo 2 "base: bare"
 mkapp evil 1 "base: ../../../outside"
 mkdir -p "$R/outside/snap"; ln -s ../../../../outside "$R/snap/link-out"
@@ -96,8 +97,8 @@ check "Ubuntu Core 18 reads as ubuntu-18.04" "$(purl libc6 /snap/core18/3/usr/sh
 check "an app snap takes its base's distro from the installed base snap" "$(purl ffpkg)" "$D/ffpkg@1.0?distro=ubuntu-24.04"
 check "an app snap replaces the host's distro with its base's" "$(purl gimppkg)" "$D/gimppkg@1.0?arch=amd64&distro=ubuntu-22.04"
 check "an app snap whose base is not installed reads it from the name" "$(purl oldpkg)" "$D/oldpkg@1.0?distro=ubuntu-20.04"
-check "a snap with no base has no distro" "$(purl snapdpkg)" "$D/snapdpkg@1.0?arch=amd64"
-check "base: bare has no distro" "$(purl barepkg)" "$D/barepkg@1.0"
+check "a snap with no base takes the release it was built on (manifest)" "$(purl snapdpkg)" "$D/snapdpkg@1.0?arch=amd64&distro=ubuntu-22.04"
+check "base: bare with no build release has no distro" "$(purl barepkg)" "$D/barepkg@1.0"
 check "a base outside the snap folders is not followed" "$(purl evilpkg)" "$D/evilpkg@1.0"
 check "a snap folder that links out of the root is not read" "$(purl linkpkg)" "$D/linkpkg@1.0"
 check "only location 0 decides: a host package also seen in a snap stays the host's" "$(purl viahost)" "$D/viahost@1.0"
@@ -107,8 +108,8 @@ check "all four core22/core24/core18 revisions are kept" "$(jq '[.components[] |
 check "bomlens:snap names the snap" "$(prop libc6 bomlens:snap /snap/core22/2/usr/share/snappy/dpkg.yaml)" "core22"
 check "bomlens:snap-revision names the revision" "$(prop libc6 bomlens:snap-revision /snap/core22/2/usr/share/snappy/dpkg.yaml)" "2"
 check "bomlens:snap-base-distro names the distro" "$(prop ffpkg bomlens:snap-base-distro)" "ubuntu-24.04"
-check "no base distro property when it is unknown" "$(prop snapdpkg bomlens:snap-base-distro)" "-"
-check "the snap property is there when the distro is unknown" "$(prop snapdpkg bomlens:snap)" "snapd"
+check "no base distro property when it is unknown" "$(prop barepkg bomlens:snap-base-distro)" "-"
+check "the snap property is there when the distro is unknown" "$(prop barepkg bomlens:snap)" "barefoo"
 check "the snapd folder layout is recognised" "$(prop npmpkg bomlens:snap)" "core22"
 check "a host package has no snap property" "$(prop host-a bomlens:snap)" "-"
 check "a second run changes nothing" "$(python3 "$LIB/snap-distro.py" "$WORK/out.json" "$R" 2>/dev/null; jq -S . "$WORK/out.json" | md5sum)" "$(jq -S . "$WORK/out.json" | md5sum)"
@@ -193,8 +194,29 @@ check "a package matched against 24.04 carries no other distro" \
     "$(jq -r '[.Results[] | select(.Target | endswith("(ubuntu 24.04)")) | .Vulnerabilities[].PkgIdentifier.PURL | select(test("distro=") and (test("distro=ubuntu-24.04") | not))] | length' "$J" 2>/dev/null)" "0"
 check "the host package appears once (the main pass leaves the snaps out)" \
     "$(jq -r '[.Results[].Vulnerabilities[] | select(.PkgName == "host-a")] | length' "$J" 2>/dev/null)" "1"
-check "the snap packages with no known distro are reported as not checked" \
-    "$(jq -r '.ScanError.Scope + " " + (.ScanError.NotChecked | tostring)' "$J" 2>/dev/null)" "snap-packages 5"
+check "a snap package with no known distro is listed as not checked, with its own reason" \
+    "$(jq -r '[.UncheckedComponents.Components[] | select(.Reason == "snap-distro") | .Name] | sort | join(",")' "$J" 2>/dev/null)" "barepkg,evilpkg,linkpkg,rh"
+check "it is not a scan failure" "$(jq -r 'has("ScanError")' "$J" 2>/dev/null)" "false"
+check "the report reads as a normal result" "$(grep -c 'did not complete' "$SEC/out_security.md")" "0"
+check "the report names the reason" "$(grep -c 'base distro is unknown' "$SEC/out_security.md")" "4"
+bash "$LIB/evaluate-gate.sh" "$SEC/bom.json" "$SEC/out" vulnerability=critical >/dev/null 2>&1
+check "the gate judges the scan" "$(cut -f1 "$SEC/out_gate.result" 2>/dev/null)" "ok"
+# A snap pass that fails lists its packages as not checked, and nothing else.
+cp "$STUB/trivy" "$STUB/trivy.ok"
+cat > "$STUB/trivy" <<'SH'
+#!/bin/bash
+in="${!#}"
+if jq -e 'any(.components[]?; .type == "operating-system" and .version == "22.04")' "$in" >/dev/null 2>&1; then exit 1; fi
+exec "$(dirname "$0")/trivy.ok" "$@"
+SH
+chmod +x "$STUB/trivy"
+SEC2="$WORK/sec2"; mkdir -p "$SEC2"; cp "$SEC/bom.json" "$SEC2/bom.json"
+( cd "$SEC2" && PATH="$STUB:$PATH" bash "$LIB/scan-security.sh" "$SEC2/bom.json" "$SEC2/out" demo ) > "$SEC2.log" 2>&1
+J2="$SEC2/out_security.json"
+check "a failed snap pass is not a scan failure" "$(jq -r 'has("ScanError")' "$J2" 2>/dev/null)" "false"
+check "its packages are listed as not checked (the 22.04 snaps, once per package, and the four with none)" \
+    "$(jq -r '[.UncheckedComponents.Components[] | select(.Reason == "snap-distro")] | length' "$J2" 2>/dev/null)" "7"
+check "the other passes still report" "$(jq -r '[.Results[].Target] | map(select(endswith("(ubuntu 18.04)"))) | length' "$J2" 2>/dev/null)" "1"
 
 echo
 echo "Passed: $PASS, Failed: $FAIL"
