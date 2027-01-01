@@ -3748,7 +3748,7 @@ fi
 # A layer root has no row of its own, yet its verdicts are in the totals: the
 # summary names it (layerRootFindings). A file held by a copy that was left out
 # as a repeat is named on the row that was kept.
-mkdir -p "$OUT/lrfind_1.0" "$OUT/dupfile_1.0"
+mkdir -p "$OUT/lrfind_1.0" "$OUT/dupfile_1.0" "$OUT/deepfile_1.0" "$OUT/tworows_1.0"
 cat > "$OUT/lrfind_1.0/lrfind_1.0_bom.json" <<'JSON'
 {"bomFormat":"CycloneDX","metadata":{"component":{"name":"prod","version":"1","type":"application","licenses":[{"license":{"id":"Apache-2.0"}}]}},
  "components":[
@@ -3765,6 +3765,28 @@ cat > "$OUT/dupfile_1.0/dupfile_1.0_bom.json" <<'JSON'
     {"bom-ref":"p","name":"p","version":"1","type":"library","components":[
       {"bom-ref":"q","name":"q","version":"1","type":"library"},
       {"bom-ref":"qf","name":"qf","version":"1","type":"file","properties":[{"name":"bomlens:malicious","value":"true"},{"name":"bomlens:licenseConflict","value":"incompatible"}]}]}]}]}
+JSON
+# A file under a component that is listed on its own, inside a dropped copy, is
+# named on that component's row only; and a bom-ref listed twice names the
+# dropped copy's files once.
+cat > "$OUT/deepfile_1.0/deepfile_1.0_bom.json" <<'JSON'
+{"bomFormat":"CycloneDX","components":[
+  {"bom-ref":"p","name":"p","version":"1","type":"library"},
+  {"bom-ref":"h","name":"h","version":"1","type":"library","components":[
+    {"bom-ref":"p","name":"p","version":"1","type":"library","components":[
+      {"bom-ref":"q","name":"q","version":"1","type":"library","components":[
+        {"bom-ref":"qf2","name":"qf2","version":"1","type":"file","properties":[{"name":"bomlens:malicious","value":"true"}]}]},
+      {"bom-ref":"pf","name":"pf","version":"1","type":"file","properties":[{"name":"bomlens:malicious","value":"true"}]}]}]}]}
+JSON
+cat > "$OUT/tworows_1.0/tworows_1.0_bom.json" <<'JSON'
+{"bomFormat":"CycloneDX","components":[
+  {"bom-ref":"L1","name":"a","version":"1","type":"application","properties":[{"name":"bomlens:layerRoot","value":"true"}],"components":[
+    {"bom-ref":"p","name":"p","version":"1","type":"library"},
+    {"bom-ref":"h","name":"h","version":"1","type":"library","components":[
+      {"bom-ref":"p","name":"p","version":"1","type":"library","components":[
+        {"bom-ref":"pf","name":"pf","version":"1","type":"file","properties":[{"name":"bomlens:malicious","value":"true"}]}]}]}]},
+  {"bom-ref":"L2","name":"b","version":"1","type":"application","properties":[{"name":"bomlens:layerRoot","value":"true"}],"components":[
+    {"bom-ref":"p","name":"p","version":"1","type":"library"}]}]}
 JSON
 if SBOM_OUTPUT_DIR="$OUT" python3 - "$ROOT_DIR" <<'PY'
 import sys, os
@@ -3783,6 +3805,15 @@ rows = {r["name"]: r for r in d["componentList"]}
 assert d["maliciousCount"] == 1, d
 assert rows["p"]["nestedMalicious"] == ["qf@1"], rows["p"]
 assert [e["name"] for e in rows["p"]["nestedLicenseConflict"]] == ["qf"], rows["p"]
+server.write_scanmeta(os.path.join(os.environ["SBOM_OUTPUT_DIR"], "tworows_1.0"), {"source": "sbom-merge", "mode": "MERGE"})
+tw = server.sbom_summary("tworows_1.0")
+prow = [r for r in tw["componentList"] if r["name"] == "p"]
+assert len(prow) == 2 and [bool(r.get("nestedMalicious")) for r in prow] == [True, False], prow
+dp = server.sbom_summary("deepfile_1.0")
+rows = {r["name"]: r for r in dp["componentList"]}
+assert dp["maliciousCount"] == 2, dp
+assert rows["p"].get("nestedMalicious") == ["pf@1"], rows["p"]
+assert rows["q"].get("nestedMalicious") == ["qf2@1"], rows["q"]
 PY
 then
     pass "a merge's layer roots with a finding are named in the summary, and the files of a dropped duplicate are named on the row kept"

@@ -8,7 +8,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { TIER_LABEL_KEY } from "@/components/primer";
-import type { ComponentItem } from "@/lib/api";
+import type { ComponentItem, LayerRootFinding } from "@/lib/api";
 import { useFormatNumber } from "@/lib/format";
 import { componentRiskTier, type LicenseRiskTier } from "@/lib/licenses";
 import { buildQuery, parseQuery, type RouteQuery } from "@/lib/route";
@@ -61,7 +61,7 @@ export function Licenses({
    *  reader to read an empty table as an all-clear. */
   outboundLicense?: string;
   /** The layer roots of a merge that carry a finding (SbomSummary.layerRootFindings). */
-  layerRootFindings?: unknown;
+  layerRootFindings?: LayerRootFinding[];
   /** Where a license row goes: Components filtered to that license id. */
   licenseHref?: (license: string) => string;
   /** Open the New scan form on the outbound-license field. Absent where a

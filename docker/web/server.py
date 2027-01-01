@@ -3412,9 +3412,12 @@ def _dropped_duplicate_files(data):
     while stack:
         c, under, top = stack.pop()
         ref = c.get("bom-ref")
+        dropped = None
         if under is not None and not _is_nested_listed(c):
             out.setdefault(under, []).append(c)
-        dropped = under
+            dropped = under
+        # A component listed on its own has a row: what it holds is named there,
+        # not on the row of the copy it sits in.
         if dropped is None and not top and isinstance(ref, str):
             if ref in seen:
                 dropped = ref
@@ -3987,6 +3990,8 @@ def sbom_summary(run_id, max_rows=MAX_COMPONENT_ROWS):
     if len(comps) > MAX_COMPONENT_ROWS:
         comps = _rows_first(comps, risk_by_purl, risk_by_nv)
     dup_files = _dropped_duplicate_files(data)
+    # Rows that share a bom-ref (a merge can list one twice): the first names them.
+    dup_used = set()
     for c in comps[:max_rows]:
         props = _dicts(c.get("properties"))
         vendored = any(
@@ -4124,7 +4129,11 @@ def sbom_summary(run_id, max_rows=MAX_COMPONENT_ROWS):
                 row["maliciousSource"] = mal_src
         # Flagged packages nested in this one, which have no row of their own:
         # named here as name@version, the label evaluate-gate.sh gives them.
-        nested_mal = _with_dropped_files(_nested_malicious(c), dup_files.get(c.get("bom-ref")), _is_malicious)
+        dup_here = None
+        if isinstance(c.get("bom-ref"), str) and c["bom-ref"] not in dup_used:
+            dup_used.add(c["bom-ref"])
+            dup_here = dup_files.get(c["bom-ref"])
+        nested_mal = _with_dropped_files(_nested_malicious(c), dup_here, _is_malicious)
         if nested_mal:
             row["nestedMalicious"] = [
                 (n.get("name") if isinstance(n.get("name"), str) and n.get("name") else "?")
@@ -4151,7 +4160,7 @@ def sbom_summary(run_id, max_rows=MAX_COMPONENT_ROWS):
         # each with the fields the conflict list shows and filters by (name,
         # version, group, licenses, licenseReview) and its verdict and reason.
         nested_conf = _nested_license_conflicts(c)
-        for n in _with_dropped_files([], dup_files.get(c.get("bom-ref")),
+        for n in _with_dropped_files([], dup_here,
                                      lambda x: _license_conflict(x) in ("incompatible", "conditional"),
                                      [k[0] for k in nested_conf]):
             nested_conf.append((n, _license_conflict(n), next(

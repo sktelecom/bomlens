@@ -10,7 +10,7 @@ import { useTranslation } from "react-i18next";
 import { LayerRootFindings } from "@/components/LayerRootFindings";
 import { ActiveFilters, FilterMenu, SortHeader } from "@/components/primer";
 import { useDensity } from "@/components/ui/density-toggle";
-import type { ComponentItem } from "@/lib/api";
+import type { ComponentItem, LayerRootFinding } from "@/lib/api";
 import { indexSbom } from "@/lib/componentDetail";
 import {
   type ComponentFilters,
@@ -65,7 +65,7 @@ interface Props {
    *  which direct dependency pulled it in. */
   onPickDependency?: (name: string, version?: string) => void;
   /** The layer roots of a merge that carry a finding, named above the table. */
-  layerRootFindings?: unknown;
+  layerRootFindings?: LayerRootFinding[];
 }
 
 type Sort = { key: ComponentSortKey; dir: SortDir };
