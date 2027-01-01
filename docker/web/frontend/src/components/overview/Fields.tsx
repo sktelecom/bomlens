@@ -4,7 +4,7 @@
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 
-import type { DoneEvent } from "@/lib/api";
+import { componentRows, type DoneEvent } from "@/lib/api";
 import { fieldCoverage } from "@/lib/fieldCoverage";
 import { useFormatNumber } from "@/lib/format";
 import { scanHash } from "@/lib/route";
@@ -31,7 +31,7 @@ export function FieldsPanel({ result, scanId }: { result: DoneEvent; scanId: str
     <OvBox testId="component-data" title={t("overview.fields.title")}>
       {sbom?.truncated && (
         <p className="bl-muted bl-small bl-flat bl-box-body" data-testid="fields-basis">
-          {t("overview.fields.basis", { shown: fmt(list?.length ?? 0), total: fmt(sbom.components) })}
+          {t("overview.fields.basis", { shown: fmt(list?.length ?? 0), total: fmt(componentRows(sbom)) })}
         </p>
       )}
       {hasFiles && (

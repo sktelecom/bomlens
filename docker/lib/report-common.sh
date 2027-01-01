@@ -386,7 +386,10 @@ report_str() {
 #   RB_VERSION   root component version (a string or a number, else empty)
 #   RB_MODE      bomlens:scanMode of the SBOM, if any
 #   RB_ROOTTYPE  root component type
-#   RB_NCOMP     number of top-level components (empty when there is no array)
+#   RB_NCOMP     number of software components (sp_software in source-project.jq,
+#                the count the closing summary and the conformance report give);
+#                the number of top-level entries where that cannot be read, empty
+#                when there is no components array
 RB_VERSION=""; RB_MODE=""; RB_ROOTTYPE=""; RB_NCOMP=""
 report_bom_facts() {
     RB_VERSION=""; RB_MODE=""; RB_ROOTTYPE=""; RB_NCOMP=""
@@ -404,6 +407,40 @@ report_bom_facts() {
     IFS=$'\x1f' read -r RB_VERSION RB_MODE RB_ROOTTYPE RB_NCOMP <<EOF
 $out
 EOF
+    # The head counts software components, as the closing summary does: not the
+    # files a scan catalogued, the parts of the product or the AI usage it
+    # recorded. An unreadable document keeps the count of top-level entries.
+    local def="${BASH_SOURCE[0]%/*}/source-project.jq" n
+    if [ -n "$RB_NCOMP" ] && [ -f "$def" ]; then
+        # The count costs a pass over the whole document (about 2 s on 60 000
+        # components) and the risk, security and conformance reports each ask
+        # for it, so a run keeps it in its own folder (BOMLENS_NCOMP_CACHE_DIR,
+        # made by entrypoint.sh for the run and removed when it ends), keyed by
+        # the SHA-256 of the document, the scan mode and the program. Without
+        # that folder (a report script run on its own) nothing is kept.
+        local prog key="" cache=""
+        prog='
+            sp_software | length'
+        if [ -n "${BOMLENS_NCOMP_CACHE_DIR:-}" ] && [ -d "$BOMLENS_NCOMP_CACHE_DIR" ] && [ ! -L "$BOMLENS_NCOMP_CACHE_DIR" ]; then
+            key="$( { cat "$1" "$def"; printf '%s%s' "${MODE:-}" "$prog"; } 2>/dev/null \
+                | { sha256sum 2>/dev/null || shasum -a 256 2>/dev/null; } | cut -d' ' -f1)"
+            case "$key" in
+                *[!0-9a-f]*|'') key="" ;;
+                *) cache="$BOMLENS_NCOMP_CACHE_DIR/$key" ;;
+            esac
+        fi
+        if [ -n "$cache" ] && [ -f "$cache" ] && [ ! -L "$cache" ]; then
+            n="$(cat "$cache" 2>/dev/null)" || n=""
+        else
+            # The newline keeps the program apart from a comment on the definitions' last line.
+            n="$(jq -r "$(cat "$def")$prog" "$1" 2>/dev/null)" || n=""
+            case "$n" in
+                ''|*[!0-9]*) ;;
+                *) [ -z "$cache" ] || { printf '%s' "$n" > "$cache.$$" 2>/dev/null && mv -f "$cache.$$" "$cache" 2>/dev/null; } || rm -f "$cache.$$" 2>/dev/null ;;
+            esac
+        fi
+        case "$n" in ''|*[!0-9]*) ;; *) RB_NCOMP="$n" ;; esac
+    fi
 }
 
 # report_version PROJECT OUT_PREFIX: the version half of the "{project}_{version}"

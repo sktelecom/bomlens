@@ -249,12 +249,19 @@ def sp_hoist($inpart): _sp_hoist($inpart) | sp_dedupe_nested;
 # is not an object, is left out as received-shape.jq does), so the reports that
 # read first_party, licenses and source links from this list do not fail on one
 # malformed component.
+def sp_clean_shape:
+  reduce ("properties", "licenses", "hashes", "externalReferences") as $k (.;
+    if .[$k] == null then .
+    elif (.[$k] | type) == "array" then .[$k] |= map(objects)
+    else del(.[$k]) end);
 def sp_listed:
-  [ (.components // []) | sp_hoist(false) | .[] | objects
-    | reduce ("properties", "licenses", "hashes", "externalReferences") as $k (.;
-        if .[$k] == null then .
-        elif (.[$k] | type) == "array" then .[$k] |= map(objects)
-        else del(.[$k]) end) ];
+  [ (.components // []) | sp_hoist(false) | .[] | objects | sp_clean_shape ];
+
+# An AI usage item a source scan records (bomlens:ai:usage: a model, AI service,
+# MCP server or instruction file the code uses). It is not a package, so no
+# count of components includes it.
+def sp_is_ai_usage:
+  type == "object" and any(sp_props[]; .name == "bomlens:ai:usage");
 
 # The bom-refs of the parts of a document, as a set.
 def sp_part_refs($layers):
@@ -487,3 +494,34 @@ def sp_every_with_root:
      else [ $below[] | select(.type == "machine-learning-model" or (.type == "data" and _sp_collected)) ]
           | _sp_first_by_ref(($e | _sp_ref_set))
      end);
+
+# The software components of a document: what the scan identified as software,
+# the one meaning every "components" figure a reader sees carries (the closing
+# summary, the conformance softwareComponentCount, the report heads, the web
+# UI's header, Overview and Recent list). The listed rows (sp_listed) without
+# the parts of the product (source projects and modules are already replaced by
+# what they hold; the root kept for each input of a merge, the scanned image,
+# binary or firmware, and the scanned artifact of a received SBOM in that shape
+# are left out), without AI usage items, and without file and operating-system
+# entries: a file is a path the scan catalogued, shown as a count of its own
+# (fileEntries in the web summary, "N files" in the basis line), and the
+# operating-system entry names the release the packages belong to. Data entries
+# (a dataset an AI SBOM lists) and machine-learning models are components, and
+# so is the uncollected data a merge's input root holds (the web server lists
+# it in the root's place, as it lists a scan target's). When the document's
+# own component is a model or a collected dataset (the subject of an AI scan,
+# sp_every_with_root) it is a component too, with what it holds, once by
+# bom-ref.
+# The web server's _software_count and the web UI read the same set.
+# Read from the document as received (sp_structure_target_refs).
+def sp_layer_root_data:
+  [ .[] | select(sp_is_layer_root) | (.components | arrays | .[]) | objects | select(.type == "data") ];
+def sp_rows_with_root:
+  if (_sp_root_rows | length) > 0 then [ sp_every_with_root | objects | sp_clean_shape ] else sp_listed end;
+def sp_software:
+  sp_structure_target_refs as $st
+  | sp_rows_with_root as $rows
+  | [ $rows[] | select(type == "object")
+      | select((sp_is_scan_target or sp_is_layer_root or sp_is_ai_usage or sp_is_structure_target($st)) | not)
+      | select(.type != "operating-system" and .type != "file") ]
+    + ($rows | sp_layer_root_data);

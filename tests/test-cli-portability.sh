@@ -538,9 +538,10 @@ if command -v jq >/dev/null 2>&1; then
   {"type":"file","name":"/etc/os-release"}]}
 JSON
     bash "$ROOT_DIR/docker/lib/generate-notice.sh" "$WORK/img.json" "$WORK/img" imgp >"$WORK/notice.log" 2>&1
-    if grep -q '^Counted: 0 libraries, 2 OS packages, 1 operating system, 1 files' "$WORK/img_NOTICE.txt" \
-       && grep -q '4 components: 0 libraries, 2 OS packages, 1 operating system, 1 files' "$WORK/notice.log"; then
-        pass "the notice and its log line split the operating system entry from the OS packages"
+    if grep -q '^Total components: 2 ' "$WORK/img_NOTICE.txt" \
+       && grep -q '^Counted: 0 libraries, 2 OS packages; not counted: 1 operating system entry, 1 file' "$WORK/img_NOTICE.txt" \
+       && grep -q '2 components: 0 libraries, 2 OS packages; not counted: 1 operating system entry, 1 file' "$WORK/notice.log"; then
+        pass "the notice and its log line count the OS packages and name the operating system entry and the files they leave out"
     else
         fail "notice count basis" "$(grep -i 'counted' "$WORK/img_NOTICE.txt"; cat "$WORK/notice.log")"
     fi

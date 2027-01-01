@@ -232,11 +232,11 @@ refresh_summary_counts() {
       # artifact left out of the count only (sp_structure_target_refs): it is
       # still in the licence share, the purl share and the basis line, as the
       # conformance check measures it.
-      sp_structure_target_refs as $st
-      | ([ sp_listed | .[] | select(type == "object") | select(sp_is_scan_target | not) ]) as $m
+      # AI usage items are not packages and are left out of every figure, as
+      # validate-sbom.sh measures the document without them.
+      ([ sp_listed | .[] | select(type == "object") | select((sp_is_scan_target or sp_is_ai_usage) | not) ]) as $m
       | ([ $m[] | select(sp_is_layer_root | not) ]) as $l
-      | ([ $l[] | select(sp_is_structure_target($st) | not) ]) as $c
-      | ([ $c[] | select(.type != "operating-system" and .type != "file") ] | length) as $n
+      | (sp_software | length) as $n
       | ([ $m[] | select(.type != "operating-system" and .type != "file") ]) as $s
       | ($s | length) as $t
       | ([ $s[] | select([ (.licenses // [])[] | objects

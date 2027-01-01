@@ -189,9 +189,14 @@ export function OverviewNotices({ result }: { result: DoneEvent }) {
     notices.push({
       id: "zero",
       variant: "warning",
-      title: t("result.zeroComponentsTitle"),
+      // A binary or firmware scan can catalogue files and identify no software:
+      // the source-scan advice (a manifest at the top of the folder) does not
+      // apply, so it says what was found instead.
+      title: t(sb.fileEntries ? "result.zeroComponentsFilesTitle" : "result.zeroComponentsTitle"),
       testId: "zero-components",
-      body: t(sb.sbomToolDegraded ? "result.zeroComponentsBodyDegraded" : "result.zeroComponentsBody"),
+      body: sb.fileEntries
+        ? t("result.zeroComponentsFilesBody", { count: sb.fileEntries })
+        : t(sb.sbomToolDegraded ? "result.zeroComponentsBodyDegraded" : "result.zeroComponentsBody"),
     });
 
   // A fact recorded in the document outranks this run's own log. A skipped

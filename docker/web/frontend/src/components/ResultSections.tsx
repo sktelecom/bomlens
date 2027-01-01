@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 
 import { ShieldIcon } from "@primer/octicons-react";
 import { Blankslate } from "@primer/react/experimental";
-import type { DoneEvent, MatchState, RecentScan, ResultFile, Severity } from "@/lib/api";
+import { componentRows, type DoneEvent, type MatchState, type RecentScan, type ResultFile, type Severity } from "@/lib/api";
 import { hasOutboundLicenseField, type LicenseRiskTier } from "@/lib/licenses";
 import type { SectionId } from "@/lib/nav";
 import {
@@ -136,7 +136,7 @@ export function ResultSection({
       return (
         <ComponentsTable
           items={result.sbom?.componentList ?? []}
-          total={result.sbom?.components ?? 0}
+          total={componentRows(result.sbom)}
           truncated={result.sbom?.truncated}
           componentFields={result.sbom?.componentFields}
           layerRootFindings={result.sbom?.layerRootFindings}
@@ -191,7 +191,7 @@ export function ResultSection({
       return (
         <Licenses
           components={result.sbom?.componentList ?? []}
-          total={result.sbom?.truncated ? result.sbom.components : undefined}
+          total={result.sbom?.truncated ? componentRows(result.sbom) : undefined}
           query={query}
           onQueryChange={onQueryChange}
           outboundLicense={result.sbom?.outboundLicense}
@@ -240,7 +240,7 @@ export function ResultSection({
           scanId={scanId}
           inputFile={inputFile}
           componentsHref={scanId ? scanHash(scanId, "components") : undefined}
-          componentsTotal={result.sbom?.components}
+          componentsTotal={componentRows(result.sbom)}
         />
       );
     }

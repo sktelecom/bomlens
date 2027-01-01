@@ -6,7 +6,7 @@ import { TextInput } from "@primer/react";
 import { type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import type { DoneEvent } from "@/lib/api";
+import { componentRows, type DoneEvent } from "@/lib/api";
 import { useFormatNumber } from "@/lib/format";
 import { parseLookupInput } from "@/lib/lookup";
 import type { SectionId } from "@/lib/nav";
@@ -56,7 +56,7 @@ export function GlobalSearch({
 
   const { components, vulns, componentTotal, vulnTotal } = searchScan(result, query, GROUP_CAP);
   // Components the server left out of a very long list: a miss does not cover them.
-  const left = result.sbom?.truncated ? result.sbom.components - (result.sbom.componentList?.length ?? 0) : 0;
+  const left = result.sbom?.truncated ? componentRows(result.sbom) - (result.sbom.componentList?.length ?? 0) : 0;
   const hasResults = components.length > 0 || vulns.length > 0;
   const show = open && query.trim().length > 0;
   // Offered when the term looks like an advisory id (CVE/GHSA/…), since this

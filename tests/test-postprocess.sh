@@ -847,7 +847,8 @@ bash "$LIB/validate-sbom.sh" "$WORK/lsf-lib.json" "$WORK/lsf-lib-val" "D" >/dev/
        = '{"pkg:generic/zlib@1.2.13":["zlib*"],"pkg:golang/stdlib@1.22":["go*"]}' ] \
   && [ "$(jq -r '.softwareComponentCount' "$WORK/lsf-val_conformance.json")" = 3 ] \
   && [ "$(sed -n 1p "$WORK/lsf_summary.result")" = "$(printf 'components\t3')" ] \
-  && grep -q '^Total components: 7 ' "$WORK/lsf-n_NOTICE.txt" && grep -q -- '- fw@5.0$' "$WORK/lsf-n_NOTICE.txt" \
+  && grep -q '^Total components: 5 ' "$WORK/lsf-n_NOTICE.txt" && grep -q -- '- fw@5.0$' "$WORK/lsf-n_NOTICE.txt" \
+  && grep -q '^Counted: 3 libraries, 0 OS packages, 2 input roots of the merge; not counted: 1 operating system entry, 1 file$' "$WORK/lsf-n_NOTICE.txt" \
   && ! grep -qE -- '- (device\.img|dev\.bin)@' "$WORK/lsf-n_NOTICE.txt" \
   && [ "$(jq -r '.softwareComponentCount' "$WORK/lsf-lib-val_conformance.json")" = 3 ]; } \
     && pass "a merge of a firmware and a binary scan: the targets' children are direct, roots and targets are not counted, a marked library is" \
@@ -1625,8 +1626,7 @@ flt_sp=$(MODE=SOURCE jq -c "$(cat "$LIB/source-project.jq")"'[ (sp_listed | map(
     && pass "source projects: what two projects hold is listed and counted once by bom-ref, the counts, the gate and the risk report agreeing" \
     || fail "source project children listed or counted twice" "$flt_sp $(jq -r '.softwareComponentCount' "$WORK/flt-sp-val_conformance.json" 2>&1) $(sed -n 1p "$WORK/flt-sp_summary.result") $(cat "$WORK/flt-sp_gate.result" 2>&1)"
 # An image scan's artifact holding a file without a hash or a license: the file
-# is measured once the artifact is set aside, so the license and hash rows
-# count it (2 of 3), and the closing summary counts the two packages.
+# is measured once the artifact is set aside: the hash row counts it (2 of 3) and the license row does not (a file carries no license, 2 of 2), and the closing summary counts the two packages.
 jq -n '{bomFormat:"CycloneDX",specVersion:"1.6",version:1,
   metadata:{component:{"bom-ref":"root",name:"prod",version:"1",type:"application",licenses:[{license:{id:"MIT"}}]}},
   components:[{"bom-ref":"img",name:"img",version:"1",type:"container",purl:"pkg:oci/img@sha256%3Aab",
@@ -1641,7 +1641,7 @@ MODE=IMAGE bash "$LIB/validate-sbom.sh" "$WORK/flt-img.json" "$WORK/flt-img-val"
 printf 'components\t0\nlicensed\t0\n' > "$WORK/flt-img_summary.result"
 (export MODE=IMAGE; . "$LIB/pipeline-step.sh"; refresh_summary_counts "$WORK/flt-img.json" "$WORK/flt-img_summary.result")
 flt_img=$(jq -c '[.softwareComponentCount, ([.checks[] | select(.id == "license" or .id == "hash" or .id == "file-identifier") | [.id, .status, .detail]])]' "$WORK/flt-img-val_conformance.json" 2>&1)
-[ "$flt_img" = '[2,[["file-identifier","warn","0% (0/1)"],["license","warn","66% (2/3)"],["hash","pass","66% (2/3)"]]]' ] \
+[ "$flt_img" = '[2,[["file-identifier","warn","0% (0/1)"],["license","pass","100% (2/2)"],["hash","pass","66% (2/3)"]]]' ] \
   && [ "$(sed -n 1p "$WORK/flt-img_summary.result")" = "$(printf 'components\t2')" ] \
     && pass "nested components: the files of an image scan's artifact are measured when the artifact is set aside" \
     || fail "scan target files left out of the conformance measurement" "$flt_img $(sed -n 1p "$WORK/flt-img_summary.result")"
@@ -19153,8 +19153,8 @@ esac
 jq '.components += [{"type":"library","name":"libc","version":"1","purl":"pkg:deb/debian/libc@1"},{"type":"file","name":"/a"}]' \
     "$FIX/good-cyclonedx.json" > "$WORK/sf-basis.json"
 bash "$LIB/generate-notice.sh" "$WORK/sf-basis.json" "$WORK/sf-basis" sfb >/dev/null 2>&1
-grep -q "^Counted: 2 libraries, 1 OS packages, 1 files" "$WORK/sf-basis_NOTICE.txt" \
-    && pass "the notice header states what the total counts" || fail "notice header lacks the count basis"
+grep -q "^Total components: 3 " "$WORK/sf-basis_NOTICE.txt" && grep -q "^Counted: 2 libraries, 1 OS package; not counted: 1 file" "$WORK/sf-basis_NOTICE.txt" \
+    && pass "the notice header states what the total counts, and the files it leaves out" || fail "notice header lacks the count basis"
 bash "$LIB/generate-notice.sh" "$FIX/good-cyclonedx.json" "$WORK/sf-plain" sfp >/dev/null 2>&1
 grep -q "^Counted:" "$WORK/sf-plain_NOTICE.txt" \
     && fail "a libraries-only notice should not print a basis line" || pass "a libraries-only notice keeps its header"
@@ -23096,6 +23096,138 @@ got=$(jq -c '[.components[] | .licenses, .evidence.identity.field, .evidence.lic
 [ "$got" = '[[{"license":{"id":"Zlib"}}],"name",[{"expression":"Zlib OR MIT"}]]' ] \
     && pass "a joined entry stays valid: one identity object in CycloneDX 1.5, and a license expression apart from other licenses" \
     || fail "joined entry shape" "$got"
+
+echo "== component count: the web server, the closing summary and the conformance report read one number =="
+# Top-level files, files nested in a package (held by it, not rows), a scan target, a merge's layer root,
+# an operating-system entry and AI usage items are not software components, in
+# every place that shows a count (tests/lib/count-agree.py reads them all).
+# The files are listed apart (fileEntries) and the rows stay listed (componentRows).
+cnt_lib() { jq -nc --arg n "$1" '{type:"library",name:$n,version:"1","bom-ref":$n,purl:("pkg:npm/" + $n + "@1"),licenses:[{license:{id:"MIT"}}]}'; }
+cnt_file() { jq -nc --arg n "$1" '{type:"file",name:$n,"bom-ref":("f:" + $n),hashes:[{alg:"SHA-256",content:"00"}]}'; }
+cnt_doc() {  # <root type> <components as a json array> -> a CycloneDX document
+    jq -nc --arg t "$1" --argjson c "$2" '{bomFormat:"CycloneDX",specVersion:"1.6",version:1,
+        metadata:{component:{type:$t,name:"prod",version:"1","bom-ref":"root"}},components:$c,dependencies:[]}'
+}
+CNT="$WORK/cnt"; mkdir -p "$CNT"
+usage='[{"name":"bomlens:ai:usage","value":"model"}]'
+target='[{"name":"bomlens:scan-target","value":"true"}]'
+root='[{"name":"bomlens:layerRoot","value":"true"}]'
+# source scan: 3 top-level files, a file nested in a package, a package nested in a package, AI usage items
+cnt_doc application "[$(cnt_lib a),
+    $(cnt_lib b | jq -c --argjson f "$(cnt_file b.js)" '.components=[$f]'),
+    $(cnt_lib c | jq -c --argjson k "$(cnt_lib d)" '.components=[$k]'),
+    $(cnt_file t1), $(cnt_file t2), $(cnt_file t3),
+    {\"type\":\"machine-learning-model\",\"name\":\"gpt\",\"bom-ref\":\"gpt\",\"properties\":$usage},
+    {\"type\":\"file\",\"name\":\"AGENTS.md\",\"bom-ref\":\"agents\",\"properties\":$usage}]" > "$CNT/source.json"
+# image scan: the target holds a file, a package and the release entry
+cnt_doc container "[{\"type\":\"container\",\"name\":\"img\",\"bom-ref\":\"img\",\"properties\":$target,
+    \"components\":[$(cnt_file tf), $(cnt_lib p), {\"type\":\"operating-system\",\"name\":\"alpine\",\"bom-ref\":\"os\"}]}, $(cnt_lib q)]" > "$CNT/image.json"
+# firmware scan: the target is a file, the packages sit beside it with many catalogued files
+cnt_doc firmware "[{\"type\":\"file\",\"name\":\"fw.bin\",\"bom-ref\":\"fw.bin\",\"properties\":$target}, $(cnt_lib busybox), $(cnt_lib zlib),
+    $(cnt_file x1), $(cnt_file x2), $(cnt_file x3), $(cnt_file x4), $(cnt_file x5)]" > "$CNT/firmware.json"
+# merge: a layer root holding a file and a package, a library, and a scan target holding a package and a file
+cnt_doc application "[{\"type\":\"application\",\"name\":\"hal\",\"bom-ref\":\"hal\",\"properties\":$root,\"components\":[$(cnt_file hf), $(cnt_lib hidden)]},
+    $(cnt_lib lodash),
+    {\"type\":\"firmware\",\"name\":\"tg\",\"bom-ref\":\"tg\",\"properties\":$target,\"components\":[$(cnt_lib inner), $(cnt_file tgf)]}]" > "$CNT/merge.json"
+# a received SBOM (ANALYZE) that carries the marks: nothing is set aside, a file still is not a component
+cnt_doc application "[{\"type\":\"container\",\"name\":\"img\",\"bom-ref\":\"img\",\"properties\":$target}, $(cnt_lib z), $(cnt_file zf)]" > "$CNT/analyze.json"
+# an AI scan's subject (a model root with a package under it, and a collected dataset), and a dataset scan
+cnt_doc machine-learning-model "[{\"type\":\"data\",\"name\":\"ds\",\"bom-ref\":\"d\",\"properties\":[{\"name\":\"bomlens:dataset:collectedBy\",\"value\":\"hf\"}]}]" \
+    | jq -c --argjson k "$(cnt_lib inner)" '.metadata.component.components=[$k]' > "$CNT/modelroot.json"
+cnt_doc data "[]" | jq -c '.metadata.component.properties=[{name:"bomlens:dataset:collectedBy",value:"hf"}]' > "$CNT/dsroot.json"
+# a merge's input root holding uncollected data, a file and a package
+cnt_doc firmware "[{\"type\":\"firmware\",\"name\":\"L\",\"bom-ref\":\"L\",\"properties\":$root,\"components\":[{\"type\":\"data\",\"name\":\"cfg\",\"bom-ref\":\"cfg\"}, $(cnt_file lf), $(cnt_lib p)]}, $(cnt_lib q)]" > "$CNT/lrdata.json"
+# a received SBOM in the shape of an image scan, with a first-party component
+cnt_doc container "[{\"type\":\"container\",\"name\":\"img\",\"bom-ref\":\"img\",\"properties\":$target}, $(cnt_lib z), $(cnt_lib own | jq -c '.properties=[{name:"bomlens:origin",value:"first-party"}]')]" \
+    | jq -c '.dependencies=[{ref:"root",dependsOn:["img"]},{ref:"img",dependsOn:["z","own"]}]' > "$CNT/shape.json"
+cnt_check() {  # <name> <mode> <software components> <file entries> [noclosing: an AI SBOM has no closing summary]
+    local row want="$3|$3|$3|$3|$3|$3|$3|$4|ok"
+    [ -n "${5:-}" ] && want="$3|$3|$3|None|$3|$3|$3|$4|ok"
+    row=$(COUNT_AGREE_MODES="$2" python3 "$ROOT_DIR/tests/lib/count-agree.py" "$CNT/$1.json" 2>"$CNT/$1.err" | head -n 1)
+    # columns: sbom mode server scans diag closing conformance jq head rows files verdict
+    if [ "$(printf '%s' "$row" | awk -F'\t' '{print $3"|"$4"|"$5"|"$6"|"$7"|"$8"|"$9"|"$11"|"$12}')" = "$want" ]; then
+        pass "component count ($1, $2): $3 software components and $4 files; server, Recent list, diagnostics, closing summary, conformance, jq and report head agree"
+    else
+        fail "component count ($1, $2)" "$row $(cat "$CNT/$1.err")"
+    fi
+}
+cnt_check source SOURCE 4 3
+cnt_check image IMAGE 2 1
+cnt_check firmware FIRMWARE 2 5
+cnt_check merge MERGE 3 2
+cnt_check analyze ANALYZE 2 1
+cnt_check modelroot SOURCE 3 0 noclosing
+cnt_check dsroot SOURCE 1 0 noclosing
+cnt_check lrdata MERGE 3 1
+cnt_check shape ANALYZE 2 0
+MODE=SOURCE bash "$LIB/validate-sbom.sh" "$CNT/dsroot.json" "$CNT/dsroot-v" X >/dev/null 2>&1
+[ "$(jq -r '.emptyResult' "$CNT/dsroot-v_conformance.json")" = false ] \
+    && pass "a dataset scan is not an empty result: its subject is a component" || fail "dataset scan emptyResult" "$(jq -c '[.softwareComponentCount,.emptyResult]' "$CNT/dsroot-v_conformance.json")"
+# The NOTICE total is the entries it lists; its Counted line names each difference from the software count.
+MODE=ANALYZE bash "$LIB/generate-notice.sh" "$CNT/shape.json" "$CNT/shape-n" X >/dev/null 2>&1
+{ grep -q '^Total components: 2 ' "$CNT/shape-n_NOTICE.txt" \
+  && grep -q '^Counted: 1 library, 0 OS packages, 1 scanned artifact of the received SBOM; not counted: 1 first-party component$' "$CNT/shape-n_NOTICE.txt"; } \
+    && pass "NOTICE (received SBOM in an image shape): the Counted line names the scanned artifact it lists and the first-party component it leaves out" \
+    || fail "NOTICE counted line (shape)" "$(grep '^Total\|^Counted' "$CNT/shape-n_NOTICE.txt")"
+MODE=MERGE bash "$LIB/generate-notice.sh" "$CNT/lrdata.json" "$CNT/lrdata-n" X >/dev/null 2>&1
+grep -q '^Counted: ' "$CNT/lrdata-n_NOTICE.txt" && grep '^Counted:' "$CNT/lrdata-n_NOTICE.txt" | grep -q '1 input root of the merge' \
+    && pass "NOTICE (merge): the Counted line is there and names the input root" || fail "NOTICE counted line (merge)" "$(grep '^Total\|^Counted' "$CNT/lrdata-n_NOTICE.txt")"
+# The report heads give the same number (a document with files, the scan target and a layer root in a merge).
+# The licence row and licenseCoverage read the same entries (files and operating-system entries are in neither).
+MODE=SOURCE bash "$LIB/validate-sbom.sh" "$CNT/source.json" "$CNT/srcl" X >/dev/null 2>&1
+{ [ "$(jq -r '[.checks[] | select(.id == "license")][0].detail' "$CNT/srcl_conformance.json")" = "100% (4/4)" ] \
+  && [ "$(jq -c '.licenseCoverage | [.declared, .total, .pct]' "$CNT/srcl_conformance.json")" = "[4,4,100]" ]; } \
+    && pass "the licence row and licenseCoverage both read 4/4 with three top-level files in the document" \
+    || fail "licence row against licenseCoverage" "$(jq -c '[.licenseCoverage, ([.checks[] | select(.id == "license")][0].detail)]' "$CNT/srcl_conformance.json")"
+# A license of NOASSERTION or NONE is no license in the row, as in licenseCoverage.
+cnt_doc application "[$(cnt_lib n1 | jq -c '.licenses=[{license:{id:"NOASSERTION"}}]'), $(cnt_lib n2 | jq -c '.licenses=[{license:{name:"none"}}]'), $(cnt_lib n3)]" > "$CNT/noassert.json"
+MODE=SOURCE bash "$LIB/validate-sbom.sh" "$CNT/noassert.json" "$CNT/na" X >/dev/null 2>&1
+{ [ "$(jq -r '[.checks[] | select(.id == "license")][0].detail' "$CNT/na_conformance.json")" = "33% (1/3)" ] \
+  && [ "$(jq -c '.licenseCoverage | [.declared, .total, .pct]' "$CNT/na_conformance.json")" = "[1,3,33]" ]; } \
+    && pass "NOASSERTION and none are no license in the license row and in licenseCoverage alike" \
+    || fail "NOASSERTION in the license row" "$(jq -c '[.licenseCoverage, ([.checks[] | select(.id == "license")][0].detail)]' "$CNT/na_conformance.json")"
+# An AI SBOM: the licence coverage the gate cites is the one the licence row shows (components[] without the document root), and softwareComponentCount is the new count.
+MODE=ANALYZE bash "$LIB/validate-sbom.sh" "$FIX/notice-ai-licenses.json" "$CNT/ail" X >/dev/null 2>&1
+MODE=ANALYZE bash "$LIB/evaluate-gate.sh" "$FIX/notice-ai-licenses.json" "$CNT/ail" license-coverage=90 >/dev/null 2>&1
+{ [ "$(jq -r '[.checks[] | select(.id == "license")][0].detail' "$CNT/ail_conformance.json")" = "100% (4/4)" ] \
+  && [ "$(jq -c '.licenseCoverage | [.declared, .total, .pct]' "$CNT/ail_conformance.json")" = "[4,4,100]" ] \
+  && [ "$(jq -r '.softwareComponentCount' "$CNT/ail_conformance.json")" = 5 ] \
+  && [ "$(awk -F'\t' '$2 == "license-coverage=90" { print $1 }' "$CNT/ail_gate.result")" = ok ]; } \
+    && pass "an AI SBOM: licenseCoverage is the licence row's 4/4 and the gate judges it, the component count is 5" \
+    || fail "AI licence coverage" "$(jq -c '[.licenseCoverage, .softwareComponentCount, ([.checks[] | select(.id == "license")][0].detail)]' "$CNT/ail_conformance.json" 2>&1) $(cat "$CNT/ail_gate.result" 2>&1)"
+# The NOTICE lists what the AI subject holds, and a run's head count is cached under the run's own folder by the SHA-256 of the document.
+{ MODE=SOURCE bash "$LIB/generate-notice.sh" "$CNT/modelroot.json" "$CNT/mr-n" X >/dev/null 2>&1; grep -q -- '^  - inner@1$' "$CNT/mr-n_NOTICE.txt" \
+  && ! grep '^Counted:' "$CNT/mr-n_NOTICE.txt" | grep -q other; } \
+    && pass "NOTICE: a package held by the AI model root is listed with its licence, and the Counted line has no unexplained remainder" \
+    || fail "NOTICE of an AI model root" "$(grep -n 'inner\|^Total\|^Counted' "$CNT/mr-n_NOTICE.txt")"
+mkdir -p "$CNT/cache"
+cnt_h1=$(BOMLENS_NCOMP_CACHE_DIR="$CNT/cache" bash -c '. "$1/report-common.sh"; report_bom_facts "$2"; printf %s "$RB_NCOMP"' _ "$LIB" "$CNT/source.json")
+cnt_key=$( { cat "$CNT/source.json" "$LIB/source-project.jq"; printf '%s%s' "" "
+            sp_software | length"; } | sha256sum | cut -d' ' -f1)
+echo 999 > "$CNT/cache/planted"
+cnt_h2=$(MODE="" BOMLENS_NCOMP_CACHE_DIR="$CNT/cache" bash -c '. "$1/report-common.sh"; report_bom_facts "$2"; printf %s "$RB_NCOMP"' _ "$LIB" "$CNT/source.json")
+{ [ "$cnt_h1" = 4 ] && [ "$cnt_h2" = 4 ] && [ "$(cat "$CNT/cache/$cnt_key" 2>/dev/null)" = 4 ] && [ "$(ls "$CNT/cache" | wc -l)" = 2 ]; } \
+    && pass "the report head count is cached by the SHA-256 of the document in the run's folder, and another file there is not read" \
+    || fail "head count cache" "$cnt_h1 $cnt_h2 $(ls "$CNT/cache")"
+cnt_head() {  # <name> <mode> <expected>: the head of the conformance report
+    local html
+    MODE="$2" bash "$LIB/validate-sbom.sh" "$CNT/$1.json" "$CNT/$1-h" "X" >/dev/null 2>&1
+    html="$(grep -o 'data-count="[0-9]*"\|[0-9][0-9,]* components' "$CNT/$1-h_conformance.html" 2>/dev/null | head -n 1)"
+    case "$html" in
+        *"$3 components"*|*"\"$3\""*) pass "component count ($1, $2): the conformance report head says $3 components" ;;
+        *) fail "component count ($1, $2): report head" "$html" ;;
+    esac
+}
+cnt_head source SOURCE 4
+cnt_head merge MERGE 3
+# The whole fixture set: no run may disagree, and the rows and the files are reported beside the count.
+mapfile -t cnt_fixtures < <(find "$ROOT_DIR/tests/fixtures" -name '*.json' | sort)
+cnt_all="$(COUNT_AGREE_CONFORMANCE=0 COUNT_AGREE_MODES="SOURCE IMAGE MERGE" python3 "$ROOT_DIR/tests/lib/count-agree.py" \
+    "${cnt_fixtures[@]}" 2>&1 >/dev/null | tail -n 1)"
+case "$cnt_all" in
+    runs\ *,\ disagree\ 0) pass "component count over the fixtures: $cnt_all" ;;
+    *) fail "component count over the fixtures" "$cnt_all" ;;
+esac
 
 # shard: closing summary
 echo ""

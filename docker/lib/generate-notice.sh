@@ -100,8 +100,15 @@ if [ -f "$SCRIPT_DIR/source-project.jq" ]; then
 "
 else
     echo "[notice] WARN: source-project.jq is missing beside generate-notice.sh; what is nested in a project of the scanned tree is not listed" >&2
-    SP_DEF='def sp_listed: [ (.components | arrays | .[]) | objects ];'
+    SP_DEF='def sp_listed: [ (.components | arrays | .[]) | objects ]; def sp_rows_with_root: sp_listed; def sp_layer_root_data: [];'
 fi
+# The entries this notice lists: the rows of the document as the conformance
+# check reads them, with the model or dataset an AI SBOM describes first and what
+# it holds (once by bom-ref), and the data a merge's input root holds (the web
+# server lists it in the root's place).
+SP_DEF="$SP_DEF
+def notice_rows: sp_rows_with_root as \$r | \$r + (\$r | sp_layer_root_data);
+"
 
 # purl_src($purl): infer a human-usable package-registry/download URL from a purl
 # for the registry types we can map safely. Returns null when the type is unknown
@@ -247,14 +254,11 @@ LICENSE_MAP=$(jq -r "$SP_DEF$NORMALIZE_DEF$SRC_DEF$FIRST_PARTY_DEF"'
   def is_file($c): ($c.type // "") == "file";
   # A dataset scan describes one published item and has no components[]: the
   # item sits in the document root. Its terms are exactly what a notice exists
-  # to carry (CC-BY asks for attribution like any other licence), so the root is
-  # folded in when the collectors marked it as one they fetched. Every other
-  # root is the scanned project itself and stays out.
-  def collected_root:
-    [ .metadata | objects | .component | objects ]
-    | map(select((.type // "") == "data"
-                 and ((.properties // []) | any(.name == "bomlens:dataset:collectedBy"))));
-  [ collected_root[], (sp_listed[]? | select(first_party | not))
+  # to carry (CC-BY asks for attribution like any other licence), so a model or a
+  # dataset the collectors marked as one they fetched is listed as a row with
+  # what it holds (notice_rows). Every other root is the scanned project itself
+  # and stays out.
+  [ notice_rows[]? | select(first_party | not)
     | . as $c
     | { comp: (($c.name // "unknown") + (if $c.version then "@" + $c.version else "" end)
                + (if ($c.type // "") == "data" then " [dataset]" else "" end)),
@@ -301,23 +305,46 @@ LICENSE_MAP=$(jq -r "$SP_DEF$NORMALIZE_DEF$SRC_DEF$FIRST_PARTY_DEF"'
   | sort_by(.license)
 ' "$SBOM")
 
-TOTAL_COMP=$(jq "$SP_DEF$FIRST_PARTY_DEF"'[ ([.metadata | objects | .component | objects]
-                   | map(select((.type // "") == "data"
-                                and ((.properties // []) | any(.name == "bomlens:dataset:collectedBy")))))[],
-                   (sp_listed[]? | select(first_party | not)) ] | length' "$SBOM")
+TOTAL_COMP=$(jq "$SP_DEF$FIRST_PARTY_DEF"'[ notice_rows[]? | select(first_party | not) | select(.type != "file" and .type != "operating-system") ] | length' "$SBOM")
 # What the total is made of, so the same project does not read as 15 here and 96
-# elsewhere: OS packages and file entries are counted next to libraries. Empty when
-# the SBOM holds only libraries.
+# elsewhere. The total is the entries this notice lists: the software components
+# (the closing summary's and the conformance report's count, sp_software in
+# source-project.jq) with three differences, each named on the "Counted:" line
+# whenever it applies: a merge's input roots, which this notice lists with their
+# licences; the scanned artifact of a received SBOM in the shape of an image or
+# firmware scan, listed as any component; and the first-party components, which a
+# notice leaves out. Any other difference is printed as "other" (a defect). The
+# files a scan catalogued and the operating-system entry
+# are listed apart and not counted. Empty when the total is the software count
+# and the SBOM holds only libraries.
 TOTAL_BASIS=$(jq -r "$SP_DEF$FIRST_PARTY_DEF"'def kind: if .type == "file" then "file"
         elif .type == "operating-system" then "osrel"
         elif ((.purl // "") | test("^pkg:(deb|rpm|apk|alpm)/")) then "os"
         else "lib" end;
-    [ sp_listed[]? | select(first_party | not) | kind ] as $k
+    def software: select(.type != "file" and .type != "operating-system");
+    def pl($n; $one; $many): "\($n) " + (if $n == 1 then $one else $many end);
+    sp_structure_target_refs as $st
+    | notice_rows as $all
+    | [ $all[] | select(first_party | not) ] as $l
+    | ([ $l[] | kind ]) as $k
     | ([ $k[] | select(. == "os") ] | length) as $os
     | ([ $k[] | select(. == "osrel") ] | length) as $r
     | ([ $k[] | select(. == "file") ] | length) as $f
-    | if $os + $r + $f == 0 then empty
-      else "\($k | length - $os - $r - $f) libraries, \($os) OS packages\(if $r > 0 then ", \($r) operating system" else "" end), \($f) files" end' "$SBOM" 2>/dev/null || true)
+    | ([ $l[] | software | select(sp_is_layer_root) ] | length) as $lr
+    | ([ $l[] | software | select(sp_is_structure_target($st)) ] | length) as $str
+    | ([ $all[] | select(first_party) | software
+         | select((sp_is_scan_target or sp_is_layer_root or sp_is_ai_usage or sp_is_structure_target($st) or sp_is_project) | not) ] | length) as $fp
+    | (sp_software | length) as $sw
+    | ($k | length - $os - $r - $f) as $listed
+    | ($listed + $os - ($sw + $lr + $str - $fp)) as $rest
+    | ([ (if $lr > 0 then pl($lr; "input root of the merge"; "input roots of the merge") else empty end),
+         (if $str > 0 then pl($str; "scanned artifact of the received SBOM"; "scanned artifacts of the received SBOM") else empty end),
+         (if $rest != 0 then pl($rest; "other entry"; "other entries") else empty end) ] | join(", ")) as $extra
+    | ([ (if $r > 0 then pl($r; "operating system entry"; "operating system entries") else empty end),
+         (if $f > 0 then pl($f; "file"; "files") else empty end),
+         (if $fp > 0 then pl($fp; "first-party component"; "first-party components") else empty end) ] | join(", ")) as $apart
+    | if $os + $r + $f + $lr + $str + $fp == 0 and $rest == 0 then empty
+      else "\(pl($listed - $lr - $str; "library"; "libraries")), \(pl($os; "OS package"; "OS packages"))\(if $extra != "" then ", " + $extra else "" end)\(if $apart != "" then "; not counted: " + $apart else "" end)" end' "$SBOM" 2>/dev/null || true)
 TOTAL_LIC=$(echo "$LICENSE_MAP" | jq 'length')
 GEN_AT=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
 

@@ -28,6 +28,7 @@ import {
   listScans,
   loadScan,
   withAllComponents,
+  componentRows,
   saveVexVerdict,
   stashGitCred,
   startScan,
@@ -780,6 +781,14 @@ describe("buildAndroidSdkImage", () => {
 // ---------------------------------------------------------------------------
 // Re-scan seeding
 // ---------------------------------------------------------------------------
+describe("componentRows", () => {
+  it("is the rows the list can show, and the software count where the server sent none", () => {
+    expect(componentRows({ components: 15, componentRows: 96 })).toBe(96);
+    expect(componentRows({ components: 15 })).toBe(15);
+    expect(componentRows(undefined)).toBe(0);
+  });
+});
+
 describe("formSourceOf", () => {
   it("leaves every source the picker offers alone", () => {
     for (const s of SOURCE_TYPES) expect(formSourceOf(s)).toBe(s);

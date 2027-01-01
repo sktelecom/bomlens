@@ -719,7 +719,16 @@ cdx_checks() {
          | select((\$knowntypes | index(\$ty)) == null) | \$pu ]) as \$unk_type
     | (\$okvers | split(\" \")) as \$vers
     | ((.specVersion // \"\") | tostring) as \$sv
-    | ((\$c | map(select((.licenses // []) | length > 0)) | length)) as \$lic_ok
+    # The licence row reads the entries that can carry a licence: a file or an
+    # operating-system entry does not, and is not counted (as licenseCoverage,
+    # the set the --fail-on license-coverage gate cites, leaves it out). A
+    # license of NOASSERTION or NONE is not a declaration, as there.
+    | ([ \$c[] | select(.type != \"file\" and .type != \"operating-system\") ]) as \$lc
+    | (\$lc | length) as \$ltot
+    | ((\$lc | map(select([ (.licenses // [])[] | objects
+                            | (.license.id // .license.name // .expression // \"\")
+                            | select(type == \"string\" and . != \"\" and (ascii_upcase != \"NOASSERTION\") and (ascii_upcase != \"NONE\")) ]
+                          | length > 0)) | length)) as \$lic_ok
     | ((\$c | map(select(has_hash or bsi_files_all(has_hash))) | length)) as \$hash_ok
     | (if \$structEdges != null then \$structEdges
        else ([ .dependencies[]? | .dependsOn[]? ] | length) end) as \$dep_edges
@@ -882,11 +891,11 @@ cdx_checks() {
                    elif \$agg==\"unknown\" then \", graph completeness unknown (no positive evidence found, not a defect)\"
                    else \", declared \(\$agg)\" end)), missing:[]},
        {id:\"license\", label:\"License coverage (>= \(\$licmin)%, recommended)\", required:false,
-        source:(if \$tot==0 then \"na\" else \"auto\" end),
-        naKind:(if \$tot==0 then \"not-applicable\" else \"\" end),
-        status:(if \$tot>0 and pct(\$lic_ok;\$tot) >= \$licmin then \"pass\" else \"warn\" end),
-        detail:(if \$tot==0 then \"nothing to measure\"
-                else \"\(pct(\$lic_ok;\$tot))% (\(\$lic_ok)/\(\$tot))\" end), missing:[]},
+        source:(if \$ltot==0 then \"na\" else \"auto\" end),
+        naKind:(if \$ltot==0 then \"not-applicable\" else \"\" end),
+        status:(if \$ltot>0 and pct(\$lic_ok;\$ltot) >= \$licmin then \"pass\" else \"warn\" end),
+        detail:(if \$ltot==0 then \"nothing to measure\"
+                else \"\(pct(\$lic_ok;\$ltot))% (\(\$lic_ok)/\(\$ltot))\" end), missing:[]},
        {id:\"hash\", label:\"Hash coverage (>= \(\$hashmin)%, recommended)\", required:false,
         source:(if \$tot==0 then \"na\" else \"auto\" end),
         naKind:(if \$tot==0 then \"not-applicable\" else \"\" end),
@@ -1680,15 +1689,25 @@ cdx_signal() {
       def layer_root: ((.type // "") | IN("application", "container", "firmware", "device", "platform"))
                       and any(.properties[]?; .name == "bomlens:layerRoot" and .value == "true")
                       and ($ENV.MODE // "") == "MERGE";
-      ([ .components[]? | select(.type != "operating-system" and .type != "file") ]) as $s
+      # The subject of an AI scan (a model, or a collected dataset, as the
+      # document root) is a component with what it holds (sp_every_with_root),
+      # and so is the uncollected data a merge'"'"'s input root holds.
+      ([ (if (_sp_root_rows | length) > 0 then sp_every_with_root else .components[]? end) | select(type == "object")
+         | select(.type != "operating-system" and .type != "file") ]) as $s
       | ($s | length) as $n
-      | ([ $s[] | select((layer_root or sp_is_structure_target($st)) | not) ] | length) as $counted
-      | ([ $s[] | select([ (.licenses // [])[] | objects
+      | (([ $s[] | select((layer_root or sp_is_structure_target($st)) | not) ] | length) + ($s | sp_layer_root_data | length)) as $counted
+      # The licence coverage is over the entries of components[] (without the
+      # document root), the set the licence rows of this report and the
+      # `--fail-on license-coverage` gate read, so the gate cites what the
+      # report shows. The count above is over the software components.
+      | ([ .components[]? | select(type == "object") | select(.type != "operating-system" and .type != "file") ]) as $cov
+      | ($cov | length) as $covn
+      | ([ $cov[] | select([ (.licenses // [])[] | objects
                             | (.license.id // .license.name // .expression // "")
                             | select(type == "string" and . != "" and (ascii_upcase != "NOASSERTION") and (ascii_upcase != "NONE")) ]
                           | length > 0) ] | length) as $d
       | { softwareComponentCount: $counted, emptyResult: ($n == 0),
-          licenseCoverage: { declared: $d, total: $n, pct: (if $n == 0 then null else (($d * 100 / $n) | floor) end) } }' "$SBOM" 2>/dev/null || echo '{}'
+          licenseCoverage: { declared: $d, total: $covn, pct: (if $covn == 0 then null else (($d * 100 / $covn) | floor) end) } }' "$SBOM" 2>/dev/null || echo '{}'
 }
 spdx_json_signal() {
     jq -c '
