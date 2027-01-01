@@ -6621,6 +6621,24 @@ def isolated_scan_sibling(mode, env):
 # and the network, so their sibling gets /dev/null where the socket would be.
 # The command line gives the socket to the same two modes (scripts/bomlens.sh).
 _SIBLING_ENGINE_MODES = ("SOURCE", "IMAGE")
+# An IMAGE target the scanner tools read without the engine: a saved image
+# (docker-archive:, oci-archive:, oci-dir:) and registry:<name>, which syft and
+# Trivy pull themselves. A plain name or docker: may exist only in the engine,
+# so those keep the socket. The command line makes the same split
+# (image_needs_engine in scripts/bomlens.sh). Both sibling and CLI mount the
+# socket only at /var/run/docker.sock (a Podman compatibility socket reaches
+# the scan there too), which is the one path the /dev/null cover replaces.
+_IMAGE_NO_ENGINE_SCHEMES = ("docker-archive:", "oci-archive:", "oci-dir:", "registry:")
+
+
+def _sibling_needs_engine(mode, target_image=None):
+    """True when the sibling for `mode` (and, for IMAGE, its target) gets the
+    engine socket; False gives it the /dev/null cover instead."""
+    if mode not in _SIBLING_ENGINE_MODES:
+        return False
+    if mode == "IMAGE" and target_image and target_image.startswith(_IMAGE_NO_ENGINE_SCHEMES):
+        return False
+    return True
 
 # AI usage scenarios (the CLI's --usage) the model risk assessment may be scoped
 # to; forwarded to assess-ai-risk.sh as AI_USAGE_CONTEXT. A closed allowlist:
@@ -7473,7 +7491,7 @@ def run_sibling_scan(image, mode, out_dir, on_log, *, upload_file=None, model_id
         *scan_mounts,
         # The engine socket only for a mode that uses it. For the others the
         # socket path is covered with /dev/null, as for the SPDX export below.
-        *(["-v", "/var/run/docker.sock:/var/run/docker.sock"] if mode in _SIBLING_ENGINE_MODES
+        *(["-v", "/var/run/docker.sock:/var/run/docker.sock"] if _sibling_needs_engine(mode, target_image)
           else ["--mount", "type=bind,source=/dev/null,target=/var/run/docker.sock"]),
         *trivy_cache,
         *sign_args,

@@ -355,6 +355,25 @@ for _mode, _kw in (
         # Before the image: a docker-run flag, not an argument to the entrypoint.
         assert _a.index(_sock_cover) < _a.index("ghcr.io/sktelecom/bomlens-deep-cve:latest"), (_mode, _a)
 
+# An IMAGE target the tools read without the engine (a saved image, a registry
+# reference) gets the cover; a plain name (maybe only in the engine) or docker:
+# keeps the socket.
+for _ref, _engine in (("alpine:3.20", True), ("docker:alpine:3.20", True), ("myapp", True),
+                      ("docker-archive:/x/a.tar", False), ("oci-archive:/x/a.tar", False),
+                      ("oci-dir:/x/layout", False), ("registry:alpine:3.20", False)):
+    captured.clear()
+    rc = server.run_sibling_scan("ghcr.io/sktelecom/bomlens-deep-cve:latest", "IMAGE", run_out,
+                                 lambda ln: None, target_image=_ref,
+                                 extra_env={"PROJECT_NAME": "p", "PROJECT_VERSION": "1"})
+    assert rc == 0, (_ref, rc)
+    _a = captured["args"]
+    assert ("TARGET_IMAGE=%s" % _ref) in _a, (_ref, _a)
+    if _engine:
+        assert _a[_a.index(_sock_v) - 1] == "-v" and _sock_cover not in _a, (_ref, _a)
+    else:
+        assert _sock_v not in _a and _a[_a.index(_sock_cover) - 1] == "--mount", (_ref, _a)
+assert server._sibling_needs_engine("SOURCE", None) and not server._sibling_needs_engine("BINARY", "docker:x")
+
 # When the mounts cannot be narrowed, the sibling is not started at all (no
 # fallback to the whole folder), with an error in the log.
 captured.clear()

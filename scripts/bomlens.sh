@@ -5066,7 +5066,15 @@ else
     # need their heavier opt-in images; others use the base image.
     VOL=""; ENVV=""; RUN_IMAGE="$POSTPROCESS_IMAGE"
     case "$MODE" in
-        IMAGE)  VOL="-v \"$(hostpath "$OUTPUT_HOST_DIR")\":/host-output -v /var/run/docker.sock:/var/run/docker.sock"; ENVV="-e TARGET_IMAGE=\"$TARGET\""
+        IMAGE)  VOL="-v \"$(hostpath "$OUTPUT_HOST_DIR")\":/host-output"
+                # The engine socket only for a target that may exist in the
+                # engine alone (a plain name, docker:). A saved image and a
+                # registry: reference are read by syft and Trivy themselves.
+                case "$TARGET" in
+                    docker-archive:*|oci-archive:*|oci-dir:*|registry:*) ;;
+                    *) VOL="$VOL -v /var/run/docker.sock:/var/run/docker.sock" ;;
+                esac
+                ENVV="-e TARGET_IMAGE=\"$TARGET\""
                 # Registry access for an image the daemon does not have. Names
                 # only: docker reads the values from this environment, so a
                 # password does not show in `ps`.
