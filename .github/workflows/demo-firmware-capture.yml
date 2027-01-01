@@ -107,12 +107,28 @@ jobs:
             echo "root type:  $(jq -r '.metadata.component.type' "$bom")" >> "$GITHUB_STEP_SUMMARY"
           fi
 
+      # The scan mode bomlens.sh recorded for the SBOM stays on this runner.
+      # It goes along in out/.run-records, which capture-demo-data.sh reads,
+      # so the run is not captured as a received SBOM. Copy that folder into
+      # the capture folder together with the run folder.
+      - name: Keep the record of the scan mode with the output
+        run: |
+          set -euo pipefail
+          records="${XDG_STATE_HOME:-$HOME/.local/state}/bomlens/scan-guard/run-records"
+          mkdir -p out/.run-records
+          for bom in out/*/*_bom.json; do
+            rec="$records/$(sha256sum "$bom" | cut -d' ' -f1).json"
+            test -f "$rec" || { echo "::error::no scan mode recorded for $bom"; exit 1; }
+            cp "$rec" out/.run-records/
+          done
+
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: demo-firmware-scan
           path: out/
           # The run folder carries a dot-prefixed .scanmeta.json recording what
           # was scanned; the Overview reads it to show the firmware's filename.
-          # upload-artifact skips hidden files by default, which would drop it.
+          # out/.run-records is dot-prefixed too. upload-artifact skips hidden
+          # files by default, which would drop them.
           include-hidden-files: true
           retention-days: 7

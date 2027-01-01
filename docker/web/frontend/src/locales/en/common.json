@@ -1422,6 +1422,7 @@
     },
     "detectionStaticFrom": "Read from the lock file ({{file}}), no build",
     "detectionStatic": "Read from the lock file, no build",
+    "modeNotRecorded": "Read as a received SBOM: no scan of this version on this computer recorded it. Scan the input again to read its project and layer groups.",
     "buildWhyRequestedMaven": "Requested with the Maven option",
     "buildWhyRequestedGradle": "Requested with the Gradle option",
     "buildWhyBothDefaultGradle": "Both pom.xml and build.gradle were found; Gradle is the default (choose Maven to read pom.xml)",

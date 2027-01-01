@@ -48,7 +48,11 @@ const PROVENANCE_ICON: Record<ProvenanceKind, ElementType> = {
  */
 export function OverviewHeaderLines({ result }: { result: DoneEvent }) {
   const { t } = useTranslation();
-  const provenance = provenanceOf(result.scanConfig);
+  // A result no scan on this computer recorded is read as received: its
+  // scan-config sidecar came with the folder, so what it says was scanned is
+  // not shown.
+  const received = result.modeRecorded === false && Boolean(result.sbom);
+  const provenance = received ? null : provenanceOf(result.scanConfig);
   const Icon = provenance ? PROVENANCE_ICON[provenance.kind] : null;
   return (
     <>
@@ -57,6 +61,11 @@ export function OverviewHeaderLines({ result }: { result: DoneEvent }) {
           <Icon size={14} />
           <span>{t(provenance.labelKey)}</span>
           <code title={provenance.value}>{provenance.value}</code>
+        </span>
+      )}
+      {received && (
+        <span className="bl-ov-prov" data-testid="mode-not-recorded">
+          {t("overview.modeNotRecorded")}
         </span>
       )}
       {result.sbom?.detection === "static" && (

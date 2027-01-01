@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `--purl <purl>` writes the product's package URL on the root of a scan (its syntax is checked, and a version in it must equal `--version`), and `--first-party` and `--first-party-hash <file>` mark the product as your own software and record the SHA-512 of the delivered file. With `--supplier`, a merged SBOM then needs no purl for that product under `skt-submission`, and `--merge` keeps a stated purl.
 
+### Changed
+
+- The web UI reads the project, layer root and scan target marks of a result by the scan mode that the web UI, the desktop app or `bomlens.sh` recorded for its SBOM in the state folder the launcher mounts, no longer by `.scanmeta.json` or `bomlens-result.json` in the result folder. The results already in the output folder, including any copied there before, are recorded with their earlier mode the first time this version starts, so they keep their project and layer groups. A result added after that without a record, such as a folder copied from another computer, or one whose SBOM changed after the scan, opens as a received SBOM, and its Overview says so. (reference/ui.md)
+
 ### Fixed
 
 - A firmware scan no longer catalogs the root filesystem a second time when an extra package database root holds it, such as the unpacked folder itself: that root is read without the root filesystem's subtree, so the packages found outside it are kept and none appear twice.
