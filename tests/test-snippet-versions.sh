@@ -191,6 +191,18 @@ same && pass "an index that does not hold the component leaves the output as it 
 run "$TMP/tietree" "$TMP/whole-tielib.json" SCANOSS_VERSION_INDEX="$TMP/tie.sqlite3"
 c="$(jq -c '.components[0] | [has("version"), has("cpe"), (.properties[] | select(.name == "bomlens:versionCandidates") | .value)]' "$TMP/whole-out.json")"
 [ "$c" = '[false,false,"2.0,3.0"]' ] && pass "a tie gives no version, no cpe and the releases as candidates in release order" || fail "tie" "$c"
+# a person names one of the tied releases: the version, the cpe and the purl version follow it
+jq 'map_values(map(.purl = ["pkg:github/acme/tielib@1.0"]))' "$TMP/whole-tielib.json" > "$TMP/whole-tiepurl.json"
+run "$TMP/tietree" "$TMP/whole-tiepurl.json" SCANOSS_VERSION_INDEX="$TMP/tie.sqlite3"
+c="$(jq -c '.components[0] | [.purl, has("cpe"), has("_tie")]' "$TMP/whole-out.json")"
+echo '[{"component":"pkg:github/acme/tielib@1.0","decision":"version","version":"2.0","reason":"release notes","reviewer":"r"}]' > "$TMP/tie-decisions.json"
+run "$TMP/tietree" "$TMP/whole-tiepurl.json" SCANOSS_VERSION_INDEX="$TMP/tie.sqlite3" SCANOSS_DECISIONS="$TMP/tie-decisions.json"
+c="$c$(jq -c '.components[0] | [.version, .purl, .cpe, has("_tie")]' "$TMP/whole-out.json")"
+[ "$c" = '["pkg:github/acme/tielib",false,false]["2.0","pkg:github/acme/tielib@2.0","cpe:2.3:a:acme:tielib:2.0:*:*:*:*:*:*:*",false]' ] \
+    && pass "a tie settled in review gets the cpe and the purl version of the named release" || fail "tie decision" "$c $(cat "$TMP/run.log")"
+jq 'map_values(map(.cpe = ["cpe:/a:acme:uniqlib:1.0"]))' "$TMP/whole-uniqlib.json" > "$TMP/whole-cpe22.json"
+run "$TMP/uniqtree" "$TMP/whole-cpe22.json" SCANOSS_VERSION_INDEX="$TMP/uniq.sqlite3"
+[ "$(jq -r '.components[0].cpe' "$TMP/whole-out.json")" = "cpe:/a:acme:uniqlib:2.0" ] && pass "a cpe in the older form follows the chosen version" || fail "cpe 2.2" "$(cat "$TMP/whole-out.json")"
 # a file the index has but that the engine matched twice counts once; odd entries are skipped
 jq '.["src/a.c"] += .["src/a.c"] | .["src/x.c"] = "x" | .["src/y.c"] = [{"id": "file", "component": "uniqlib"}, {"id": "none"}]' "$TMP/whole-uniqlib.json" > "$TMP/whole-odd.json"
 run "$TMP/uniqtree" "$TMP/whole-odd.json" SCANOSS_VERSION_INDEX="$TMP/uniq.sqlite3"

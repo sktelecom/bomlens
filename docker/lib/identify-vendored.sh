@@ -286,7 +286,8 @@ jq -c --argjson minfiles "$MIN_FILES" --slurpfile fileversions "$FILE_VERSIONS" 
         | (if ($purls | length) > 0 then ($purls | group_by(.) | max_by(length) | .[0]) else null end) as $purl
         | (if ($vers | length) > 0 then ($vers | group_by(.) | max_by(length) | .[0]) else "" end) as $ver
         # The releases the line index says hold the most of the files: one is the version, several are listed
-        # as candidates with no version (and no cpe or purl version), as in the source match review.
+        # as candidates with no version, as in the source match review. The cpe and the purl version of those
+        # stay until the decisions are applied below, which correct them when a person names the release.
         | ($g[0].name) as $cname
         | ( ($fileversions[0][($cname | ascii_downcase)].versions // [])
             | map(if type == "string" then (ltrimstr($cname + "-") | ltrimstr($cname + "_") | sub("^[vV](?=[0-9])"; "")) else "" end)
@@ -294,12 +295,14 @@ jq -c --argjson minfiles "$MIN_FILES" --slurpfile fileversions "$FILE_VERSIONS" 
         | (if ($held | length) > 0 and all($held[]; . != "" and (contains(",") | not)) then $held else null end) as $fix
         | (if $fix != null and ($fix | length) == 1 then $fix[0] else null end) as $only
         | (if $fix != null and ($fix | length) > 1 then ($fix | join(",")) else null end) as $cands
-        | (if $fix == null or ($purl | type) != "string" then $purl
-           else $purl | sub("^(?<head>[^?#]*)@[^@/?#]*(?<rest>[?#].*)?$"; .head + (if $only != null then "@" + ($only | @uri | gsub("%2B"; "+")) else "" end) + (.rest // ""))
+        | (if $only == null or ($purl | type) != "string" then $purl
+           else $purl | sub("^(?<head>[^?#]*)@[^@/?#]*(?<rest>[?#].*)?$"; .head + "@" + ($only | @uri | gsub("%2B"; "+")) + (.rest // ""))
            end) as $outpurl
         | ($g | map(.cpe) | map(select(. != null)) | (.[0] // null)) as $cpe
-        | (if $fix == null or ($cpe | type) != "string" then $cpe
-           elif $only != null and ($cpe | test("^cpe:2\\.3:[^:]*:(?:\\\\.|[^:\\\\])*:(?:\\\\.|[^:\\\\])*:"))
+        | (if $only == null or ($cpe | type) != "string" then $cpe
+           elif ($cpe | test("^cpe:/"))
+           then ($cpe | sub("^(?<head>cpe:/[^:]*:[^:]*:[^:]*)(?::[^:]*)?(?<rest>:.*)?$"; .head + ":" + ($only | @uri) + (.rest // "")))
+           elif ($cpe | test("^cpe:2\\.3:[^:]*:(?:\\\\.|[^:\\\\])*:(?:\\\\.|[^:\\\\])*:"))
            then ($cpe | sub("^(?<head>cpe:2\\.3:[^:]*:(?:\\\\.|[^:\\\\])*:(?:\\\\.|[^:\\\\])*:)(?:\\\\.|[^:\\\\])*";
                             .head + ($only | gsub("(?<c>[^A-Za-z0-9._-])"; "\\" + .c))))
            else null end) as $cpe
@@ -308,6 +311,7 @@ jq -c --argjson minfiles "$MIN_FILES" --slurpfile fileversions "$FILE_VERSIONS" 
             version: (if $only != null then $only elif $fix != null then "" else $ver end),
             purl: $outpurl,
             cpe: $cpe,
+            _tie: (if $cands != null then true else null end),
             licenses: ( [ $g[].licenses[]? ] | map(select(. != null and . != ""))
                         | unique | map({ license: { name: . } }) ),
             properties: ( [
@@ -358,6 +362,15 @@ if [ -n "${SCANOSS_DECISIONS:-}" ] && [ -f "$SCANOSS_DECISIONS" ] && [ "$TRANSFO
     else
         echo "[vendored] WARN: could not apply $SCANOSS_DECISIONS; keeping every match." >&2
     fi
+fi
+
+# Several releases still fit and no decision named one: no cpe and no purl version, so that no vulnerability is
+# looked up for a release nobody chose.
+if jq -c 'map(if ._tie then
+        (if any(.properties[]?; .name == "bomlens:versionCandidates") then
+            del(.cpe) | if (.purl | type) == "string" then .purl |= sub("^(?<head>[^?#]*)@[^@/?#]*(?<rest>[?#].*)?$"; .head + (.rest // "")) else . end
+         else . end) | del(._tie) else . end)' "$COMPS_FILE" > "$WORK/untied.json" 2>/dev/null; then
+    mv "$WORK/untied.json" "$COMPS_FILE"
 fi
 
 NCOMP=$(jq 'length' "$COMPS_FILE" 2>/dev/null || echo 0)

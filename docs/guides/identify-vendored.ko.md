@@ -139,7 +139,7 @@ docker run --rm -v "$PWD:/work" -w /work --entrypoint python3 ghcr.io/sktelecom/
 
 자체 지식 베이스를 쓸 때는 같은 릴리스들의 줄 색인으로 부분 복사의 버전을 좁힙니다. 엔진은 파일 하나와 그 파일이 그대로 든 릴리스를 알려 줍니다. 색인은 같은 경로의 파일 가운데 복사한 줄을 가장 많이 담은 릴리스를 모두 보여 줍니다. 색인에는 줄마다 해시만 있고 소스 원문은 없습니다.
 
-파일 전체를 복사한 경우에도 색인이 버전을 바로잡습니다. 엔진은 각 파일이 든 릴리스 가운데 이른 것을 알려 주므로, 엔진이 주는 버전은 대개 실제보다 이릅니다. `SCANOSS_VERSION_INDEX`를 지정하면 `SCANOSS_SNIPPETS` 설정과 관계없이, 일치한 파일을 가장 많이 담은 릴리스가 컴포넌트의 버전이 됩니다. 같은 수로 겹치는 릴리스가 여럿이면 컴포넌트에 버전을 쓰지 않고 `bomlens:versionCandidates`에 후보를 적으며, 추측한 릴리스로 취약점을 찾지 않도록 CPE도 쓰지 않습니다. 일치한 파일을 색인이 하나도 모르는 컴포넌트는 엔진이 준 버전을 그대로 둡니다. 색인에는 C와 C++ 소스만 들어 있습니다.
+파일 전체를 복사한 경우에도 색인이 버전을 바로잡습니다. 엔진은 각 파일이 든 릴리스 가운데 이른 것을 알려 주므로, 엔진이 주는 버전은 대개 실제보다 이릅니다. `SCANOSS_VERSION_INDEX`를 지정하면 `SCANOSS_SNIPPETS` 설정과 관계없이, 일치한 파일을 가장 많이 담은 릴리스가 컴포넌트의 버전이 됩니다. 같은 수로 겹치는 릴리스가 여럿이면 컴포넌트에 버전을 쓰지 않고 `bomlens:versionCandidates`에 후보를 적으며, 추측한 릴리스로 취약점을 찾지 않도록 CPE도 쓰지 않습니다. 검토에서 릴리스를 고르면 버전이 정해지고 CPE도 다시 들어갑니다. 일치한 파일을 색인이 하나도 모르는 컴포넌트는 엔진이 준 버전을 그대로 둡니다. 검토 판정으로만 추가된 파일 전체 일치도 마찬가지입니다. 색인에는 C와 C++ 소스만 들어 있습니다.
 
 ```bash
 # kb.csv: component,version,tarball. 컴포넌트마다 릴리스 순서로, 이름은 엔진과 같게 씁니다.
@@ -147,7 +147,7 @@ python3 docker/lib/snippet-versions.py build --kb kb.csv --out versions.sqlite3
 SCANOSS_SNIPPETS=true SCANOSS_VERSION_INDEX=versions.sqlite3 SCANOSS_RAW_OUT=raw.json bash docker/lib/identify-vendored.sh <source-dir> vendored.json 1.0
 ```
 
-맞는 릴리스가 둘 이상이면, 검토에서 수락한 컴포넌트(위의 파일 전체 복사 컴포넌트도 같습니다)에는 버전을 쓰지 않고 `bomlens:versionCandidates`에 후보를 적습니다. 릴리스 사이에 이름이나 위치가 바뀐 파일은 따라가지 않습니다.
+맞는 릴리스가 둘 이상이면, 검토에서 수락한 부분 복사 컴포넌트에는 버전을 쓰지 않고 `bomlens:versionCandidates`에 후보를 적습니다. 릴리스 사이에 이름이나 위치가 바뀐 파일은 따라가지 않습니다.
 
 ### 실제 스캔이 돌려주는 것
 
