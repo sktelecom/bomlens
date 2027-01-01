@@ -998,6 +998,10 @@ export interface DoneEvent {
   /** Warning lines the scan emitted, deduplicated and capped. These decide how
    *  far a reader should trust the numbers, and used to vanish with the log. */
   scanWarnings?: string[];
+  /** False when no scan on this computer recorded the mode of this result's
+   *  SBOM (a result folder copied in): the server reads it as a received SBOM
+   *  and honours none of its BomLens marks. Absent on older payloads. */
+  modeRecorded?: boolean;
   /** Set only when `ok` is false and the server had not already sent a
    *  classified `error` event for this run: the scanner's own [ERROR] block(s)
    *  from the log, deduplicated, joined in order, capped at 500 chars (cut
@@ -2444,6 +2448,9 @@ export interface RecentScan {
    * `null` for a scan saved before the config sidecar existed.
    */
   inputSource: SourceType | null;
+  /** False for a result no scan on this computer recorded the mode of, read
+   *  as a received SBOM (see DoneEvent.modeRecorded). */
+  modeRecorded?: boolean;
   /** Unix seconds of the SBOM file mtime. */
   generatedAt: number;
   /** The run stopped because its declaration file was refused: it has no

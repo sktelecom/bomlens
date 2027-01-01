@@ -59,6 +59,11 @@ export function OverviewHeaderLines({ result }: { result: DoneEvent }) {
           <code title={provenance.value}>{provenance.value}</code>
         </span>
       )}
+      {result.modeRecorded === false && result.sbom && (
+        <span className="bl-ov-prov" data-testid="mode-not-recorded">
+          {t("overview.modeNotRecorded")}
+        </span>
+      )}
       {result.sbom?.detection === "static" && (
         <span className="bl-ov-prov" data-testid="detection">
           {result.sbom.detectionSource

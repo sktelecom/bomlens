@@ -5317,6 +5317,28 @@ fi
 # This run's results are on disk: an input it wrote over stays replaced.
 RUN_RESULT_WRITTEN=1
 
+# The mode this run scanned in, kept in the guard-state folder under the
+# SHA-256 of the SBOM it wrote (run-record-<digest>.json). The web UI, which
+# mounts the same folder, reads the marks of an SBOM by the mode recorded
+# there (record_file_mode in docker/web/server.py), so a result this command
+# wrote into the web UI's output folder opens as it would from a web UI scan.
+# Best effort: without the folder or a SHA-256 tool the result opens there as
+# a received SBOM.
+record_run_mode() {
+    local digest rec
+    mkdir -p "$GUARD_STATE_DIR" 2>/dev/null || return 0
+    digest="$(guard_hash < "$OUTPUT_HOST_DIR/$OUTPUT_FILE")" || return 0
+    case "$digest" in ''|*[!0-9a-f]*) return 0 ;; esac
+    [ "${#digest}" -eq 64 ] || return 0
+    case "$MODE" in ''|*[!A-Z]*) return 0 ;; esac
+    rec="$GUARD_STATE_DIR/run-record-$digest.json"
+    if printf '{"mode":"%s"}\n' "$MODE" > "$rec.$$.tmp" 2>/dev/null; then
+        mv -f "$rec.$$.tmp" "$rec" 2>/dev/null || rm -f "$rec.$$.tmp" 2>/dev/null || true
+    fi
+    return 0
+}
+record_run_mode
+
 # Where the summary's warnings send the reader for details: the lines above,
 # or, when a quiet run hid them, the scan log that has them.
 LOG_REF="the log above"

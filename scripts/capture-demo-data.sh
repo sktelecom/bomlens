@@ -81,7 +81,11 @@ fi
 echo "[INFO] capturing ${#RUNS[@]} run(s) from $SRC"
 
 SERVER_LOG="$(mktemp)"
-SBOM_OUTPUT_DIR="$SRC" UI_PORT="$PORT" python3 "$ROOT/docker/web/server.py" \
+# The state folder where bomlens.sh records the scan mode of each SBOM it
+# writes (record_run_mode), so the runs it wrote are read as those scans and
+# not as received SBOMs. Set BOMLENS_STATE_DIR to read another one.
+STATE_DIR="${BOMLENS_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/bomlens/scan-guard}"
+BOMLENS_STATE_DIR="$STATE_DIR" SBOM_OUTPUT_DIR="$SRC" UI_PORT="$PORT" python3 "$ROOT/docker/web/server.py" \
     >"$SERVER_LOG" 2>&1 &
 SERVER_PID=$!
 cleanup() {

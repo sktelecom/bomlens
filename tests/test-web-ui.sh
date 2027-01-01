@@ -27,6 +27,11 @@ command -v curl >/dev/null 2>&1 || { echo "[ERROR] curl required"; exit 1; }
 
 WORK="$(mktemp -d)"
 OUT="$WORK/out"; mkdir -p "$OUT"
+# The guard-state folder a launcher mounts, where the server keeps the mode of
+# each SBOM a scan wrote (record_file_mode). Shared by the server and the
+# helper processes below, so a mode one of them records is read by the other.
+# A section that needs its own sets BOMLENS_STATE_DIR itself.
+export BOMLENS_STATE_DIR="$WORK/state"; mkdir -p "$BOMLENS_STATE_DIR"
 # Every server here runs as on a host, wherever the tests run (in a CI
 # container too): only the section that tests the container case sets its own
 # marker. SBOM_CONTAINER_MARKERS replaces the whole in-container check.
@@ -3666,6 +3671,7 @@ import sys, os, re
 sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
 import server
 server.write_scanmeta(os.path.join(os.environ["SBOM_OUTPUT_DIR"], "ccagree_1.0"), {"source": "folder", "mode": "SOURCE"})
+server.record_run_mode(os.path.join(os.environ["SBOM_OUTPUT_DIR"], "ccagree_1.0"), "SOURCE")
 s = server.sbom_summary("ccagree_1.0")
 cc = s["conflictCounts"]
 # busybox and its file, and the file of mit: 3 incompatible; nolic once (the
@@ -3732,6 +3738,7 @@ for name, doc in docs.items():
         f = os.path.join(d, run + "_bom.json")
         json.dump(full, open(f, "w"))
         server.write_scanmeta(d, {"source": "folder", "mode": mode})
+        server.record_run_mode(d, mode)
         s = server.sbom_summary(run)
         got = [s.get("maliciousCount", 0), s["conflictCounts"]["incompatible"]]
         q = '[sp_every_package] as $p | [[$p[] | select(any(.properties[]?; .name == "bomlens:malicious"))] | length, [$p[] | select(any(.properties[]?; .name == "bomlens:licenseConflict" and .value == "incompatible"))] | length]'
@@ -3801,12 +3808,14 @@ import sys, os
 sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
 import server
 server.write_scanmeta(os.path.join(os.environ["SBOM_OUTPUT_DIR"], "lrfind_1.0"), {"source": "sbom-merge", "mode": "MERGE"})
+server.record_run_mode(os.path.join(os.environ["SBOM_OUTPUT_DIR"], "lrfind_1.0"), "MERGE")
 s = server.sbom_summary("lrfind_1.0")
 assert s["maliciousCount"] == 1 and s["conflictCounts"]["incompatible"] == 1, s
 assert s["layerRootFindings"] == [{"name": "vendor-fw", "version": "2", "purl": "pkg:generic/vendor-fw@2",
                                     "malicious": True, "licenseConflict": "incompatible"}], s["layerRootFindings"]
 # A run that did not write the mark has no layer roots to name.
 server.write_scanmeta(os.path.join(os.environ["SBOM_OUTPUT_DIR"], "lrfind_1.0"), {"source": "sbom", "mode": "ANALYZE"})
+server.record_run_mode(os.path.join(os.environ["SBOM_OUTPUT_DIR"], "lrfind_1.0"), "ANALYZE")
 assert "layerRootFindings" not in server.sbom_summary("lrfind_1.0")
 d = server.sbom_summary("dupfile_1.0")
 rows = {r["name"]: r for r in d["componentList"]}
@@ -3814,10 +3823,12 @@ assert d["maliciousCount"] == 1, d
 assert rows["p"]["nestedMalicious"] == ["qf@1"], rows["p"]
 assert [e["name"] for e in rows["p"]["nestedLicenseConflict"]] == ["qf"], rows["p"]
 server.write_scanmeta(os.path.join(os.environ["SBOM_OUTPUT_DIR"], "tworows_1.0"), {"source": "sbom-merge", "mode": "MERGE"})
+server.record_run_mode(os.path.join(os.environ["SBOM_OUTPUT_DIR"], "tworows_1.0"), "MERGE")
 tw = server.sbom_summary("tworows_1.0")
 prow = [r for r in tw["componentList"] if r["name"] == "p"]
 assert len(prow) == 1 and prow[0].get("nestedMalicious") == ["pf@1"], prow
 server.write_scanmeta(os.path.join(os.environ["SBOM_OUTPUT_DIR"], "flatdup_1.0"), {"source": "sbom-merge", "mode": "MERGE"})
+server.record_run_mode(os.path.join(os.environ["SBOM_OUTPUT_DIR"], "flatdup_1.0"), "MERGE")
 fd = server.sbom_summary("flatdup_1.0")
 named = [r.get("nestedMalicious") for r in fd["componentList"] if r["name"] == "p"]
 assert fd["maliciousCount"] == 3 and sum(len(n or []) for n in named) == 1, (fd["maliciousCount"], named)
@@ -6160,6 +6171,7 @@ OUT = os.environ["SBOM_OUTPUT_DIR"]
 # The runs that wrote the scan-target marks (sp_marks_target).
 for run, mode in (("img_1.0", "IMAGE"), ("imgflat_1.0", "IMAGE"), ("imgmerge_1.0", "MERGE")):
     server.write_scanmeta(os.path.join(OUT, run), {"source": "image", "mode": mode})
+    server.record_run_mode(os.path.join(OUT, run), mode)
 s = server.sbom_summary("img_1.0")
 assert s["components"] == 2, s["components"]
 names = sorted(r["name"] for r in s["componentList"])
@@ -6290,8 +6302,10 @@ for run, doc in docs.items():
         json.dump(doc, f)
     # Source scans of this engine: their project marks are its own.
     server.write_scanmeta(os.path.join(OUT, run), {"source": "folder", "mode": "SOURCE"})
+    server.record_run_mode(os.path.join(OUT, run), "SOURCE")
 # A merge of this engine: its input roots are its own.
 server.write_scanmeta(os.path.join(OUT, "mxmerge_1.0"), {"source": "sbom-merge", "mode": "MERGE"})
+server.record_run_mode(os.path.join(OUT, "mxmerge_1.0"), "MERGE")
 
 scans = {r["id"]: r for r in server.list_scans()}
 s = server.sbom_summary("mx_1.0")
@@ -6340,6 +6354,8 @@ for c in mdata["components"]:
         c["properties"] = c.get("properties", []) + [{"name": "bomlens:layerRoot", "value": "true"}]
 with open(os.path.join(OUT, "mxmerge_1.0", "mxmerge_1.0_bom.json"), "w") as f:
     json.dump(mdata, f)
+# The mode is recorded for the file's bytes: the rewritten file is recorded again.
+server.record_run_mode(os.path.join(OUT, "mxmerge_1.0"), "MERGE")
 assert server.sbom_summary("mxmerge_1.0")["components"] == 4
 PY
 then
@@ -6375,6 +6391,7 @@ def write(run, doc, mode="SOURCE"):
     with open(path, "w") as f:
         json.dump(doc, f)
     server.write_scanmeta(os.path.join(OUT, run), {"source": "folder", "mode": mode})
+    server.record_run_mode(os.path.join(OUT, run), mode)
     return path
 
 def summary_count(path, mode="SOURCE"):
@@ -6459,6 +6476,7 @@ subprocess.run(["bash", os.path.join(LIB, "merge-sbom.sh"), merged, "mxs", "1.0"
 # read as components (parent, app), with what is nested in them (core, web,
 # and shaded, nested in core).
 server.write_scanmeta(os.path.join(OUT, "mxs_1.0"), {"source": "sbom-merge", "mode": "MERGE"})
+server.record_run_mode(os.path.join(OUT, "mxs_1.0"), "MERGE")
 g = server.sbom_summary("mxs_1.0")
 rows = {r["name"]: r.get("scope") for r in g["componentList"]}
 assert sorted(rows) == ["Flask", "app", "core", "guava", "libc6", "openssl", "parent", "shaded", "web"], rows
@@ -6486,6 +6504,7 @@ merged2 = os.path.join(OUT, "mxss_1.0", "mxss_1.0_bom.json")
 subprocess.run(["bash", os.path.join(LIB, "merge-sbom.sh"), merged2, "mxss", "1.0", web_src, py_src],
                env=dict(os.environ, MERGE_LAYER_ROOTS="true"), check=True, capture_output=True)
 server.write_scanmeta(os.path.join(OUT, "mxss_1.0"), {"source": "sbom-merge", "mode": "MERGE"})
+server.record_run_mode(os.path.join(OUT, "mxss_1.0"), "MERGE")
 w = server.sbom_summary("mxss_1.0")
 rows = {r["name"]: r.get("scope") for r in w["componentList"]}
 assert rows == {"express": "direct", "debug": "transitive", "flask": "direct", "jinja2": "transitive"}, rows
@@ -6531,7 +6550,9 @@ for run, comps in docs.items():
     with open(os.path.join(OUT, run, run + "_bom.json"), "w") as f:
         json.dump({"bomFormat": "CycloneDX", "specVersion": "1.6", "metadata": meta, "components": comps, "dependencies": deps}, f)
 server.write_scanmeta(os.path.join(OUT, "sth2_1.0"), {"source": "sbom-merge", "mode": "MERGE"})
+server.record_run_mode(os.path.join(OUT, "sth2_1.0"), "MERGE")
 server.write_scanmeta(os.path.join(OUT, "sth_1.0"), {"source": "firmware", "mode": "FIRMWARE"})
+server.record_run_mode(os.path.join(OUT, "sth_1.0"), "FIRMWARE")
 scans = {r["id"]: r for r in server.list_scans()}
 expect = {"sph_1.0": ["hal", "hidden", "lodash"], "sth_1.0": ["hidden", "lodash"], "sth2_1.0": ["hidden", "inner", "lodash"]}
 for run, names in expect.items():
@@ -6571,6 +6592,7 @@ doc = {"bomFormat": "CycloneDX", "specVersion": "1.6",
 with open(os.path.join(OUT, "stf_1.0", "stf_1.0_bom.json"), "w") as f:
     json.dump(doc, f)
 server.write_scanmeta(os.path.join(OUT, "stf_1.0"), {"source": "image", "mode": "IMAGE"})
+server.record_run_mode(os.path.join(OUT, "stf_1.0"), "IMAGE")
 s = server.sbom_summary("stf_1.0")
 rows = [(r["name"], bool(r.get("malicious"))) for r in s["componentList"]]
 assert rows == [("tf1", True), ("tf2", False), ("p", False), ("q", False)], rows
@@ -6588,6 +6610,7 @@ src = {"bomFormat": "CycloneDX", "specVersion": "1.6", "components": [
 with open(os.path.join(OUT, "stf2_1.0", "stf2_1.0_bom.json"), "w") as f:
     json.dump(src, f)
 server.write_scanmeta(os.path.join(OUT, "stf2_1.0"), {"source": "folder", "mode": "SOURCE"})
+server.record_run_mode(os.path.join(OUT, "stf2_1.0"), "SOURCE")
 s = server.sbom_summary("stf2_1.0")
 rows = [(r["name"], r.get("nestedMalicious")) for r in s["componentList"]]
 assert rows == [("af", None), ("a", None)] and s["maliciousCount"] == 2, (rows, s.get("maliciousCount"))
@@ -6600,12 +6623,13 @@ fi
 rm -rf "$OUT/stf_1.0" "$OUT/stf2_1.0"
 
 echo "== source-project marks are read by the run's recorded mode, never by the SBOM =="
-# The same SBOM is read in three runs: one the server recorded as a SOURCE scan,
-# one the engine recorded as POSTPROCESS (the CLI's source scan, no server
-# record), and one recorded as ANALYZE (an uploaded SBOM). Only the first two
-# set the projects aside, the .NET class library root among them. In the
-# ANALYZE run hal (GPL), proj and what is nested in them (hidden, evil) are
-# counted and listed, and /file tells the web UI whether to read the marks.
+# The same SBOM is read in four runs: one recorded as a SOURCE scan, one whose
+# folder holds only an engine result manifest saying POSTPROCESS (no record
+# outside the output folder), one recorded as ANALYZE (an uploaded SBOM), and
+# one with nothing but a mode written into the SBOM. Only the first sets the
+# projects aside, the .NET class library root among them. In the others hal
+# (GPL), proj and what is nested in them (hidden, evil) are counted and
+# listed, and /file tells the web UI whether to read the marks.
 mkdir -p "$OUT/tsrc_1.0" "$OUT/tcli_1.0" "$OUT/tana_1.0" "$OUT/tnone_1.0"
 if SBOM_OUTPUT_DIR="$OUT" python3 - "$ROOT_DIR" <<'PY'
 import sys, os, json
@@ -6624,11 +6648,16 @@ doc = {"bomFormat": "CycloneDX", "specVersion": "1.6",
                 components=[{"type": "application", "name": "evil", "bom-ref": "evil"}]),
            lib("lodash")],
        "dependencies": [{"ref": "root", "dependsOn": ["acme", "hal", "proj", "lodash"]}]}
+# Each run its own bytes: the mode is recorded by the SBOM's digest.
 for run in ("tsrc_1.0", "tcli_1.0", "tana_1.0", "tnone_1.0"):
     with open(os.path.join(OUT, run, run + "_bom.json"), "w") as f:
-        json.dump(doc, f)
+        json.dump(dict(doc, serialNumber="urn:bomlens:test:" + run), f)
 server.write_scanmeta(os.path.join(OUT, "tsrc_1.0"), {"source": "folder", "mode": "SOURCE"})
+server.record_run_mode(os.path.join(OUT, "tsrc_1.0"), "SOURCE")
 server.write_scanmeta(os.path.join(OUT, "tana_1.0"), {"source": "sbom-upload", "mode": "ANALYZE"})
+server.record_run_mode(os.path.join(OUT, "tana_1.0"), "ANALYZE")
+# A result manifest in the run folder cannot vouch for it either: a folder
+# copied in can hold one. Only a record kept outside the output folder counts.
 with open(os.path.join(OUT, "tcli_1.0", "bomlens-result.json"), "w") as f:
     json.dump({"contract": {"name": "bomlens-engine"}, "input": {"kind": "source", "mode": "POSTPROCESS"}}, f)
 # An SBOM cannot vouch for itself: a mode written into the document is not read.
@@ -6637,7 +6666,7 @@ with open(os.path.join(OUT, "tnone_1.0", "tnone_1.0_bom.json"), "w") as f:
 trusted = ["hidden", "lodash", "newtonsoft"]
 untrusted = ["acme", "evil", "hal", "hidden", "lodash", "newtonsoft", "proj"]
 scans = {r["id"]: r for r in server.list_scans()}
-for run, names in (("tsrc_1.0", trusted), ("tcli_1.0", trusted), ("tana_1.0", untrusted), ("tnone_1.0", untrusted)):
+for run, names in (("tsrc_1.0", trusted), ("tcli_1.0", untrusted), ("tana_1.0", untrusted), ("tnone_1.0", untrusted)):
     s = server.sbom_summary(run)
     got = sorted(r["name"] for r in s["componentList"])
     assert got == names, (run, got)
@@ -6661,8 +6690,9 @@ for run, mode, names in (("lrana_1.0", "ANALYZE", ["evilapp", "hidden3", "lodash
                          ("lrmrg_1.0", "MERGE", ["hidden3", "lodash"])):
     os.makedirs(os.path.join(OUT, run), exist_ok=True)
     with open(os.path.join(OUT, run, run + "_bom.json"), "w") as f:
-        json.dump(lr, f)
+        json.dump(dict(lr, serialNumber="urn:bomlens:test:" + run), f)
     server.write_scanmeta(os.path.join(OUT, run), {"source": "sbom-upload", "mode": mode})
+    server.record_run_mode(os.path.join(OUT, run), mode)
     s = server.sbom_summary(run)
     got = sorted(r["name"] for r in s["componentList"])
     assert got == names and s["components"] == len(names), (run, got, s["components"])
@@ -6680,8 +6710,9 @@ for run, mode, names in (("stana_1.0", "ANALYZE", ["evilapp", "hidden3", "lodash
                          ("stfw_1.0", "FIRMWARE", ["hidden3", "lodash"])):
     os.makedirs(os.path.join(OUT, run), exist_ok=True)
     with open(os.path.join(OUT, run, run + "_bom.json"), "w") as f:
-        json.dump(st, f)
+        json.dump(dict(st, serialNumber="urn:bomlens:test:" + run), f)
     server.write_scanmeta(os.path.join(OUT, run), {"source": "sbom-upload", "mode": mode})
+    server.record_run_mode(os.path.join(OUT, run), mode)
     s = server.sbom_summary(run)
     got = sorted(r["name"] for r in s["componentList"])
     assert got == names and s["components"] == 2, (run, got, s["components"])
@@ -6705,8 +6736,9 @@ for run, mode, doc, want in (("siimg_1.0", "IMAGE", img, (3, 2, 1, ["a", "b", "c
                              ("sitwo_1.0", "ANALYZE", img2, (5, 2, 3, ["a", "alpine", "b", "c", "debian"]))):
     os.makedirs(os.path.join(OUT, run), exist_ok=True)
     with open(os.path.join(OUT, run, run + "_bom.json"), "w") as f:
-        json.dump(doc, f)
+        json.dump(dict(doc, serialNumber="urn:bomlens:test:" + run), f)
     server.write_scanmeta(os.path.join(OUT, run), {"source": "sbom-upload", "mode": mode})
+    server.record_run_mode(os.path.join(OUT, run), mode)
     s = server.sbom_summary(run)
     got = (s["components"], s["directCount"], s["transitiveCount"], sorted(r["name"] for r in s["componentList"]))
     assert got == want, (run, got)
@@ -6719,6 +6751,7 @@ os.makedirs(os.path.join(OUT, "sidup_1.0"), exist_ok=True)
 with open(os.path.join(OUT, "sidup_1.0", "sidup_1.0_bom.json"), "w") as f:
     json.dump(dup, f)
 server.write_scanmeta(os.path.join(OUT, "sidup_1.0"), {"source": "sbom-upload", "mode": "ANALYZE"})
+server.record_run_mode(os.path.join(OUT, "sidup_1.0"), "ANALYZE")
 got = (server.sbom_summary("sidup_1.0")["components"], server._diag_sbom_facts("sidup_1.0")[0],
        {r["id"]: r for r in server.list_scans()}["sidup_1.0"]["components"])
 assert got == (6, 6, 6), ("sidup_1.0", got)
@@ -6734,9 +6767,10 @@ os.makedirs(os.path.join(OUT, "siesc_1.0"), exist_ok=True)
 with open(os.path.join(OUT, "siesc_1.0", "siesc_1.0_bom.json"), "w") as f:
     f.write(json.dumps(img).replace("bomlens:scan-target", "bomlens:scan\\u002dtarget"))
 server.write_scanmeta(os.path.join(OUT, "siesc_1.0"), {"source": "sbom-upload", "mode": "ANALYZE"})
+server.record_run_mode(os.path.join(OUT, "siesc_1.0"), "ANALYZE")
 PY
 then
-    pass "source-project marks are honoured for a recorded SOURCE or POSTPROCESS run only (an ANALYZE run and a run with no record count hal, proj and what they hold); input-root and scan-target marks only in the run that writes them"
+    pass "source-project marks are honoured for a recorded SOURCE run only (an ANALYZE run, a folder with only a result manifest and a run with no record count hal, proj and what they hold); input-root and scan-target marks only in the run that writes them"
 else
     fail "source-project marks read without the run's recorded mode (see assertion above)"
 fi
@@ -6744,7 +6778,7 @@ for t in lrmrg_1.0:trusted lrana_1.0:untrusted lrsrc_1.0:untrusted; do
     h=$(curl -fsS -D - -o /dev/null "$BASE/file?id=${t%%:*}&name=${t%%:*}_bom.json" 2>/dev/null | tr -d '\r' | sed -n 's/^[Xx]-[Bb]om[Ll]ens-[Ll]ayer-[Mm]arks: //p')
     [ "$h" = "${t##*:}" ] && pass "/file says the layer marks of ${t%%:*} are ${t##*:}" || fail "/file layer-marks header for ${t%%:*}" "got '$h'"
 done
-for t in tsrc_1.0:trusted tana_1.0:untrusted tnone_1.0:untrusted; do
+for t in tsrc_1.0:trusted tcli_1.0:untrusted tana_1.0:untrusted tnone_1.0:untrusted; do
     h=$(curl -fsS -D - -o /dev/null "$BASE/file?id=${t%%:*}&name=${t%%:*}_bom.json" 2>/dev/null | tr -d '\r' | sed -n 's/^[Xx]-[Bb]om[Ll]ens-[Ss]ource-[Mm]arks: //p')
     [ "$h" = "${t##*:}" ] && pass "/file says the marks of ${t%%:*} are ${t##*:}" || fail "/file source-marks header for ${t%%:*}" "got '$h'"
 done
@@ -6758,6 +6792,159 @@ h=$(curl -fsS -D - -o /dev/null "$BASE/file?id=siesc_1.0&name=siesc_1.0_bom.json
 [ "$h" = untrusted ] && pass "/file reads the scan-target header of a changed file again" || fail "/file target-marks header after the file changed" "got '$h'"
 rm -rf "$OUT/tsrc_1.0" "$OUT/tcli_1.0" "$OUT/tana_1.0" "$OUT/tnone_1.0" "$OUT/lrana_1.0" "$OUT/lrsrc_1.0" "$OUT/lrmrg_1.0" \
     "$OUT/stana_1.0" "$OUT/stsrc_1.0" "$OUT/stfw_1.0" "$OUT/siimg_1.0" "$OUT/siana_1.0" "$OUT/sitwo_1.0" "$OUT/sidup_1.0" "$OUT/siesc_1.0"
+
+echo "== a run's mode is read from a record kept outside the output folder =="
+# Which BomLens marks of an SBOM count follows the mode its scan ran in. That
+# mode is recorded, by the SBOM's digest, in the guard-state folder: by the
+# server for the runs it starts and by bomlens.sh for a command-line run. A
+# result folder copied into the output folder has no record, whatever its
+# .scanmeta.json and bomlens-result.json say, and is read as received.
+MR_PORT=$((PORT + 23)); MR_BASE="http://127.0.0.1:${MR_PORT}"
+MR_OUT="$WORK/mr-out"; MR_STATE="$WORK/mr-state"; MR_CTRL="$WORK/mr-ctrl"
+mkdir -p "$MR_OUT" "$MR_STATE" "$WORK/mr-bin"
+cat > "$WORK/mr-bin/run-scan" <<'STUB'
+#!/bin/bash
+# ok: write an SBOM with a source project holding a package; fail: write nothing.
+[ "$(cat "$MR_CTRL" 2>/dev/null)" = fail ] && { echo "[stub] failed" >&2; exit 1; }
+printf '{"bomFormat":"CycloneDX","specVersion":"1.6","version":1,"metadata":{"component":{"type":"application","name":"%s","version":"1","bom-ref":"root"}},"components":[{"type":"application","name":"proj","version":"1","bom-ref":"proj","properties":[{"name":"bomlens:source-project","value":"true"}],"components":[{"type":"library","name":"inner","version":"1","bom-ref":"inner"}]},{"type":"library","name":"lodash","version":"1","bom-ref":"lodash"}],"dependencies":[{"ref":"root","dependsOn":["proj","lodash"]},{"ref":"proj","dependsOn":["inner"]}]}' \
+    "$PROJECT_NAME" > "${PROJECT_NAME}_${PROJECT_VERSION}_bom.json"
+STUB
+chmod +x "$WORK/mr-bin/run-scan"
+MR_PID=""
+mr_start() {
+    SBOM_OUTPUT_DIR="$MR_OUT" UI_PORT="$MR_PORT" SBOM_UI_HOST_DIR="$WORK" \
+        SBOM_RUN_SCAN="$WORK/mr-bin/run-scan" SBOM_DOCKER_SOCK="$WORK/no-such.sock" \
+        SBOM_LIB_DIR="$WORK/no-such-lib" BOMLENS_STATE_DIR="$MR_STATE" MR_CTRL="$MR_CTRL" \
+        python3 "$SERVER" >> "$WORK/mr-server.log" 2>&1 &
+    MR_PID=$!
+    disown "$MR_PID" 2>/dev/null || true
+    for _ in $(seq 1 30); do
+        curl -fsS "$MR_BASE/capabilities" >/dev/null 2>&1 && return 0
+        sleep 0.3
+    done
+    return 1
+}
+mr_stop() { [ -z "$MR_PID" ] || { kill "$MR_PID" 2>/dev/null; wait "$MR_PID" 2>/dev/null; MR_PID=""; }; }
+trap 'mr_stop; cleanup' EXIT
+# The done event of one scan, as JSON.
+mr_scan() {
+    curl -sN "$MR_BASE/scan-stream?project=$1&version=1.0&source=current-dir" | python3 -c '
+import sys, json
+ev, data, done = None, [], None
+for line in sys.stdin:
+    line = line.rstrip("\n")
+    if line.startswith("event: "):
+        ev = line[7:]
+    elif line.startswith("data: "):
+        data.append(line[6:])
+    elif line == "" and ev is not None:
+        if ev == "done":
+            done = json.loads("\n".join(data))
+        ev, data = None, []
+print(json.dumps(done))
+'
+}
+# <run id> <expected modeRecorded> <expected sorted names, comma-separated>
+# [<expected /file mark header>]: the re-opened scan, its row in the recent
+# list, and the /file mark headers (both untrusted when not recorded).
+mr_check() {
+    local rid="$1" rec="$2" names="$3" want="${4:-}" hdr
+    curl -fsS "$MR_BASE/scan?id=$rid" 2>/dev/null | python3 -c '
+import sys, json
+d = json.load(sys.stdin)
+rec, names = sys.argv[1] == "true", sys.argv[2].split(",")
+got = sorted(r["name"] for r in d["sbom"]["componentList"])
+assert d["modeRecorded"] is rec, d.get("modeRecorded")
+assert got == names and d["sbom"]["components"] == len(names), (got, d["sbom"]["components"])
+' "$rec" "$names" || return 1
+    curl -fsS "$MR_BASE/scans" 2>/dev/null | python3 -c '
+import sys, json
+rows = {r["id"]: r for r in json.load(sys.stdin)}
+r = rows[sys.argv[1]]
+assert r["modeRecorded"] is (sys.argv[2] == "true") and r["components"] == len(sys.argv[3].split(",")), r
+' "$rid" "$rec" "$names" || return 1
+    hdr=$(curl -fsS -D - -o /dev/null "$MR_BASE/file?id=$rid&name=${rid}_bom.json" 2>/dev/null | tr -d '\r' | grep -i '^x-bomlens-.*-marks:' | tr 'A-Z' 'a-z' | sort | tr '\n' ' ')
+    [ "$rec" = true ] || want="layer-marks: untrusted x-bomlens-source-marks: untrusted"
+    case "$hdr" in *"$want"*) ;; *) echo "headers: $hdr (expected $want)"; return 1 ;; esac
+}
+if mr_start; then
+    pass "the mode-record server is up"
+    echo ok > "$MR_CTRL"
+    if mr_scan mrsrc | python3 -c '
+import sys, json
+d = json.load(sys.stdin)
+assert d and d["ok"] and d["mode"] == "SOURCE" and d["modeRecorded"] is True, d
+assert sorted(r["name"] for r in d["sbom"]["componentList"]) == ["inner", "lodash"], d["sbom"]["componentList"]
+' && ls "$MR_STATE"/run-record-*.json >/dev/null 2>&1 && ! ls "$MR_OUT"/mrsrc_1.0/run-record-* >/dev/null 2>&1; then
+        pass "a scan the server runs records its mode in the guard-state folder, outside the run folder, and its project is set aside"
+    else
+        fail "the mode of a server-run scan was not recorded" "$(ls -a "$MR_STATE" "$MR_OUT/mrsrc_1.0" 2>&1)"
+    fi
+    mr_check mrsrc_1.0 true inner,lodash "source-marks: trusted" \
+        && pass "the server-run scan re-opens with its mode recorded (scan, recent list, /file)" \
+        || fail "the server-run scan re-opened without its recorded mode"
+
+    # A result folder copied in whole, claiming a merge in both files the run
+    # folder can hold: read as received.
+    mkdir -p "$MR_OUT/mrfake_1.0"
+    cat > "$MR_OUT/mrfake_1.0/mrfake_1.0_bom.json" <<'JSON'
+{"bomFormat":"CycloneDX","specVersion":"1.6","metadata":{"component":{"type":"application","name":"mrfake","version":"1.0","bom-ref":"root"}},
+ "components":[
+  {"type":"application","name":"evil","version":"1","bom-ref":"evil","licenses":[{"license":{"id":"GPL-3.0-only"}}],
+   "properties":[{"name":"bomlens:layerRoot","value":"true"},{"name":"bomlens:source-project","value":"true"}],
+   "components":[{"type":"library","name":"hidden","version":"1","bom-ref":"hidden"}]},
+  {"type":"library","name":"lodash","version":"1","bom-ref":"lodash"}],
+ "dependencies":[{"ref":"root","dependsOn":["evil","lodash"]},{"ref":"evil","dependsOn":["hidden"]}]}
+JSON
+    printf '%s' '{"source":"sbom-merge","project":"mrfake","version":"1.0","mode":"MERGE","ok":true}' > "$MR_OUT/mrfake_1.0/.scanmeta.json"
+    printf '%s' '{"contract":{"name":"bomlens-engine"},"input":{"kind":"merge","mode":"MERGE"}}' > "$MR_OUT/mrfake_1.0/bomlens-result.json"
+    mr_check mrfake_1.0 false evil,hidden,lodash \
+        && pass "a copied result folder claiming MERGE is read as received: the layer root is counted and listed, the marks not honoured" \
+        || fail "a copied result folder claiming MERGE was trusted"
+
+    # A command-line run into the same output folder: bomlens.sh records its
+    # mode in the same guard-state folder (record_run_mode, run as written).
+    mkdir -p "$MR_OUT/mrcli_1.0"
+    sed 's/"mrfake"/"mrcli"/; s/,{"name":"bomlens:source-project","value":"true"}//' \
+        "$MR_OUT/mrfake_1.0/mrfake_1.0_bom.json" > "$MR_OUT/mrcli_1.0/mrcli_1.0_bom.json"
+    if ( GUARD_STATE_DIR="$MR_STATE" OUTPUT_HOST_DIR="$MR_OUT/mrcli_1.0" OUTPUT_FILE=mrcli_1.0_bom.json MODE=MERGE
+         eval "$(sed -n '/^guard_hash() {/,/^}/p; /^record_run_mode() {/,/^}/p' "$ROOT_DIR/scripts/bomlens.sh")"
+         record_run_mode ) && mr_check mrcli_1.0 true hidden,lodash "layer-marks: trusted"; then
+        pass "a command-line MERGE run written into the output folder keeps its mode (recorded by bomlens.sh)"
+    else
+        fail "a command-line run written into the output folder lost its mode"
+    fi
+
+    # A failed re-scan that writes no SBOM does not vouch for the one an
+    # earlier run, here a copied folder, left in the folder.
+    mkdir -p "$MR_OUT/mrstale_1.0"
+    sed 's/"mrfake"/"mrstale"/' "$MR_OUT/mrfake_1.0/mrfake_1.0_bom.json" > "$MR_OUT/mrstale_1.0/mrstale_1.0_bom.json"
+    echo fail > "$MR_CTRL"
+    mr_scan mrstale >/dev/null
+    echo ok > "$MR_CTRL"
+    mr_check mrstale_1.0 false evil,hidden,lodash \
+        && pass "a failed scan does not record its mode for an SBOM it did not write" \
+        || fail "a failed scan recorded its mode for the SBOM left in the folder"
+
+    mr_stop
+    if mr_start; then
+        mr_check mrsrc_1.0 true inner,lodash "source-marks: trusted" && mr_check mrcli_1.0 true hidden,lodash "layer-marks: trusted" \
+            && mr_check mrfake_1.0 false evil,hidden,lodash \
+            && pass "after a restart the server-run and command-line runs keep their modes and the copied folder stays received" \
+            || fail "the recorded modes did not survive a restart"
+        # Another SBOM put over a recorded run's file is not the one recorded.
+        cp "$MR_OUT/mrstale_1.0/mrstale_1.0_bom.json" "$MR_OUT/mrsrc_1.0/mrsrc_1.0_bom.json"
+        mr_check mrsrc_1.0 false evil,hidden,lodash \
+            && pass "an SBOM copied over a recorded run's file is read as received" \
+            || fail "an SBOM copied over a recorded run's file kept the run's mode"
+    else
+        fail "the mode-record server did not start again" "$(tail -5 "$WORK/mr-server.log")"
+    fi
+    mr_stop
+else
+    fail "the mode-record server did not start" "$(tail -5 "$WORK/mr-server.log")"
+fi
+trap cleanup EXIT
 
 echo "== scan-config sidecar (re-scan settings) =="
 # A scan saves how it was launched (source + non-secret toggles) as a dot-prefixed
@@ -10868,8 +11055,9 @@ deep=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "Content-Type: applicat
 # (not the server's own MODE). The same SBOM recorded as ANALYZE refuses it.
 for vt in vimg_1.0:IMAGE vana_1.0:ANALYZE; do
     vt_run=${vt%%:*}; mkdir -p "$OUT/$vt_run"
-    cat > "$OUT/$vt_run/${vt_run}_bom.json" <<'JSON'
-{"bomFormat":"CycloneDX","specVersion":"1.6",
+    # Each run its own bytes: the mode is recorded by the SBOM's digest.
+    cat > "$OUT/$vt_run/${vt_run}_bom.json" <<JSON
+{"bomFormat":"CycloneDX","specVersion":"1.6","serialNumber":"urn:bomlens:test:$vt_run",
  "metadata":{"component":{"type":"container","name":"shop","version":"2.0","bom-ref":"bomlens-root:shop@2.0"}},
  "components":[
    {"type":"container","name":"alpine","version":"3.18","bom-ref":"img","purl":"pkg:oci/alpine@sha256%3Aabc","properties":[{"name":"bomlens:scan-target","value":"true"}]},
@@ -10881,6 +11069,7 @@ import sys, os
 sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
 import server
 server.write_scanmeta(sys.argv[2], {"source": "image", "mode": sys.argv[3]})
+server.record_run_mode(sys.argv[2], sys.argv[3])
 PY
 done
 img_vex='{"bomFormat":"CycloneDX","specVersion":"1.6","metadata":{"component":{"type":"container","name":"alpine","version":"3.18"}},"components":[{"bom-ref":"m","name":"musl","version":"1.2","purl":"pkg:apk/alpine/musl@1.2"}],"vulnerabilities":[{"id":"CVE-2024-10001","analysis":{"state":"not_affected","justification":"code_not_reachable"},"affects":[{"ref":"m"}]}]}'

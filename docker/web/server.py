@@ -3094,25 +3094,126 @@ TARGET_MARKS_HEADER = "X-BomLens-Target-Marks"
 STRUCTURE_TARGET_PROP = "bomlens:scan-target-structure"
 
 
-def _scan_mode(run_id):
-    """The mode a run was scanned in, from what the server and the engine
-    recorded for it, never from the SBOM: the scan-configuration sidecar the
-    server writes, else the input mode of the engine's result manifest
-    (bomlens-result.json). None when neither says."""
-    meta = scanmeta(run_id) if run_id else None
-    mode = meta.get("mode") if isinstance(meta, dict) else None
-    if isinstance(mode, str) and mode:
-        return mode
-    d = run_dir(run_id) if run_id else None
-    if not d:
+# The mode each SBOM file a scan on this computer wrote was scanned in, kept
+# outside the output folder: in the guard-state folder the launcher mounts
+# (guard_state_dir), one file per SBOM named by the SHA-256 of its bytes. The
+# server writes one for the runs it starts and for the reviewed SBOM it
+# derives; bomlens.sh writes the same file for a command-line run
+# (record_run_mode there). A result folder copied in carries no such record,
+# and nothing inside a run folder (.scanmeta.json, bomlens-result.json) can
+# stand in for one, so its SBOM is read as received. The server also keeps
+# its own records in memory, so without a guard-state folder, or when the
+# record cannot be written there, its runs keep their mode until it stops.
+RUN_RECORD_PREFIX = "run-record-"
+_RUN_RECORD_MODE_RE = re.compile(r"[A-Z]{2,20}")
+_RUN_RECORD_MAX_BYTES = 4096
+_run_records_mem = {}  # digest -> mode, for the runs of this server process
+_run_record_lock = threading.Lock()
+_sbom_digest_cache = {}  # (path, dev, ino, mtime_ns, size) -> digest
+_SBOM_DIGEST_CACHE_CAP = 512
+
+
+def _sbom_digest(path):
+    """The SHA-256 of a file, cached by its identity and stat signature."""
+    if not path:
         return None
     try:
-        with open(os.path.join(d, "bomlens-result.json")) as f:
-            manifest = json.load(f)
-    except (OSError, ValueError, RecursionError):
+        st = os.stat(path)
+    except OSError:
         return None
-    mode = _as_dict(_as_dict(manifest).get("input")).get("mode")
-    return mode if isinstance(mode, str) and mode else None
+    key = (os.path.realpath(path), st.st_dev, st.st_ino, st.st_mtime_ns, st.st_size)
+    with _run_record_lock:
+        hit = _sbom_digest_cache.get(key)
+    if hit:
+        return hit
+    digest = _sha256_file(path)
+    if digest:
+        with _run_record_lock:
+            if len(_sbom_digest_cache) >= _SBOM_DIGEST_CACHE_CAP:
+                _sbom_digest_cache.clear()
+            _sbom_digest_cache[key] = digest
+    return digest
+
+
+def _run_record_path(digest):
+    """GUARD/run-record-<digest>.json, or None without a guard-state folder."""
+    state = guard_state_dir()
+    if not state or not re.fullmatch(r"[0-9a-f]{64}", digest or ""):
+        return None
+    return os.path.join(os.path.realpath(state), RUN_RECORD_PREFIX + digest + ".json")
+
+
+def record_file_mode(path, mode):
+    """Record that the SBOM file at `path`, as it is now, was written by a
+    scan in `mode`. Best effort: True when the record was kept."""
+    if not (isinstance(mode, str) and _RUN_RECORD_MODE_RE.fullmatch(mode)):
+        return False
+    digest = _sbom_digest(path)
+    if not digest:
+        return False
+    with _run_record_lock:
+        _run_records_mem[digest] = mode
+    rec = _run_record_path(digest)
+    if rec is None:
+        return True
+    tmp = "%s.%s.tmp" % (rec, secrets.token_hex(4))
+    try:
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump({"mode": mode}, fh)
+        os.replace(tmp, rec)
+        return True
+    except OSError:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        return False
+
+
+def recorded_file_mode(path):
+    """The mode recorded for the SBOM file at `path` (record_file_mode), or
+    None when no scan on this computer recorded these bytes."""
+    digest = _sbom_digest(path)
+    if not digest:
+        return None
+    rec = _run_record_path(digest)
+    if rec is not None:
+        try:
+            with open(rec, encoding="utf-8") as fh:
+                data = json.loads(fh.read(_RUN_RECORD_MAX_BYTES))
+        except (OSError, ValueError, RecursionError):
+            data = None
+        mode = _as_dict(data).get("mode")
+        if isinstance(mode, str) and _RUN_RECORD_MODE_RE.fullmatch(mode):
+            return mode
+    with _run_record_lock:
+        return _run_records_mem.get(digest)
+
+
+def record_run_mode(run_out, mode):
+    """Record `mode` for the SBOM of a run folder (its one *_bom.json).
+    `run_out` is an already-resolved run folder, as for write_scanmeta."""
+    boms = sorted(glob.glob(os.path.join(run_out, "*_bom.json"))) if run_out else []
+    return bool(boms) and record_file_mode(boms[0], mode)
+
+
+def _scan_mode(run_id, path=None):
+    """The mode a run was scanned in, as a scan on this computer recorded it
+    for the SBOM file at `path` (the run's _bom.json when not given): never
+    from the SBOM itself nor from a file in the run folder, which a folder
+    copied in could hold. None when there is no such record: the SBOM is read
+    as received (ANALYZE), with none of its marks honoured."""
+    if path is None:
+        path = run_file(run_id, "_bom.json") if run_id else None
+    if not path or not os.path.isfile(path):
+        return None
+    return recorded_file_mode(path)
+
+
+def _mode_recorded(run_id):
+    """Whether a scan on this computer recorded the mode of this run's SBOM.
+    False for a run read as received for want of a record."""
+    return _scan_mode(run_id) is not None
 
 
 def _source_marks_trusted(run_id):
@@ -3122,12 +3223,13 @@ def _source_marks_trusted(run_id):
     return _scan_mode(run_id) in _SOURCE_MARK_MODES
 
 
-def _untrusted_marks(run_id):
+def _untrusted_marks(run_id, path=None):
     """The marks in a run's SBOM that are not the engine's own, by the run's
     recorded mode: bomlens:source-project outside a source scan,
     bomlens:layerRoot outside a merge, and bomlens:scan-target outside an
-    image, binary or firmware scan or a merge."""
-    mode = _scan_mode(run_id)
+    image, binary or firmware scan or a merge. `path` names another SBOM file
+    of the run (its reviewed SBOM), read by that file's own record."""
+    mode = _scan_mode(run_id, path)
     names = []
     if mode not in _SOURCE_MARK_MODES:
         names.append("bomlens:source-project")
@@ -3983,7 +4085,7 @@ def sbom_summary(run_id, max_rows=MAX_COMPONENT_ROWS):
         return None
     if not isinstance(data, dict):
         return None
-    _set_aside_untrusted_marks(data, _untrusted_marks(run_id))
+    _set_aside_untrusted_marks(data, _untrusted_marks(run_id, p))
     comps = _sound_components(data)
     # A spec-shaped AI SBOM names the model as the document's own component
     # (metadata.component) and lists only its datasets under components[]. Such a
@@ -5667,7 +5769,11 @@ def list_scans(limit=RECENT_SCANS_CAP):
         # (OUTPUT_DIR/foo_1.0/foo_1.0_bom.json) can both exist for the same id
         # at once, and list_scans() lists both -- a run_id-only key would let
         # one overwrite the other's cache slot and serve its row instead.
-        cache_key = (bom_sig, meta_sig, sec_sig, cmp_sig)
+        # The mode recorded for this SBOM (outside the run folder) decides which
+        # of its marks count, and is recorded when the scan ends, after the
+        # BOM's last write: a row cached before then must not outlive it.
+        rec_mode = _scan_mode(run_id, bom_path)
+        cache_key = (bom_sig, meta_sig, sec_sig, cmp_sig, rec_mode)
         cache_slot = (run_id, bom_path)
         seen_slots.add(cache_slot)
         with _scans_cache_lock:
@@ -5688,7 +5794,7 @@ def list_scans(limit=RECENT_SCANS_CAP):
         # agree.
         # A project of a source tree is not a package: what it holds is.
         if isinstance(data, dict):
-            _set_aside_untrusted_marks(data, _untrusted_marks(run_id))
+            _set_aside_untrusted_marks(data, _untrusted_marks(run_id, bom_path))
         comps = _sound_components(data)
         meta = _as_dict(_as_dict(data.get("metadata")).get("component"))
         # A spec-shaped AI SBOM names the model as the document's own component
@@ -5742,6 +5848,9 @@ def list_scans(limit=RECENT_SCANS_CAP):
             # SBOM was labelled Source. None for a pre-sidecar scan, where the
             # type falls back to the component type as before.
             "inputSource": (scanmeta(run_id) or {}).get("source"),
+            # False when no scan on this computer recorded this SBOM's mode: a
+            # result folder copied in, read as received (_scan_mode).
+            "modeRecorded": rec_mode is not None,
             "generatedAt": bom_sig[0] // 1_000_000_000,
             # Grade only (complete / partial / unreliable); None when the scan
             # has no completeness file.
@@ -5886,6 +5995,10 @@ def scan_detail(run_id):
         # Warnings the scan emitted, recovered from the same sidecar so a
         # re-opened result says what a live one said.
         "scanWarnings": (scanmeta(run_id) or {}).get("warnings") or [],
+        # False for a result folder no scan on this computer recorded the mode
+        # of (copied in): its SBOM is read as received. Paired with the
+        # done-event payload below.
+        "modeRecorded": _mode_recorded(run_id),
     }
 
 
@@ -6000,7 +6113,8 @@ def _diag_sbom_facts(run_id):
         return None
     try:
         st = os.stat(p)
-        key = (p, st.st_mtime_ns, st.st_size)
+        # The recorded mode decides which marks count (_untrusted_marks).
+        key = (p, st.st_mtime_ns, st.st_size, _scan_mode(run_id, p))
         if key in _diag_sbom_cache:
             return _diag_sbom_cache[key]
         with open(p) as f:
@@ -6010,7 +6124,7 @@ def _diag_sbom_facts(run_id):
     # Same package count as sbom_summary: what a source project holds, not the
     # project, and AI usage items are not components.
     if isinstance(data, dict):
-        _set_aside_untrusted_marks(data, _untrusted_marks(run_id))
+        _set_aside_untrusted_marks(data, _untrusted_marks(run_id, p))
     top = _dicts(_as_dict(data).get("components"))
     meta = _as_dict(data.get("metadata"))
     root = _as_dict(meta.get("component"))
@@ -10500,7 +10614,7 @@ class Handler(BaseHTTPRequestHandler):
             r = subprocess.run(
                 [sys.executable, script, bom, src, tmp],
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30,
-                env=dict(os.environ, MODE=_scan_mode(rid) or ""),
+                env=dict(os.environ, MODE=_scan_mode(rid, bom) or ""),
             )
             result = {}
             try:
@@ -11065,9 +11179,10 @@ class Handler(BaseHTTPRequestHandler):
         # Whether the web UI may read the bomlens:source-project,
         # bomlens:layerRoot and bomlens:scan-target marks of this SBOM
         # (sbomGraph.ts loadSbom): only when the run's recorded mode wrote
-        # them, never from the file itself.
+        # them, as recorded for this file's own bytes, never from the file
+        # itself.
         if name.endswith(("_bom.json", "_bom.reviewed.json")):
-            untrusted = _untrusted_marks(rid)
+            untrusted = _untrusted_marks(rid, path)
             target_marks = "trusted"
             if "bomlens:scan-target" in untrusted:
                 if _has_structure_target(path):
@@ -11140,6 +11255,8 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     applied = json.loads(lines[-1])
                     os.replace(tmp, out)
+                    # Derived from the scan's SBOM, so read by its mode.
+                    record_file_mode(out, _scan_mode(rid, bom))
                     # Internal to the UI: the name is not in ARTIFACT_SUFFIXES,
                     # so it is not listed or bundled.
                     counts = keep_match_counts(raw, src, bom[: -len("_bom.json")] + "_match_counts.json", tmp)
@@ -11482,6 +11599,8 @@ class Handler(BaseHTTPRequestHandler):
                         json.dump(reviewed, fh, ensure_ascii=False, indent=2)
                         fh.write("\n")
                     os.replace(tmp, out)
+                    # Derived from the scan's SBOM, so read by its mode.
+                    record_file_mode(out, _scan_mode(rid, bom))
                     note_applied_version(files["raw"], version)
             doc = dict(applied, version=version, file=os.path.basename(out))
             doc.update(match_review_summary(rid, files, items, done))
@@ -12052,6 +12171,11 @@ class Handler(BaseHTTPRequestHandler):
             # What the folder held before this run (an earlier scan of the same
             # project and version), so a cancel removes only this run's files.
             pre_existing = folder_signature(run_out)
+            # The SBOM an earlier run left here, by its bytes: if this run ends
+            # without writing its own, that one must not be recorded as this
+            # run's (record_run_mode below).
+            _prior_boms = sorted(glob.glob(os.path.join(run_out, "*_bom.json")))
+            prior_bom_digest = _sbom_digest(_prior_boms[0]) if _prior_boms else None
             scan_ended = threading.Event()
             watcher_ref = [None]
             cancel_state = {"decided": False, "cancelled": False, "ok": False}
@@ -13249,6 +13373,11 @@ class Handler(BaseHTTPRequestHandler):
             # so the frontend's later /file, /download-all and /scan requests
             # address this scan's folder.
             decide_cancel(ok)
+            # The mode this run scanned in, recorded for the SBOM it wrote
+            # before anything reads that SBOM's marks.
+            _this_bom = run_file(run_id, "_bom.json")
+            if _this_bom and os.path.isfile(_this_bom) and _sbom_digest(_this_bom) != prior_bom_digest:
+                record_file_mode(_this_bom, mode)
             done = {
                 "ok": ok,
                 "mode": mode,
@@ -13269,6 +13398,9 @@ class Handler(BaseHTTPRequestHandler):
                 # as the run-folder sidecar so a re-opened scan carries it too.
                 "scanConfig": scan_config,
                 "scanWarnings": scan_warnings,
+                # Paired with scan_detail(): recorded above for the SBOM this
+                # run wrote.
+                "modeRecorded": _mode_recorded(run_id),
                 # Only when this run's own failure was never already classified
                 # via a dedicated `error` event above (error_sent); see
                 # _ScanErrorTracker. None when the run succeeded or nothing
