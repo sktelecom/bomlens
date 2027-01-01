@@ -695,6 +695,13 @@ export class UiContainer {
     // 출력 폴더와 같은 방식으로 실제 경로로 바꾼다. 상태 폴더가 출력 폴더 안에 있을 때
     // entrypoint.sh가 두 경로를 비교해 빌드 컨테이너에서 가릴 수 있어야 한다.
     const guardStateDir = resolveHostDir(this.guardStateDir);
+    // 스캔 모드 기록 폴더를 이 사용자 권한으로 미리 만든다. 명령줄 스캔도 같은 폴더에
+    // 기록을 남길 수 있어야 한다(scripts/bomlens.sh record_run_mode). 실패해도 진행한다.
+    try {
+      fs.mkdirSync(path.join(guardStateDir, "run-records"), { recursive: true });
+    } catch {
+      // 서버가 시작할 때 다시 만든다.
+    }
     const args = [
       "run",
       "-d",

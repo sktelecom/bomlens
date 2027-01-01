@@ -2448,9 +2448,6 @@ export interface RecentScan {
    * `null` for a scan saved before the config sidecar existed.
    */
   inputSource: SourceType | null;
-  /** False for a result no scan on this computer recorded the mode of, read
-   *  as a received SBOM (see DoneEvent.modeRecorded). */
-  modeRecorded?: boolean;
   /** Unix seconds of the SBOM file mtime. */
   generatedAt: number;
   /** The run stopped because its declaration file was refused: it has no

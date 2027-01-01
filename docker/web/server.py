@@ -3095,8 +3095,11 @@ STRUCTURE_TARGET_PROP = "bomlens:scan-target-structure"
 
 
 # The mode each SBOM file a scan on this computer wrote was scanned in, kept
-# outside the output folder: in the guard-state folder the launcher mounts
-# (guard_state_dir), one file per SBOM named by the SHA-256 of its bytes. The
+# outside the output folder: in the run-records folder of the guard-state
+# folder the launcher mounts (guard_state_dir), one file per SBOM named by the
+# SHA-256 of its bytes. No scan container is given that folder writable
+# (_sibling_scan_mounts), and the command line gives its containers only
+# their own snapshot folder of the guard-state folder. The
 # server writes one for the runs it starts and for the reviewed SBOM it
 # derives; bomlens.sh writes the same file for a command-line run
 # (record_run_mode there). A result folder copied in carries no such record,
@@ -3104,13 +3107,16 @@ STRUCTURE_TARGET_PROP = "bomlens:scan-target-structure"
 # stand in for one, so its SBOM is read as received. The server also keeps
 # its own records in memory, so without a guard-state folder, or when the
 # record cannot be written there, its runs keep their mode until it stops.
-RUN_RECORD_PREFIX = "run-record-"
+RUN_RECORD_DIRNAME = "run-records"
 _RUN_RECORD_MODE_RE = re.compile(r"[A-Z]{2,20}")
 _RUN_RECORD_MAX_BYTES = 4096
 _run_records_mem = {}  # digest -> mode, for the runs of this server process
 _run_record_lock = threading.Lock()
-_sbom_digest_cache = {}  # (path, dev, ino, mtime_ns, size) -> digest
-_SBOM_DIGEST_CACHE_CAP = 512
+# (path, dev, ino, mtime_ns, ctime_ns, size) -> digest, least recently used
+# first. Each SBOM is hashed once per version of the file; the cap is well
+# above the number of runs an output folder holds, and one entry goes at a time.
+_sbom_digest_cache = OrderedDict()
+_SBOM_DIGEST_CACHE_CAP = 4096
 
 
 def _sbom_digest(path):
@@ -3121,26 +3127,45 @@ def _sbom_digest(path):
         st = os.stat(path)
     except OSError:
         return None
-    key = (os.path.realpath(path), st.st_dev, st.st_ino, st.st_mtime_ns, st.st_size)
+    # ctime too: a file written over in place with the same size and its
+    # mtime set back still changes its ctime.
+    key = (os.path.realpath(path), st.st_dev, st.st_ino, st.st_mtime_ns, st.st_ctime_ns, st.st_size)
     with _run_record_lock:
         hit = _sbom_digest_cache.get(key)
-    if hit:
-        return hit
+        if hit:
+            _sbom_digest_cache.move_to_end(key)
+            return hit
     digest = _sha256_file(path)
     if digest:
         with _run_record_lock:
-            if len(_sbom_digest_cache) >= _SBOM_DIGEST_CACHE_CAP:
-                _sbom_digest_cache.clear()
             _sbom_digest_cache[key] = digest
+            _sbom_digest_cache.move_to_end(key)
+            while len(_sbom_digest_cache) > _SBOM_DIGEST_CACHE_CAP:
+                _sbom_digest_cache.popitem(last=False)
     return digest
 
 
-def _run_record_path(digest):
-    """GUARD/run-record-<digest>.json, or None without a guard-state folder."""
+def run_record_dir(create=False):
+    """GUARD/run-records, or None without a guard-state folder (or, with
+    `create`, when it cannot be made)."""
     state = guard_state_dir()
-    if not state or not re.fullmatch(r"[0-9a-f]{64}", digest or ""):
+    if not state:
         return None
-    return os.path.join(os.path.realpath(state), RUN_RECORD_PREFIX + digest + ".json")
+    d = os.path.join(os.path.realpath(state), RUN_RECORD_DIRNAME)
+    if create:
+        try:
+            os.makedirs(d, exist_ok=True)
+        except OSError:
+            return None
+    return d
+
+
+def _run_record_path(digest, create=False):
+    """GUARD/run-records/<digest>.json, or None without a guard-state folder."""
+    if not re.fullmatch(r"[0-9a-f]{64}", digest or ""):
+        return None
+    d = run_record_dir(create)
+    return os.path.join(d, digest + ".json") if d else None
 
 
 def record_file_mode(path, mode):
@@ -3153,7 +3178,7 @@ def record_file_mode(path, mode):
         return False
     with _run_record_lock:
         _run_records_mem[digest] = mode
-    rec = _run_record_path(digest)
+    rec = _run_record_path(digest, create=True)
     if rec is None:
         return True
     tmp = "%s.%s.tmp" % (rec, secrets.token_hex(4))
@@ -3190,11 +3215,69 @@ def recorded_file_mode(path):
         return _run_records_mem.get(digest)
 
 
-def record_run_mode(run_out, mode):
-    """Record `mode` for the SBOM of a run folder (its one *_bom.json).
-    `run_out` is an already-resolved run folder, as for write_scanmeta."""
-    boms = sorted(glob.glob(os.path.join(run_out, "*_bom.json"))) if run_out else []
-    return bool(boms) and record_file_mode(boms[0], mode)
+# Written in the run-records folder once the results that were already in the
+# output folder when this version first started with a guard-state folder
+# have been adopted (adopt_existing_runs). Its presence stops any later start
+# from adopting again.
+RUN_RECORD_ADOPTED = ".adopted"
+
+
+def _legacy_scan_mode(run_id):
+    """The mode a run's folder claims, as servers before the run records read
+    it: the sidecar's mode, else the engine result manifest's input mode. Read
+    by adopt_existing_runs only, never to decide a run's marks."""
+    meta = scanmeta(run_id)
+    mode = meta.get("mode") if isinstance(meta, dict) else None
+    if not (isinstance(mode, str) and mode):
+        d = run_dir(run_id)
+        try:
+            with open(os.path.join(d, "bomlens-result.json")) as f:
+                mode = _as_dict(_as_dict(json.load(f)).get("input")).get("mode")
+        except (OSError, TypeError, ValueError, RecursionError):
+            mode = None
+    return mode if isinstance(mode, str) and _RUN_RECORD_MODE_RE.fullmatch(mode) else None
+
+
+def adopt_existing_runs():
+    """Once per guard-state folder: record the mode of every result already in
+    the output folder, as the server before the run records read it, so an
+    upgrade does not change how those results open. Runs only with a
+    guard-state folder and when it holds no RUN_RECORD_ADOPTED marker, which
+    it writes at the end; a result put in the output folder after that has no
+    record and opens as received. An SBOM that already has a record keeps it.
+    Returns the number of SBOM files recorded, or None when it did not run."""
+    d = run_record_dir(create=True)
+    if d is None:
+        return None
+    marker = os.path.join(d, RUN_RECORD_ADOPTED)
+    if os.path.exists(marker):
+        return None
+    count = 0
+    try:
+        names = sorted(os.listdir(OUTPUT_DIR))
+    except OSError:
+        names = []
+    for name in names:
+        if name.startswith(".") or not scan_id_ok(name):
+            continue
+        rd = run_dir(name)
+        if not rd or not os.path.isdir(rd):
+            continue
+        mode = _legacy_scan_mode(name)
+        if mode is None:
+            continue
+        for suffix in ("_bom.json", "_bom.reviewed.json"):
+            p = run_file(name, suffix)
+            if not p or not os.path.isfile(p) or os.path.dirname(p) != rd:
+                continue
+            if recorded_file_mode(p) is None and record_file_mode(p, mode):
+                count += 1
+    try:
+        with open(marker, "w", encoding="utf-8") as fh:
+            json.dump({"adopted": count, "at": int(time.time())}, fh)
+    except OSError:
+        pass
+    return count
 
 
 def _scan_mode(run_id, path=None):
@@ -7659,7 +7742,10 @@ def _mount_spec(kind, source, target, readonly, opts=None):
                                                     ",readonly" if readonly else "", extra)
 
 
-def _sibling_scan_mounts(self_cid, wanted, why=None):
+GUARD_STATE_MOUNT = "/bomlens-state"
+
+
+def _sibling_scan_mounts(self_cid, wanted, why=None, guard_state=False):
     """The --mount flags for a sibling container that leave it, of the user's
     folders, only the paths in `wanted`, a list of (container path, read_only).
     Used in place of --volumes-from: every other mount of this container (the
@@ -7690,7 +7776,13 @@ def _sibling_scan_mounts(self_cid, wanted, why=None):
     The result is a _SiblingMounts: its checks name each bind-mounted folder
     of the user's the sibling is given, with the device and inode this
     container sees there (a path below a mount reached one name at a time
-    without following a link)."""
+    without following a link).
+
+    The guard-state folder (GUARD_STATE_MOUNT) is left out unless
+    `guard_state` is set, for the one scan that needs it (a source scan in
+    the deep CVE image, which starts the build container itself); it is then
+    given with its run-records folder read-only over it, so no scan
+    container can write the record of a run's mode (record_file_mode)."""
     def _refuse(reason, path=None):
         if why is not None:
             why.append(reason if path is None else "%s: %s" % (
@@ -7725,6 +7817,17 @@ def _sibling_scan_mounts(self_cid, wanted, why=None):
         if _user_mount(dst):
             user.append({"type": kind, "name": name, "src": src, "dst": dst, "rw": rw, "opts": opts,
                          "real": os.path.realpath(dst), "whole": None, "binds": []})
+        elif dst == GUARD_STATE_MOUNT:
+            if not guard_state:
+                continue
+            if kind != "bind" or not src or _odd(src):
+                return _refuse("the guard-state folder is not a host folder", dst)
+            if run_record_dir(create=True) is None:
+                return _refuse("the run-records folder cannot be made", dst)
+            keep.append(_mount_spec("bind", src, dst, not rw, opts))
+            keep.append(_mount_spec("bind", src.rstrip("/\\") + "/" + RUN_RECORD_DIRNAME,
+                                    dst + "/" + RUN_RECORD_DIRNAME, True, _asked_read_only(opts)))
+            kept_dsts.append(dst)
         elif kind == "bind":
             if not src or _odd(src):
                 return _refuse(_mounted_odd, dst)
@@ -8128,7 +8231,9 @@ def run_sibling_scan(image, mode, out_dir, on_log, *, upload_file=None, model_id
                    "started: %s." % (_ar_path.replace("\n", " "), mode.lower(), _ar_why[0]))
             return -1
     why = []
-    scan_mounts = _sibling_scan_mounts(self_cid, wanted, why)
+    # A source scan starts the build container itself and keeps its guard
+    # state for it (entrypoint.sh); no other mode is given the folder.
+    scan_mounts = _sibling_scan_mounts(self_cid, wanted, why, guard_state=source_root is not None)
     if scan_mounts is None:
         on_log("[ERROR] could not limit the %s container to the scanned input and its "
                "result folder, so it is not started: %s."
@@ -12173,7 +12278,7 @@ class Handler(BaseHTTPRequestHandler):
             pre_existing = folder_signature(run_out)
             # The SBOM an earlier run left here, by its bytes: if this run ends
             # without writing its own, that one must not be recorded as this
-            # run's (record_run_mode below).
+            # run's (recorded before the done event below).
             _prior_boms = sorted(glob.glob(os.path.join(run_out, "*_bom.json")))
             prior_bom_digest = _sbom_digest(_prior_boms[0]) if _prior_boms else None
             scan_ended = threading.Event()
@@ -13501,6 +13606,13 @@ class Handler(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     os.makedirs(UPLOAD_DIR, exist_ok=True)
+    # The run-records folder exists before any scan container is started, so
+    # the one that is given the guard-state folder gets it read-only over it.
+    run_record_dir(create=True)
+    # Results from before the run records keep how they opened: adopted once.
+    _adopted = adopt_existing_runs()
+    if _adopted:
+        print("[ui] recorded the scan mode of %d earlier result(s)" % _adopted, flush=True)
     # Containers an earlier run of this UI left behind (a cancel the server did
     # not outlive), removed by label.
     remove_labeled_containers()

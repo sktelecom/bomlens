@@ -247,9 +247,10 @@ server._self_container_id = lambda: "selfcid000000"
 # The mounts themselves are tested on their own below (_sibling_scan_mounts
 # against folders laid out like each launcher's); here the folders the
 # sibling asks for are recorded, and one stand-in --mount is returned.
-_scan_wanted = []
-def _fake_scan_mounts(cid, wanted, why=None):
+_scan_wanted, _scan_guard = [], []
+def _fake_scan_mounts(cid, wanted, why=None, **kw):
     _scan_wanted.append((cid, list(wanted)))
+    _scan_guard.append(kw.get("guard_state", False))
     return ["--mount", 'type=bind,"source=/h/run","target=%s"' % wanted[0][0]]
 server._sibling_scan_mounts = _fake_scan_mounts
 
@@ -422,7 +423,7 @@ assert server._sibling_needs_engine("SOURCE", None) and not server._sibling_need
 # When the mounts cannot be narrowed, the sibling is not started at all (no
 # fallback to the whole folder), with an error in the log.
 captured.clear()
-server._sibling_scan_mounts = lambda cid, wanted, why=None: None
+server._sibling_scan_mounts = lambda cid, wanted, why=None, **kw: None
 _rlog = []
 rc = server.run_sibling_scan("ghcr.io/sktelecom/bomlens-firmware:1.5.0", "FIRMWARE", run_out,
                              _rlog.append, upload_file=up_file)
@@ -554,6 +555,9 @@ assert "MODE=SOURCE" in _a, _a
 assert ("SOURCE_ROOT=%s" % src_root) in _a, _a
 assert "DEEP_CVE=true" in _a, _a
 assert "ghcr.io/sktelecom/bomlens-deep-cve:1.5.0" in _a, _a
+# A source scan, which starts its own build container, asks for the
+# guard-state folder; the AI model scan at the start of this section did not.
+assert _scan_guard[-1] is True and _scan_guard[0] is False, _scan_guard
 assert not any(x.startswith("TARGET_FILE=") for x in _a), _a
 assert not any(x.startswith("TARGET_DIR=") for x in _a), _a
 assert not any(x.startswith("TARGET_IMAGE=") for x in _a), _a
@@ -1355,7 +1359,7 @@ def fake_stream(args, on_log, on_progress=None, cancel=None, container=None, env
 server._stream_cmd = fake_stream
 server._pull_image = lambda image, *a, **k: pulls.append(image)
 server.refresh_sibling_image_quietly = lambda image, *a, **k: refreshes.append(image)
-def fake_mounts(cid, want, why=None):
+def fake_mounts(cid, want, why=None, **kw):
     wanted.append(list(want))
     return []
 server._sibling_scan_mounts = fake_mounts
@@ -1900,8 +1904,8 @@ current = [rows()]
 server._container_mounts = lambda cid: current[0]
 smounts = server._sibling_scan_mounts
 spec = server._mount_spec
-KEEP = ["--mount", spec("bind", "/home/u/.local/state/bomlens/scan-guard", "/bomlens-state", False),
-        "--mount", spec("volume", "bomlens-trivy", "/trivy-cache", False),
+# The guard-state folder is not among them: only a scan asking for it gets it.
+KEEP = ["--mount", spec("volume", "bomlens-trivy", "/trivy-cache", False),
         "--mount", spec("bind", "/home/u/ca.pem", "/bomlens-ca/extra.pem", True)]
 
 def targets(out):
@@ -1983,6 +1987,21 @@ current[0] = rows(extra=[("bind", "", "/home/u/vendor", SRC + "/proj/vendor", Tr
 out = smounts("cid", [(run, False), (SRC + "/proj", True)])
 assert spec("bind", "/home/u/vendor", SRC + "/proj/vendor", True) in out, out
 assert OUT + "/.uploads/clone" not in targets(out), out
+current[0] = rows()
+
+# The guard-state folder: left out of every sibling but the one that asks for
+# it (a source scan in the deep CVE image), which gets its run-records folder
+# read-only over it, so no scan container can write the record of a run's mode.
+assert "/bomlens-state" not in targets(smounts("cid", [(run, False)]))
+assert not any(t.startswith("/bomlens-state") for t in targets(smounts("cid", [(run, False), (SRC, False)])))
+out = smounts("cid", [(run, False), (SRC, False)], guard_state=True)
+assert out[:4] == ["--mount", spec("bind", "/home/u/.local/state/bomlens/scan-guard", "/bomlens-state", False),
+                   "--mount", spec("bind", "/home/u/.local/state/bomlens/scan-guard/run-records",
+                                   "/bomlens-state/run-records", True)], out
+current[0] = [r if r[3] != "/bomlens-state" else ("volume", "gvol", "/var/lib/x", "/bomlens-state", True)
+              for r in rows()]
+assert smounts("cid", [(run, False)]) is not None
+assert smounts("cid", [(run, False)], guard_state=True) is None
 current[0] = rows()
 
 # Refusals: a link anywhere below the mount (out of it, or within it), a path
@@ -2803,7 +2822,7 @@ server.spdx_convert_capable = lambda: False
 # shell out to a real `docker pull` here.
 server.refresh_sibling_image_quietly = lambda *a, **k: None
 _spdx_wanted = []
-def _fake_spdx_mounts(cid, wanted, why=None):
+def _fake_spdx_mounts(cid, wanted, why=None, **kw):
     _spdx_wanted.append((cid, list(wanted)))
     return ["--mount", 'type=bind,"source=/h/run","target=%s"' % wanted[0][0]]
 server._sibling_scan_mounts = _fake_spdx_mounts
@@ -2834,7 +2853,7 @@ assert "--stable" not in captured["args"], captured["args"]
 
 # Mounts that cannot be narrowed: no export container, an error instead.
 captured.clear()
-server._sibling_scan_mounts = lambda cid, wanted, why=None: None
+server._sibling_scan_mounts = lambda cid, wanted, why=None, **kw: None
 _slog = []
 assert server.convert_bom_to_spdx(bom, spdx, False, _slog.append) == -1
 assert "args" not in captured, captured
@@ -3671,7 +3690,7 @@ import sys, os, re
 sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
 import server
 server.write_scanmeta(os.path.join(os.environ["SBOM_OUTPUT_DIR"], "ccagree_1.0"), {"source": "folder", "mode": "SOURCE"})
-server.record_run_mode(os.path.join(os.environ["SBOM_OUTPUT_DIR"], "ccagree_1.0"), "SOURCE")
+server.record_file_mode(server.run_file(os.path.basename(os.path.join(os.environ["SBOM_OUTPUT_DIR"], "ccagree_1.0")), "_bom.json"), "SOURCE")
 s = server.sbom_summary("ccagree_1.0")
 cc = s["conflictCounts"]
 # busybox and its file, and the file of mit: 3 incompatible; nolic once (the
@@ -3738,7 +3757,7 @@ for name, doc in docs.items():
         f = os.path.join(d, run + "_bom.json")
         json.dump(full, open(f, "w"))
         server.write_scanmeta(d, {"source": "folder", "mode": mode})
-        server.record_run_mode(d, mode)
+        server.record_file_mode(server.run_file(os.path.basename(d), "_bom.json"), mode)
         s = server.sbom_summary(run)
         got = [s.get("maliciousCount", 0), s["conflictCounts"]["incompatible"]]
         q = '[sp_every_package] as $p | [[$p[] | select(any(.properties[]?; .name == "bomlens:malicious"))] | length, [$p[] | select(any(.properties[]?; .name == "bomlens:licenseConflict" and .value == "incompatible"))] | length]'
@@ -3808,14 +3827,14 @@ import sys, os
 sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
 import server
 server.write_scanmeta(os.path.join(os.environ["SBOM_OUTPUT_DIR"], "lrfind_1.0"), {"source": "sbom-merge", "mode": "MERGE"})
-server.record_run_mode(os.path.join(os.environ["SBOM_OUTPUT_DIR"], "lrfind_1.0"), "MERGE")
+server.record_file_mode(server.run_file(os.path.basename(os.path.join(os.environ["SBOM_OUTPUT_DIR"], "lrfind_1.0")), "_bom.json"), "MERGE")
 s = server.sbom_summary("lrfind_1.0")
 assert s["maliciousCount"] == 1 and s["conflictCounts"]["incompatible"] == 1, s
 assert s["layerRootFindings"] == [{"name": "vendor-fw", "version": "2", "purl": "pkg:generic/vendor-fw@2",
                                     "malicious": True, "licenseConflict": "incompatible"}], s["layerRootFindings"]
 # A run that did not write the mark has no layer roots to name.
 server.write_scanmeta(os.path.join(os.environ["SBOM_OUTPUT_DIR"], "lrfind_1.0"), {"source": "sbom", "mode": "ANALYZE"})
-server.record_run_mode(os.path.join(os.environ["SBOM_OUTPUT_DIR"], "lrfind_1.0"), "ANALYZE")
+server.record_file_mode(server.run_file(os.path.basename(os.path.join(os.environ["SBOM_OUTPUT_DIR"], "lrfind_1.0")), "_bom.json"), "ANALYZE")
 assert "layerRootFindings" not in server.sbom_summary("lrfind_1.0")
 d = server.sbom_summary("dupfile_1.0")
 rows = {r["name"]: r for r in d["componentList"]}
@@ -3823,12 +3842,12 @@ assert d["maliciousCount"] == 1, d
 assert rows["p"]["nestedMalicious"] == ["qf@1"], rows["p"]
 assert [e["name"] for e in rows["p"]["nestedLicenseConflict"]] == ["qf"], rows["p"]
 server.write_scanmeta(os.path.join(os.environ["SBOM_OUTPUT_DIR"], "tworows_1.0"), {"source": "sbom-merge", "mode": "MERGE"})
-server.record_run_mode(os.path.join(os.environ["SBOM_OUTPUT_DIR"], "tworows_1.0"), "MERGE")
+server.record_file_mode(server.run_file(os.path.basename(os.path.join(os.environ["SBOM_OUTPUT_DIR"], "tworows_1.0")), "_bom.json"), "MERGE")
 tw = server.sbom_summary("tworows_1.0")
 prow = [r for r in tw["componentList"] if r["name"] == "p"]
 assert len(prow) == 1 and prow[0].get("nestedMalicious") == ["pf@1"], prow
 server.write_scanmeta(os.path.join(os.environ["SBOM_OUTPUT_DIR"], "flatdup_1.0"), {"source": "sbom-merge", "mode": "MERGE"})
-server.record_run_mode(os.path.join(os.environ["SBOM_OUTPUT_DIR"], "flatdup_1.0"), "MERGE")
+server.record_file_mode(server.run_file(os.path.basename(os.path.join(os.environ["SBOM_OUTPUT_DIR"], "flatdup_1.0")), "_bom.json"), "MERGE")
 fd = server.sbom_summary("flatdup_1.0")
 named = [r.get("nestedMalicious") for r in fd["componentList"] if r["name"] == "p"]
 assert fd["maliciousCount"] == 3 and sum(len(n or []) for n in named) == 1, (fd["maliciousCount"], named)
@@ -6171,7 +6190,7 @@ OUT = os.environ["SBOM_OUTPUT_DIR"]
 # The runs that wrote the scan-target marks (sp_marks_target).
 for run, mode in (("img_1.0", "IMAGE"), ("imgflat_1.0", "IMAGE"), ("imgmerge_1.0", "MERGE")):
     server.write_scanmeta(os.path.join(OUT, run), {"source": "image", "mode": mode})
-    server.record_run_mode(os.path.join(OUT, run), mode)
+    server.record_file_mode(server.run_file(os.path.basename(os.path.join(OUT, run)), "_bom.json"), mode)
 s = server.sbom_summary("img_1.0")
 assert s["components"] == 2, s["components"]
 names = sorted(r["name"] for r in s["componentList"])
@@ -6302,10 +6321,10 @@ for run, doc in docs.items():
         json.dump(doc, f)
     # Source scans of this engine: their project marks are its own.
     server.write_scanmeta(os.path.join(OUT, run), {"source": "folder", "mode": "SOURCE"})
-    server.record_run_mode(os.path.join(OUT, run), "SOURCE")
+    server.record_file_mode(server.run_file(os.path.basename(os.path.join(OUT, run)), "_bom.json"), "SOURCE")
 # A merge of this engine: its input roots are its own.
 server.write_scanmeta(os.path.join(OUT, "mxmerge_1.0"), {"source": "sbom-merge", "mode": "MERGE"})
-server.record_run_mode(os.path.join(OUT, "mxmerge_1.0"), "MERGE")
+server.record_file_mode(server.run_file(os.path.basename(os.path.join(OUT, "mxmerge_1.0")), "_bom.json"), "MERGE")
 
 scans = {r["id"]: r for r in server.list_scans()}
 s = server.sbom_summary("mx_1.0")
@@ -6355,7 +6374,7 @@ for c in mdata["components"]:
 with open(os.path.join(OUT, "mxmerge_1.0", "mxmerge_1.0_bom.json"), "w") as f:
     json.dump(mdata, f)
 # The mode is recorded for the file's bytes: the rewritten file is recorded again.
-server.record_run_mode(os.path.join(OUT, "mxmerge_1.0"), "MERGE")
+server.record_file_mode(server.run_file(os.path.basename(os.path.join(OUT, "mxmerge_1.0")), "_bom.json"), "MERGE")
 assert server.sbom_summary("mxmerge_1.0")["components"] == 4
 PY
 then
@@ -6391,7 +6410,7 @@ def write(run, doc, mode="SOURCE"):
     with open(path, "w") as f:
         json.dump(doc, f)
     server.write_scanmeta(os.path.join(OUT, run), {"source": "folder", "mode": mode})
-    server.record_run_mode(os.path.join(OUT, run), mode)
+    server.record_file_mode(server.run_file(os.path.basename(os.path.join(OUT, run)), "_bom.json"), mode)
     return path
 
 def summary_count(path, mode="SOURCE"):
@@ -6476,7 +6495,7 @@ subprocess.run(["bash", os.path.join(LIB, "merge-sbom.sh"), merged, "mxs", "1.0"
 # read as components (parent, app), with what is nested in them (core, web,
 # and shaded, nested in core).
 server.write_scanmeta(os.path.join(OUT, "mxs_1.0"), {"source": "sbom-merge", "mode": "MERGE"})
-server.record_run_mode(os.path.join(OUT, "mxs_1.0"), "MERGE")
+server.record_file_mode(server.run_file(os.path.basename(os.path.join(OUT, "mxs_1.0")), "_bom.json"), "MERGE")
 g = server.sbom_summary("mxs_1.0")
 rows = {r["name"]: r.get("scope") for r in g["componentList"]}
 assert sorted(rows) == ["Flask", "app", "core", "guava", "libc6", "openssl", "parent", "shaded", "web"], rows
@@ -6504,7 +6523,7 @@ merged2 = os.path.join(OUT, "mxss_1.0", "mxss_1.0_bom.json")
 subprocess.run(["bash", os.path.join(LIB, "merge-sbom.sh"), merged2, "mxss", "1.0", web_src, py_src],
                env=dict(os.environ, MERGE_LAYER_ROOTS="true"), check=True, capture_output=True)
 server.write_scanmeta(os.path.join(OUT, "mxss_1.0"), {"source": "sbom-merge", "mode": "MERGE"})
-server.record_run_mode(os.path.join(OUT, "mxss_1.0"), "MERGE")
+server.record_file_mode(server.run_file(os.path.basename(os.path.join(OUT, "mxss_1.0")), "_bom.json"), "MERGE")
 w = server.sbom_summary("mxss_1.0")
 rows = {r["name"]: r.get("scope") for r in w["componentList"]}
 assert rows == {"express": "direct", "debug": "transitive", "flask": "direct", "jinja2": "transitive"}, rows
@@ -6550,9 +6569,9 @@ for run, comps in docs.items():
     with open(os.path.join(OUT, run, run + "_bom.json"), "w") as f:
         json.dump({"bomFormat": "CycloneDX", "specVersion": "1.6", "metadata": meta, "components": comps, "dependencies": deps}, f)
 server.write_scanmeta(os.path.join(OUT, "sth2_1.0"), {"source": "sbom-merge", "mode": "MERGE"})
-server.record_run_mode(os.path.join(OUT, "sth2_1.0"), "MERGE")
+server.record_file_mode(server.run_file(os.path.basename(os.path.join(OUT, "sth2_1.0")), "_bom.json"), "MERGE")
 server.write_scanmeta(os.path.join(OUT, "sth_1.0"), {"source": "firmware", "mode": "FIRMWARE"})
-server.record_run_mode(os.path.join(OUT, "sth_1.0"), "FIRMWARE")
+server.record_file_mode(server.run_file(os.path.basename(os.path.join(OUT, "sth_1.0")), "_bom.json"), "FIRMWARE")
 scans = {r["id"]: r for r in server.list_scans()}
 expect = {"sph_1.0": ["hal", "hidden", "lodash"], "sth_1.0": ["hidden", "lodash"], "sth2_1.0": ["hidden", "inner", "lodash"]}
 for run, names in expect.items():
@@ -6592,7 +6611,7 @@ doc = {"bomFormat": "CycloneDX", "specVersion": "1.6",
 with open(os.path.join(OUT, "stf_1.0", "stf_1.0_bom.json"), "w") as f:
     json.dump(doc, f)
 server.write_scanmeta(os.path.join(OUT, "stf_1.0"), {"source": "image", "mode": "IMAGE"})
-server.record_run_mode(os.path.join(OUT, "stf_1.0"), "IMAGE")
+server.record_file_mode(server.run_file(os.path.basename(os.path.join(OUT, "stf_1.0")), "_bom.json"), "IMAGE")
 s = server.sbom_summary("stf_1.0")
 rows = [(r["name"], bool(r.get("malicious"))) for r in s["componentList"]]
 assert rows == [("tf1", True), ("tf2", False), ("p", False), ("q", False)], rows
@@ -6610,7 +6629,7 @@ src = {"bomFormat": "CycloneDX", "specVersion": "1.6", "components": [
 with open(os.path.join(OUT, "stf2_1.0", "stf2_1.0_bom.json"), "w") as f:
     json.dump(src, f)
 server.write_scanmeta(os.path.join(OUT, "stf2_1.0"), {"source": "folder", "mode": "SOURCE"})
-server.record_run_mode(os.path.join(OUT, "stf2_1.0"), "SOURCE")
+server.record_file_mode(server.run_file(os.path.basename(os.path.join(OUT, "stf2_1.0")), "_bom.json"), "SOURCE")
 s = server.sbom_summary("stf2_1.0")
 rows = [(r["name"], r.get("nestedMalicious")) for r in s["componentList"]]
 assert rows == [("af", None), ("a", None)] and s["maliciousCount"] == 2, (rows, s.get("maliciousCount"))
@@ -6653,9 +6672,9 @@ for run in ("tsrc_1.0", "tcli_1.0", "tana_1.0", "tnone_1.0"):
     with open(os.path.join(OUT, run, run + "_bom.json"), "w") as f:
         json.dump(dict(doc, serialNumber="urn:bomlens:test:" + run), f)
 server.write_scanmeta(os.path.join(OUT, "tsrc_1.0"), {"source": "folder", "mode": "SOURCE"})
-server.record_run_mode(os.path.join(OUT, "tsrc_1.0"), "SOURCE")
+server.record_file_mode(server.run_file(os.path.basename(os.path.join(OUT, "tsrc_1.0")), "_bom.json"), "SOURCE")
 server.write_scanmeta(os.path.join(OUT, "tana_1.0"), {"source": "sbom-upload", "mode": "ANALYZE"})
-server.record_run_mode(os.path.join(OUT, "tana_1.0"), "ANALYZE")
+server.record_file_mode(server.run_file(os.path.basename(os.path.join(OUT, "tana_1.0")), "_bom.json"), "ANALYZE")
 # A result manifest in the run folder cannot vouch for it either: a folder
 # copied in can hold one. Only a record kept outside the output folder counts.
 with open(os.path.join(OUT, "tcli_1.0", "bomlens-result.json"), "w") as f:
@@ -6692,7 +6711,7 @@ for run, mode, names in (("lrana_1.0", "ANALYZE", ["evilapp", "hidden3", "lodash
     with open(os.path.join(OUT, run, run + "_bom.json"), "w") as f:
         json.dump(dict(lr, serialNumber="urn:bomlens:test:" + run), f)
     server.write_scanmeta(os.path.join(OUT, run), {"source": "sbom-upload", "mode": mode})
-    server.record_run_mode(os.path.join(OUT, run), mode)
+    server.record_file_mode(server.run_file(os.path.basename(os.path.join(OUT, run)), "_bom.json"), mode)
     s = server.sbom_summary(run)
     got = sorted(r["name"] for r in s["componentList"])
     assert got == names and s["components"] == len(names), (run, got, s["components"])
@@ -6712,7 +6731,7 @@ for run, mode, names in (("stana_1.0", "ANALYZE", ["evilapp", "hidden3", "lodash
     with open(os.path.join(OUT, run, run + "_bom.json"), "w") as f:
         json.dump(dict(st, serialNumber="urn:bomlens:test:" + run), f)
     server.write_scanmeta(os.path.join(OUT, run), {"source": "sbom-upload", "mode": mode})
-    server.record_run_mode(os.path.join(OUT, run), mode)
+    server.record_file_mode(server.run_file(os.path.basename(os.path.join(OUT, run)), "_bom.json"), mode)
     s = server.sbom_summary(run)
     got = sorted(r["name"] for r in s["componentList"])
     assert got == names and s["components"] == 2, (run, got, s["components"])
@@ -6738,7 +6757,7 @@ for run, mode, doc, want in (("siimg_1.0", "IMAGE", img, (3, 2, 1, ["a", "b", "c
     with open(os.path.join(OUT, run, run + "_bom.json"), "w") as f:
         json.dump(dict(doc, serialNumber="urn:bomlens:test:" + run), f)
     server.write_scanmeta(os.path.join(OUT, run), {"source": "sbom-upload", "mode": mode})
-    server.record_run_mode(os.path.join(OUT, run), mode)
+    server.record_file_mode(server.run_file(os.path.basename(os.path.join(OUT, run)), "_bom.json"), mode)
     s = server.sbom_summary(run)
     got = (s["components"], s["directCount"], s["transitiveCount"], sorted(r["name"] for r in s["componentList"]))
     assert got == want, (run, got)
@@ -6751,7 +6770,7 @@ os.makedirs(os.path.join(OUT, "sidup_1.0"), exist_ok=True)
 with open(os.path.join(OUT, "sidup_1.0", "sidup_1.0_bom.json"), "w") as f:
     json.dump(dup, f)
 server.write_scanmeta(os.path.join(OUT, "sidup_1.0"), {"source": "sbom-upload", "mode": "ANALYZE"})
-server.record_run_mode(os.path.join(OUT, "sidup_1.0"), "ANALYZE")
+server.record_file_mode(server.run_file(os.path.basename(os.path.join(OUT, "sidup_1.0")), "_bom.json"), "ANALYZE")
 got = (server.sbom_summary("sidup_1.0")["components"], server._diag_sbom_facts("sidup_1.0")[0],
        {r["id"]: r for r in server.list_scans()}["sidup_1.0"]["components"])
 assert got == (6, 6, 6), ("sidup_1.0", got)
@@ -6767,7 +6786,7 @@ os.makedirs(os.path.join(OUT, "siesc_1.0"), exist_ok=True)
 with open(os.path.join(OUT, "siesc_1.0", "siesc_1.0_bom.json"), "w") as f:
     f.write(json.dumps(img).replace("bomlens:scan-target", "bomlens:scan\\u002dtarget"))
 server.write_scanmeta(os.path.join(OUT, "siesc_1.0"), {"source": "sbom-upload", "mode": "ANALYZE"})
-server.record_run_mode(os.path.join(OUT, "siesc_1.0"), "ANALYZE")
+server.record_file_mode(server.run_file(os.path.basename(os.path.join(OUT, "siesc_1.0")), "_bom.json"), "ANALYZE")
 PY
 then
     pass "source-project marks are honoured for a recorded SOURCE run only (an ANALYZE run, a folder with only a result manifest and a run with no record count hal, proj and what they hold); input-root and scan-target marks only in the run that writes them"
@@ -6875,7 +6894,8 @@ import sys, json
 d = json.load(sys.stdin)
 assert d and d["ok"] and d["mode"] == "SOURCE" and d["modeRecorded"] is True, d
 assert sorted(r["name"] for r in d["sbom"]["componentList"]) == ["inner", "lodash"], d["sbom"]["componentList"]
-' && ls "$MR_STATE"/run-record-*.json >/dev/null 2>&1 && ! ls "$MR_OUT"/mrsrc_1.0/run-record-* >/dev/null 2>&1; then
+' && ls "$MR_STATE"/run-records/*.json >/dev/null 2>&1 \
+        && ! ls -A "$MR_OUT/mrsrc_1.0" | grep -Eq '^[0-9a-f]{64}\.json$'; then
         pass "a scan the server runs records its mode in the guard-state folder, outside the run folder, and its project is set aside"
     else
         fail "the mode of a server-run scan was not recorded" "$(ls -a "$MR_STATE" "$MR_OUT/mrsrc_1.0" 2>&1)"
@@ -6945,6 +6965,105 @@ else
     fail "the mode-record server did not start" "$(tail -5 "$WORK/mr-server.log")"
 fi
 trap cleanup EXIT
+
+# Adoption: the first start of this version with a guard-state folder records
+# the results already in the output folder by the mode their folder claimed,
+# as the server before the records read it, once.
+MA_OUT="$WORK/ma-out"; MA_STATE="$WORK/ma-state"
+mkdir -p "$MA_OUT/maold_1.0" "$MA_OUT/macli_1.0" "$MA_STATE"
+for r in maold macli malate; do
+    sed "s/\"mrfake\"/\"$r\"/; s/,{\"name\":\"bomlens:source-project\",\"value\":\"true\"}//" \
+        "$MR_OUT/mrfake_1.0/mrfake_1.0_bom.json" > "$WORK/$r.bom.json"
+done
+cp "$WORK/maold.bom.json" "$MA_OUT/maold_1.0/maold_1.0_bom.json"
+printf '%s' '{"source":"sbom-merge","mode":"MERGE"}' > "$MA_OUT/maold_1.0/.scanmeta.json"
+cp "$WORK/macli.bom.json" "$MA_OUT/macli_1.0/macli_1.0_bom.json"
+printf '%s' '{"contract":{"name":"bomlens-engine"},"input":{"kind":"merge","mode":"MERGE"}}' > "$MA_OUT/macli_1.0/bomlens-result.json"
+cp -r "$MA_OUT" "$WORK/ma-out-nostate"
+ma_start() {  # <output folder> <state folder>
+    SBOM_OUTPUT_DIR="$1" UI_PORT="$MR_PORT" SBOM_UI_HOST_DIR="$WORK" \
+        SBOM_RUN_SCAN="$WORK/mr-bin/run-scan" SBOM_DOCKER_SOCK="$WORK/no-such.sock" \
+        SBOM_LIB_DIR="$WORK/no-such-lib" BOMLENS_STATE_DIR="$2" \
+        python3 "$SERVER" >> "$WORK/mr-server.log" 2>&1 &
+    MR_PID=$!
+    disown "$MR_PID" 2>/dev/null || true
+    for _ in $(seq 1 30); do
+        curl -fsS "$MR_BASE/capabilities" >/dev/null 2>&1 && return 0
+        sleep 0.3
+    done
+    return 1
+}
+trap 'mr_stop; cleanup' EXIT
+if ma_start "$MA_OUT" "$MA_STATE"; then
+    mr_check maold_1.0 true hidden,lodash "layer-marks: trusted" && mr_check macli_1.0 true hidden,lodash "layer-marks: trusted" \
+        && [ -f "$MA_STATE/run-records/.adopted" ] \
+        && pass "the first start with a guard-state folder adopts the earlier results by the mode their folder claimed, and writes its marker" \
+        || fail "earlier results were not adopted on the first start"
+    mr_stop
+    mkdir -p "$MA_OUT/malate_1.0"
+    cp "$WORK/malate.bom.json" "$MA_OUT/malate_1.0/malate_1.0_bom.json"
+    printf '%s' '{"source":"sbom-merge","mode":"MERGE"}' > "$MA_OUT/malate_1.0/.scanmeta.json"
+    if ma_start "$MA_OUT" "$MA_STATE"; then
+        mr_check malate_1.0 false evil,hidden,lodash && mr_check maold_1.0 true hidden,lodash "layer-marks: trusted" \
+            && pass "a later start adopts nothing: a folder copied in after the marker stays received" \
+            || fail "a folder copied in after adoption was trusted"
+    else
+        fail "the adoption server did not start again" "$(tail -5 "$WORK/mr-server.log")"
+    fi
+    mr_stop
+else
+    fail "the adoption server did not start" "$(tail -5 "$WORK/mr-server.log")"
+fi
+if ma_start "$WORK/ma-out-nostate" "$WORK/no-such-state"; then
+    mr_check maold_1.0 false evil,hidden,lodash && [ ! -e "$WORK/no-such-state" ] \
+        && [ ! -e "$WORK/ma-out-nostate/.adopted" ] \
+        && pass "without a guard-state folder nothing is adopted" \
+        || fail "results were adopted without a guard-state folder"
+    mr_stop
+else
+    fail "the server without a state folder did not start" "$(tail -5 "$WORK/mr-server.log")"
+fi
+trap cleanup EXIT
+
+# The digest cache: a file written over in place with the same size and its
+# mtime put back is hashed again (its ctime moved), and the cache drops its
+# least recently used entry one at a time.
+if SBOM_OUTPUT_DIR="$MR_OUT" python3 - "$ROOT_DIR" "$WORK" <<'PY'
+import os, sys, time
+sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
+import server
+p = os.path.join(sys.argv[2], "digest-probe.json")
+with open(p, "w") as f:
+    f.write('{"a":1}')
+first = server._sbom_digest(p)
+st = os.stat(p)
+time.sleep(0.05)
+with open(p, "r+") as f:
+    f.write('{"a":2}')
+os.utime(p, ns=(st.st_atime_ns, st.st_mtime_ns))
+assert os.stat(p).st_size == st.st_size and os.stat(p).st_mtime_ns == st.st_mtime_ns
+assert server._sbom_digest(p) != first
+server._SBOM_DIGEST_CACHE_CAP = 3
+server._sbom_digest_cache.clear()
+files = []
+for i in range(4):
+    q = os.path.join(sys.argv[2], "digest-probe-%d.json" % i)
+    with open(q, "w") as f:
+        f.write(str(i))
+    files.append(q)
+for q in files[:3]:
+    server._sbom_digest(q)
+server._sbom_digest(files[0])  # used again: the least recently used is now files[1]
+server._sbom_digest(files[3])
+kept = [k[0] for k in server._sbom_digest_cache]
+assert len(kept) == 3 and os.path.realpath(files[1]) not in kept and os.path.realpath(files[0]) in kept, kept
+PY
+then
+    pass "the SBOM digest cache sees an in-place rewrite with its mtime put back, and evicts one least recently used entry at a time"
+else
+    fail "the SBOM digest cache (see assertion above)"
+fi
+
 
 echo "== scan-config sidecar (re-scan settings) =="
 # A scan saves how it was launched (source + non-secret toggles) as a dot-prefixed
@@ -10349,7 +10468,7 @@ sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
 import server
 
 server._self_container_id = lambda: "selfcid000000"
-server._sibling_scan_mounts = lambda cid, wanted, why=None: []
+server._sibling_scan_mounts = lambda cid, wanted, why=None, **kw: []
 server._sibling_image_present = lambda image: True
 
 run_out = server.OUTPUT_DIR + "/run_1"
@@ -10388,7 +10507,7 @@ import server
 assert server._SIBLING_REFRESH_STALL_SECS == 1.0, server._SIBLING_REFRESH_STALL_SECS
 
 server._self_container_id = lambda: "selfcid000000"
-server._sibling_scan_mounts = lambda cid, wanted, why=None: []
+server._sibling_scan_mounts = lambda cid, wanted, why=None, **kw: []
 server._sibling_image_present = lambda image: True
 
 run_out = server.OUTPUT_DIR + "/run_1"
@@ -10421,7 +10540,7 @@ sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
 import server
 
 server._self_container_id = lambda: "selfcid000000"
-server._sibling_scan_mounts = lambda cid, wanted, why=None: []
+server._sibling_scan_mounts = lambda cid, wanted, why=None, **kw: []
 server._sibling_image_present = lambda image: True
 
 run_out = server.OUTPUT_DIR + "/run_1"
@@ -10452,7 +10571,7 @@ sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
 import server
 
 server._self_container_id = lambda: "selfcid000000"
-server._sibling_scan_mounts = lambda cid, wanted, why=None: []
+server._sibling_scan_mounts = lambda cid, wanted, why=None, **kw: []
 server._sibling_image_present = lambda image: True
 
 run_out = server.OUTPUT_DIR + "/run_1"
@@ -10492,7 +10611,7 @@ server._self_container_id = lambda: "selfcid000000"
 server.docker_cli_present = lambda: True
 server.docker_capable = lambda: True
 server.spdx_convert_capable = lambda: False
-server._sibling_scan_mounts = lambda cid, wanted, why=None: []
+server._sibling_scan_mounts = lambda cid, wanted, why=None, **kw: []
 
 bom = server.OUTPUT_DIR + "/run_1/run_1_bom.json"
 spdx = server.OUTPUT_DIR + "/run_1/run_1_bom.spdx.json"
@@ -11069,7 +11188,7 @@ import sys, os
 sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
 import server
 server.write_scanmeta(sys.argv[2], {"source": "image", "mode": sys.argv[3]})
-server.record_run_mode(sys.argv[2], sys.argv[3])
+server.record_file_mode(server.run_file(os.path.basename(sys.argv[2]), "_bom.json"), sys.argv[3])
 PY
 done
 img_vex='{"bomFormat":"CycloneDX","specVersion":"1.6","metadata":{"component":{"type":"container","name":"alpine","version":"3.18"}},"components":[{"bom-ref":"m","name":"musl","version":"1.2","purl":"pkg:apk/alpine/musl@1.2"}],"vulnerabilities":[{"id":"CVE-2024-10001","analysis":{"state":"not_affected","justification":"code_not_reachable"},"affects":[{"ref":"m"}]}]}'

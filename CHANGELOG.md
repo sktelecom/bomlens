@@ -13,7 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- The web UI reads the project, layer root and scan target marks of a result by the scan mode that the web UI, the desktop app or `bomlens.sh` recorded for its SBOM in the state folder the launcher mounts, no longer by `.scanmeta.json` or `bomlens-result.json` in the result folder. A result without such a record, such as a folder copied from another computer, a result whose SBOM changed after the scan, or one written by an earlier release, opens as a received SBOM, and its Overview says so. (reference/ui.md)
+- The web UI reads the project, layer root and scan target marks of a result by the scan mode that the web UI, the desktop app or `bomlens.sh` recorded for its SBOM in the state folder the launcher mounts, no longer by `.scanmeta.json` or `bomlens-result.json` in the result folder. The results already in the output folder are recorded the first time this version starts, so they keep their project and layer groups. A result added after that without a record, such as a folder copied from another computer, or one whose SBOM changed after the scan, opens as a received SBOM, and its Overview says so. (reference/ui.md)
 
 ### Fixed
 

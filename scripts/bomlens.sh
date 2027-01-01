@@ -1650,6 +1650,9 @@ if [ "$UI_MODE" = "true" ]; then
     if mkdir -p "$GUARD_STATE_DIR" 2>/dev/null; then
         _gsd_real="$(cd "$GUARD_STATE_DIR" 2>/dev/null && pwd -P)" && [ -n "$_gsd_real" ] && GUARD_STATE_DIR="$_gsd_real"
         UI_GUARD_FLAGS=(-v "$(hostpath "$GUARD_STATE_DIR")":/bomlens-state)
+        # Made here, by this user, so a command-line run can add its records
+        # to the folder the web UI keeps them in (record_run_mode).
+        mkdir -p "$GUARD_STATE_DIR/run-records" 2>/dev/null || true
     fi
     # The images the web UI launches as sibling containers, resolved here the
     # same way as for a CLI scan, so they follow SBOM_SCANNER_IMAGE there too.
@@ -5318,7 +5321,7 @@ fi
 RUN_RESULT_WRITTEN=1
 
 # The mode this run scanned in, kept in the guard-state folder under the
-# SHA-256 of the SBOM it wrote (run-record-<digest>.json). The web UI, which
+# SHA-256 of the SBOM it wrote (run-records/<digest>.json). The web UI, which
 # mounts the same folder, reads the marks of an SBOM by the mode recorded
 # there (record_file_mode in docker/web/server.py), so a result this command
 # wrote into the web UI's output folder opens as it would from a web UI scan.
@@ -5326,12 +5329,12 @@ RUN_RESULT_WRITTEN=1
 # a received SBOM.
 record_run_mode() {
     local digest rec
-    mkdir -p "$GUARD_STATE_DIR" 2>/dev/null || return 0
+    mkdir -p "$GUARD_STATE_DIR/run-records" 2>/dev/null || return 0
     digest="$(guard_hash < "$OUTPUT_HOST_DIR/$OUTPUT_FILE")" || return 0
     case "$digest" in ''|*[!0-9a-f]*) return 0 ;; esac
     [ "${#digest}" -eq 64 ] || return 0
     case "$MODE" in ''|*[!A-Z]*) return 0 ;; esac
-    rec="$GUARD_STATE_DIR/run-record-$digest.json"
+    rec="$GUARD_STATE_DIR/run-records/$digest.json"
     if printf '{"mode":"%s"}\n' "$MODE" > "$rec.$$.tmp" 2>/dev/null; then
         mv -f "$rec.$$.tmp" "$rec" 2>/dev/null || rm -f "$rec.$$.tmp" 2>/dev/null || true
     fi

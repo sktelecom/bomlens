@@ -1422,7 +1422,7 @@
     },
     "detectionStaticFrom": "빌드 없이 lock 파일({{file}})에서 읽었습니다",
     "detectionStatic": "빌드 없이 lock 파일에서 읽었습니다",
-    "modeNotRecorded": "받은 SBOM으로 읽었습니다. 이 컴퓨터의 스캔 기록에 없는 결과입니다",
+    "modeNotRecorded": "받은 SBOM으로 읽었습니다. 이 컴퓨터에서 이 버전의 스캔이 기록한 결과가 아닙니다. 프로젝트와 레이어 묶음을 읽으려면 입력을 다시 스캔하세요.",
     "buildWhyRequestedMaven": "Maven 선택으로 요청함",
     "buildWhyRequestedGradle": "Gradle 선택으로 요청함",
     "buildWhyBothDefaultGradle": "pom.xml과 build.gradle이 모두 있어 기본값인 Gradle로 읽음(pom.xml로 읽으려면 Maven을 고르세요)",
