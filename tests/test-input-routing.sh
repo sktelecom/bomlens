@@ -1160,7 +1160,7 @@ printf '{"name":"app","version":"1.0.0"}\n' > "$EPD/start/team/app/package.json"
 printf '{"name":"svc","version":"1.0.0"}\n' > "$EPD/start/real/svc/package.json"
 printf '{"name":"v2","version":"1.0.0"}\n' > "$EPD/start/proj,v2/package.json"
 ln -s real/svc "$EPD/start/svc-link"
-EP_MNT="bind\t/h/start\t$EPD/start\ttrue\nbind\t/h/out\t$EPD/out\ttrue\nbind\t/h/cache/m2\t/tmp/sbomhome/.m2\ttrue\n"
+EP_MNT="bind\t/h/start\t$EPD/start\t\trprivate\ttrue\nbind\t/h/out\t$EPD/out\t\trprivate\ttrue\nbind\t/h/cache/m2\t/tmp/sbomhome/.m2\t\trprivate\ttrue\n"
 ep_sib_run() { grep '^docker run' "$EPD/log" | head -n 1; }
 ep_run EP_MOUNTINFO="$EPD/mountinfo.shared" EP_BASES="$EPD/start $EPD/out" EP_SCAN_MOUNTS="$EP_MNT" EP_SRC="$EPD/start/team/app"
 _sr="$(ep_sib_run)"
@@ -1171,6 +1171,13 @@ _sr="$(ep_sib_run)"
     && case "$_sr " in *" $EPD/start/team/app $EPD/out/b.json "*) true ;; *) false ;; esac; } \
     && pass "UI: a nested target is the only part of the start folder bound into the sibling" \
     || fail "UI: the sibling's source mount is not the nested target" "$(cat "$EPD/res"; echo "$_sr")"
+# The sibling is told the device and inode of the scanned folder and the run
+# folder as seen here, and checks them before the build (mount_check_prelude).
+case "$_sr " in
+    *" -e BOMLENS_MOUNT_CHECKS=2 -e BOMLENS_MOUNT_CHECK_1=$(stat -L -c %d:%i "$EPD/start/team/app"):$EPD/start/team/app -e BOMLENS_MOUNT_CHECK_2=$(stat -L -c %d:%i "$EPD/out"):$EPD/out "*)
+        pass "UI: the sibling is given the scanned folder's and the run folder's device and inode to check" ;;
+    *) fail "UI: no mount checks for the sibling" "$_sr" ;;
+esac
 # A comma in the scanned folder's name: each path is one quoted field.
 ep_run EP_MOUNTINFO="$EPD/mountinfo.shared" EP_BASES="$EPD/start $EPD/out" EP_SCAN_MOUNTS="$EP_MNT" EP_SRC="$EPD/start/proj,v2"
 _sr="$(ep_sib_run)"
@@ -1189,7 +1196,7 @@ ep_run EP_MOUNTINFO="$EPD/mountinfo.shared" EP_BASES="$EPD/start $EPD/out" EP_SC
 # the run folder is bound, the rest of it covered.
 mkdir -p "$EPD/start/run1"
 printf '1 1 0:1 / %s rw - fake fake rw\n' "$EPD/start" > "$EPD/mountinfo.start"
-EP_CWD="$EPD/start/run1" ep_run EP_MOUNTINFO="$EPD/mountinfo.start" EP_BASES="$EPD/start" EP_SCAN_MOUNTS="bind\t/h/start\t$EPD/start\ttrue\n" EP_SRC="$EPD/start/team/app"
+EP_CWD="$EPD/start/run1" ep_run EP_MOUNTINFO="$EPD/mountinfo.start" EP_BASES="$EPD/start" EP_SCAN_MOUNTS="bind\t/h/start\t$EPD/start\t\trprivate\ttrue\n" EP_SRC="$EPD/start/team/app"
 _sr="$(ep_sib_run)"
 { grep -qx "rc=0 reason=" "$EPD/res" \
     && case "$_sr " in *" --mount type=tmpfs,\"target=$EPD/start\" --mount type=bind,\"source=/h/start/team/app\",\"target=$EPD/start/team/app\" --mount type=bind,\"source=/h/start/run1\",\"target=$EPD/start/run1\" "*) true ;; *) false ;; esac; } \
@@ -1205,7 +1212,7 @@ _sr="$(ep_sib_run)"
     || fail "UI: the whole start folder was covered" "$(cat "$EPD/res"; echo "$_sr")"
 # A host path that cannot be read as one field (a line break in it splits the
 # mount list): the build step is skipped.
-ep_run EP_MOUNTINFO="$EPD/mountinfo.shared" EP_BASES="$EPD/start $EPD/out" EP_SCAN_MOUNTS="bind\t/h/a\nb\t$EPD/start\ttrue\n" EP_SRC="$EPD/start/team/app"
+ep_run EP_MOUNTINFO="$EPD/mountinfo.shared" EP_BASES="$EPD/start $EPD/out" EP_SCAN_MOUNTS="bind\t/h/a\nb\t$EPD/start\t\trprivate\ttrue\n" EP_SRC="$EPD/start/team/app"
 { grep -qx "rc=1 reason=cdxgen-unavailable" "$EPD/res" && [ "$(ep_runs)" -eq 0 ]; } \
     && pass "UI: a line break in a host path skips the build step instead of mounting the folder whole" \
     || fail "UI: line break in a host path" "$(cat "$EPD/res" "$EPD/stdout")"

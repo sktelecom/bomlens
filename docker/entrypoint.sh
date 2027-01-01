@@ -476,11 +476,12 @@ GUARD_ID=""
 # same path -- the same trick --volumes-from already does for the scanned
 # tree. Prints nothing when that mount is missing; the callers then skip the
 # cleanup or stop the scan with an error (both launch paths always mount it).
+# The file starts with mount_check_prelude.
 #   $1 = the content, $2 = the run folder (make_run_dir) to write it in.
 write_prep_file() {
     [ -n "${2:-}" ] && [ -d "$2" ] || return 1
     local f="$2/prep.sh"
-    printf '%s' "$1" > "$f" 2>/dev/null || return 1
+    { mount_check_prelude; printf '%s' "$1"; } > "$f" 2>/dev/null || return 1
     echo "$f"
 }
 
@@ -589,14 +590,31 @@ sibling_path() {
 SIBLING_SCAN_BASES="/src /host-output${SBOM_OUTPUT_DIR:+ $SBOM_OUTPUT_DIR}"
 SIBLING_SCAN_PARENTS="/scan-targets"
 
+# mount_check_prelude: the shell code run first in a sibling given folders of
+# the user's (build-prep.sh starts with it, write_prep_file): each path named
+# in BOMLENS_MOUNT_CHECK_<n> ("device:inode:path", n from 1 to
+# BOMLENS_MOUNT_CHECKS, from sibling_scan_mounts) must be the folder that
+# device and inode name, as this container saw it, or the sibling stops. The
+# same text as server.py's _MOUNT_CHECK_SH.
+mount_check_prelude() {
+    cat <<'EOF_MOUNT_CHECK'
+case "${BOMLENS_MOUNT_CHECKS:-0}" in ''|*[!0-9]*) BOMLENS_MOUNT_CHECKS=0 ;; esac; _bmc_i=1; while [ "$_bmc_i" -le "${BOMLENS_MOUNT_CHECKS:-0}" ]; do eval "_bmc_c=\${BOMLENS_MOUNT_CHECK_$_bmc_i-}"; _bmc_w=${_bmc_c%%:*}; _bmc_c=${_bmc_c#*:}; _bmc_w=$_bmc_w:${_bmc_c%%:*}; _bmc_p=${_bmc_c#*:}; _bmc_g=$(stat -L -c %d:%i -- "$_bmc_p" 2>/dev/null) || _bmc_g=; if [ -z "$_bmc_p" ] || [ "$_bmc_g" != "$_bmc_w" ]; then echo "[ERROR] $_bmc_p in this container is not the folder the scan was set up with, so the container stops. Start the scan again." >&2; exit 1; fi; unset "BOMLENS_MOUNT_CHECK_$_bmc_i"; _bmc_i=$((_bmc_i + 1)); done; unset BOMLENS_MOUNT_CHECKS _bmc_i _bmc_c _bmc_w _bmc_p _bmc_g
+EOF_MOUNT_CHECK
+}
+
 # sibling_scan_mounts SELF PATH...: --mount flags, one per line, for a sibling
 # started with --volumes-from SELF that leave it only PATH... (the scanned
 # folder and the scan's own result folder) of the folders listed above. Each
-# such mount of this container (a bind mount or a volume) is covered with an
-# empty tmpfs, and each PATH inside it is bound back at the same container
-# path from the host folder the engine names for that mount (docker inspect,
-# as guard_state_source), read-only when the mount is. A mount that is itself
-# one of the PATHs (the whole start folder scanned) is left as it is.
+# such mount of this container (a bind mount or a volume), and each mount
+# inside one, is covered with an empty tmpfs, and each PATH inside it is bound
+# back at the same container path from the host folder the engine names for
+# that mount (docker inspect, as guard_state_source), read-only when the
+# mount is, with its bind propagation and, when it leaves out the mounts
+# below its folder, that too. A mount that is itself one of the PATHs (the
+# whole start folder scanned), or lies inside one, is left as it is. This
+# container may itself have been given only such paths (a sibling the web UI
+# started for a deep CVE scan): they are mounts inside the folders above, and
+# each is then left as it is.
 #
 # A PATH is taken as written (absolute, with no . or .. part) and must have no
 # link in it below the mount that holds it: its real place (pwd -P) is that
@@ -607,34 +625,57 @@ SIBLING_SCAN_PARENTS="/scan-targets"
 # a line break. The caller then does not start the sibling, rather than start
 # it with the whole folder. Each path is one quoted field of the --mount list,
 # so a comma in it is kept.
+#
+# For each bind-mounted folder of these the sibling gets (a PATH bound back or
+# a mount left as it is), the device and inode this container sees there go
+# into -e BOMLENS_MOUNT_CHECK_<n> flags for mount_check_prelude. When a mount
+# was made with an SELinux private label (Z), the sibling runs at this
+# container's SELinux level (--security-opt), so it can read what this
+# container can.
 sibling_scan_mounts() {
     local self="$1"; shift
-    local nl=$'\n' tab=$'\t' inspect line tabs m_type m_src m_dst m_rw m_real
-    local p p_real i best d r rel ro out="" n=0
-    local -a b_type=() b_src=() b_dst=() b_real=() b_rw=() b_whole=() b_binds=()
-    inspect=$(docker inspect -f '{{range .Mounts}}{{.Type}}{{"\t"}}{{.Source}}{{"\t"}}{{.Destination}}{{"\t"}}{{.RW}}{{"\n"}}{{end}}' "$self" 2>/dev/null) || return 1
+    local nl=$'\n' tab=$'\t' inspect line tabs m_type m_src m_dst m_mode m_prop m_rw m_real m_id
+    local p p_real p_id i j best d r rel ro prop out="" n=0 checks="" nchecks=0 private="" level nonrec
+    local -a b_type=() b_src=() b_dst=() b_real=() b_id=() b_rw=() b_prop=() b_whole=() b_binds=()
+    inspect=$(docker inspect -f '{{range .Mounts}}{{.Type}}{{"\t"}}{{.Source}}{{"\t"}}{{.Destination}}{{"\t"}}{{.Mode}}{{"\t"}}{{.Propagation}}{{"\t"}}{{.RW}}{{"\n"}}{{end}}' "$self" 2>/dev/null) || return 1
+    # The bind mounts made to leave out the mounts below their folder.
+    nonrec=$(docker inspect -f '{{json .HostConfig.Mounts}}' "$self" 2>/dev/null \
+        | jq -r '.[]? | select(.Type == "bind" and (.BindOptions.NonRecursive // false) == true) | .Target' 2>/dev/null)
     while IFS= read -r line; do
         [ -n "$line" ] || continue
-        # Four fields. A line with another number of tabs, or with a value
+        # Six fields. A line with another number of tabs, or with a value
         # that is not true or false at the end, comes from a tab or a line
         # break in a path: nothing of the list is trusted then.
         tabs="${line//[!$tab]/}"
-        [ "${#tabs}" -eq 3 ] || return 1
+        [ "${#tabs}" -eq 5 ] || return 1
         m_type="${line%%"$tab"*}"; line="${line#*"$tab"}"
         m_src="${line%%"$tab"*}"; line="${line#*"$tab"}"
-        m_dst="${line%%"$tab"*}"; m_rw="${line#*"$tab"}"
+        m_dst="${line%%"$tab"*}"; line="${line#*"$tab"}"
+        m_mode="${line%%"$tab"*}"; line="${line#*"$tab"}"
+        m_prop="${line%%"$tab"*}"; m_rw="${line#*"$tab"}"
         case "$m_rw" in true|false) ;; *) return 1 ;; esac
+        case ",$m_mode," in *,Z,*) private=1 ;; esac
         [ -n "$m_dst" ] || continue
         [ "$m_dst" = / ] || m_dst="${m_dst%/}"
         case " $SIBLING_SCAN_BASES " in
             *" $m_dst "*) ;;
-            *) case "$m_dst" in "$SIBLING_SCAN_PARENTS"/*) ;; *) continue ;; esac ;;
+            *) case "$m_dst" in
+                   "$SIBLING_SCAN_PARENTS"/*) ;;
+                   *) for d in $SIBLING_SCAN_BASES; do
+                          case "$m_dst" in "$d"/*) break ;; esac
+                          d=""
+                      done
+                      [ -n "$d" ] || continue ;;
+               esac ;;
         esac
         [ -d "$m_dst" ] || continue
         case "$m_dst" in *'"'*) return 1 ;; esac
-        m_real=$(cd "$m_dst" 2>/dev/null && pwd -P) || return 1
-        b_type[n]="$m_type"; b_src[n]="$m_src"; b_dst[n]="$m_dst"; b_real[n]="$m_real"
-        b_rw[n]="$m_rw"; b_whole[n]=""; b_binds[n]=""
+        m_id=$(cd "$m_dst" 2>/dev/null && pwd -P && stat -L -c %d:%i .) || return 1
+        m_real="${m_id%"$nl"*}"
+        case "$m_prop" in shared|slave|private|rshared|rslave) ;; *) m_prop="" ;; esac
+        case "$nl$nonrec$nl" in *"$nl$m_dst$nl"*|*"$nl$m_dst/$nl"*) m_prop="$m_prop${m_prop:+ }nonrec" ;; esac
+        b_type[n]="$m_type"; b_src[n]="$m_src"; b_dst[n]="$m_dst"; b_real[n]="$m_real"; b_id[n]="${m_id##*"$nl"}"
+        b_rw[n]="$m_rw"; b_prop[n]="$m_prop"; b_whole[n]=""; b_binds[n]=""
         n=$((n + 1))
     done <<EOF_SCAN_MOUNTS
 $inspect
@@ -652,7 +693,9 @@ EOF_SCAN_MOUNTS
             case "$p" in "$d"|"$d"/*) ;; *) continue ;; esac
             if [ "$best" -lt 0 ] || [ "${#d}" -gt "${#b_dst[best]}" ]; then best=$i; fi
         done
-        p_real=$(cd "$p" 2>/dev/null && pwd -P) || return 1
+        # Its real place and the folder there, read in one go from inside it.
+        p_id=$(cd "$p" 2>/dev/null && pwd -P && stat -L -c %d:%i .) || return 1
+        p_real="${p_id%"$nl"*}"; p_id="${p_id##*"$nl"}"
         if [ "$best" -lt 0 ]; then
             # Outside these mounts as written: it must not lead into one.
             for ((i = 0; i < n; i++)); do
@@ -662,6 +705,10 @@ EOF_SCAN_MOUNTS
             continue
         fi
         d="${b_dst[best]}"; r="${b_real[best]}"
+        # A mount inside PATH is part of it, as this container sees it.
+        for ((j = 0; j < n; j++)); do
+            case "${b_dst[j]}" in "$p"/*) b_whole[j]=1 ;; esac
+        done
         if [ "$p" = "$d" ]; then
             [ "$p_real" = "$r" ] || return 1
             b_whole[best]=1
@@ -672,11 +719,22 @@ EOF_SCAN_MOUNTS
         [ "${b_type[best]}" = bind ] || return 1
         case "${b_src[best]}" in ''|*'"'*) return 1 ;; esac
         ro=""; [ "${b_rw[best]}" = true ] || ro=",readonly"
-        line="type=bind,\"source=${b_src[best]%/}/$rel\",\"target=$p\"$ro"
-        case "$nl${b_binds[best]}" in *"$nl$line$nl"*) ;; *) b_binds[best]="${b_binds[best]}$line$nl" ;; esac
+        prop=""
+        case " ${b_prop[best]} " in *" nonrec "*) prop=",bind-nonrecursive=true" ;; esac
+        case "${b_prop[best]}" in nonrec|"") ;; *) prop=",bind-propagation=${b_prop[best]%% *}$prop" ;; esac
+        line="type=bind,\"source=${b_src[best]%/}/$rel\",\"target=$p\"$ro$prop"
+        case "$nl${b_binds[best]}" in *"$nl$line$nl"*) ;; *)
+            b_binds[best]="${b_binds[best]}$line$nl"
+            nchecks=$((nchecks + 1)); checks="$checks-e${nl}BOMLENS_MOUNT_CHECK_$nchecks=$p_id:$p$nl" ;;
+        esac
     done
     for ((i = 0; i < n; i++)); do
-        [ -z "${b_whole[i]}" ] || continue
+        if [ -n "${b_whole[i]}" ]; then
+            if [ "${b_type[i]}" = bind ]; then
+                nchecks=$((nchecks + 1)); checks="$checks-e${nl}BOMLENS_MOUNT_CHECK_$nchecks=${b_id[i]}:${b_dst[i]}$nl"
+            fi
+            continue
+        fi
         out="$out--mount${nl}type=tmpfs,\"target=${b_dst[i]}\"$nl"
         while IFS= read -r line; do
             [ -z "$line" ] || out="$out--mount$nl$line$nl"
@@ -684,6 +742,14 @@ EOF_SCAN_MOUNTS
 ${b_binds[i]}
 EOF_SCAN_BINDS
     done
+    [ "$nchecks" -eq 0 ] || out="$out-e${nl}BOMLENS_MOUNT_CHECKS=$nchecks$nl$checks"
+    if [ -n "$private" ]; then
+        level=$(docker inspect -f '{{.ProcessLabel}}' "$self" 2>/dev/null)
+        level="${level#*:*:*:}"
+        if [[ "$level" =~ ^s[0-9]+(-s[0-9]+)?(:c[0-9]+([.,]c[0-9]+)*)?$ ]]; then
+            out="$out--security-opt${nl}label=level:$level$nl"
+        fi
+    fi
     printf '%s' "$out"
 }
 setup_guard_state() {

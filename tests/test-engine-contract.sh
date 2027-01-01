@@ -3454,7 +3454,7 @@ case "$1" in
             # The scan base (here the folder that holds the state folder) and
             # the state folder itself, each mounted at its own path.
             # The same two with their type and RW flag (sibling_scan_mounts).
-            *'{{.Type}}'*) printf 'bind\t%s\t%s\ttrue\nbind\t%s\t%s\ttrue\n' "${SL_STATE%/*}" "${SL_STATE%/*}" "$SL_STATE" "$SL_STATE" ;;
+            *'{{.Type}}'*) printf 'bind\t%s\t%s\t\trprivate\ttrue\nbind\t%s\t%s\t\trprivate\ttrue\n' "${SL_STATE%/*}" "${SL_STATE%/*}" "$SL_STATE" "$SL_STATE" ;;
             *'{{.Source}}'*) printf '%s\t%s\n%s\t%s\n' "${SL_STATE%/*}" "${SL_STATE%/*}" "$SL_STATE" "$SL_STATE" ;;
         esac
         exit 0 ;;
@@ -3616,17 +3616,26 @@ else
     ln -s "$CV/base/other" "$CV/res/up/repo/to-project"
     ln -s "$CV/base" "$CV/res/up/repo/to-base"
     # sl_scanm <inspect output> PATH...: the flags on one line, or REFUSED.
-    sl_scanm() {
+    # The checks (-e pairs) and the SELinux level (--security-opt) are left
+    # out; sl_scanm_all keeps them. docker inspect answers CV_MOUNTS, the
+    # label CV_LABEL and the created-with options CV_HC.
+    sl_scanm_all() {
         local m="$1"; shift
         local o
         if o=$(SIBLING_SCAN_BASES="$CV/base $CV/res" SIBLING_SCAN_PARENTS="$CV/tg" CV_MOUNTS="$m" \
-            bash -c '. "$1"; shift; docker() { printf "%b" "$CV_MOUNTS"; }; sibling_scan_mounts self "$@"' _ "$SL/scanm.sh" "$@"); then
+            bash -c '. "$1"; shift
+                docker() { case "$*" in *ProcessLabel*) printf "%s" "${CV_LABEL:-}" ;; *HostConfig*) printf "%s" "${CV_HC:-null}" ;; *) printf "%b" "$CV_MOUNTS" ;; esac; }
+                sibling_scan_mounts self "$@"' _ "$SL/scanm.sh" "$@"); then
             [ -z "$o" ] || printf '%s\n' "$o" | paste -sd' ' -
         else
             echo REFUSED
         fi
     }
-    SL_M="bind\t/h/base\t$CV/base\ttrue\nbind\t/h/res\t$CV/res\ttrue\nbind\t/h/c\t/cache\ttrue\nbind\t/h/x\t$CV/tg/x\tfalse\nvolume\t/var/lib/docker/volumes/v/_data\t$CV/tg/vol\ttrue\n"
+    sl_scanm() {
+        sl_scanm_all "$@" | sed -e 's/ -e BOMLENS_MOUNT_CHECK[S_0-9]*=[^ ]*//g' -e 's/^-e BOMLENS_MOUNT_CHECK[S_0-9]*=[^ ]* *//' \
+            -e 's/ --security-opt [^ ]*//g'
+    }
+    SL_M="bind\t/h/base\t$CV/base\t\trprivate\ttrue\nbind\t/h/res\t$CV/res\t\trprivate\ttrue\nbind\t/h/c\t/cache\t\trprivate\ttrue\nbind\t/h/x\t$CV/tg/x\t\trprivate\tfalse\nvolume\t/var/lib/docker/volumes/v/_data\t$CV/tg/vol\t\trprivate\ttrue\n"
     SL_SM="$(sl_scanm "$SL_M" "$CV/base/a/b/proj" "$CV/res/run")"
     if [ "$SL_SM" = "--mount type=tmpfs,\"target=$CV/base\" --mount type=bind,\"source=/h/base/a/b/proj\",\"target=$CV/base/a/b/proj\" --mount type=tmpfs,\"target=$CV/res\" --mount type=bind,\"source=/h/res/run\",\"target=$CV/res/run\" --mount type=tmpfs,\"target=$CV/tg/x\" --mount type=tmpfs,\"target=$CV/tg/vol\"" ]; then
         pass "the build sibling gets a nested target and its run folder; the start, results and added folders (a volume too) are covered"
@@ -3660,14 +3669,14 @@ else
         *) pass "scanning a whole volume leaves it as it is" ;;
     esac
     mkdir -p "$CV/base/p,q"
-    SL_SM="$(sl_scanm "bind\t/h/b,ase\t$CV/base\ttrue\n" "$CV/base/p,q")"
+    SL_SM="$(sl_scanm "bind\t/h/b,ase\t$CV/base\t\trprivate\ttrue\n" "$CV/base/p,q")"
     if [ "$SL_SM" = "--mount type=tmpfs,\"target=$CV/base\" --mount type=bind,\"source=/h/b,ase/p,q\",\"target=$CV/base/p,q\"" ]; then
         pass "a comma in a host path or the scan path is kept inside a quoted field"
     else
         fail "comma in a path" "$SL_SM"
     fi
     _nl_ok=true
-    for _m in "bind\t/h/a\"b\t$CV/base\ttrue\n" "bind\t/h/a\nb\t$CV/base\ttrue\n" "bind\t/h/a\tb\t$CV/base\ttrue\n"; do
+    for _m in "bind\t/h/a\"b\t$CV/base\t\trprivate\ttrue\n" "bind\t/h/a\nb\t$CV/base\t\trprivate\ttrue\n" "bind\t/h/a\tb\t$CV/base\t\trprivate\ttrue\n"; do
         [ "$(sl_scanm "$_m" "$CV/base/a/b/proj")" = REFUSED ] || _nl_ok=false
     done
     mkdir -p "$CV/base/n
@@ -3678,6 +3687,75 @@ l")" = REFUSED ] || _nl_ok=false
         pass "a double quote, line break or tab in a host path, or a line break in the scan path, is refused"
     else
         fail "a quote, line break or tab in a path accepted"
+    fi
+    # Each bind-mounted folder of the user's the sibling gets is named with the
+    # device and inode seen here, for mount_check_prelude.
+    _id() { stat -L -c %d:%i "$1"; }
+    SL_SM="$(sl_scanm_all "$SL_M" "$CV/base/a/b/proj" "$CV/res/run")"
+    case "$SL_SM " in
+        *" -e BOMLENS_MOUNT_CHECKS=2 -e BOMLENS_MOUNT_CHECK_1=$(_id "$CV/base/a/b/proj"):$CV/base/a/b/proj -e BOMLENS_MOUNT_CHECK_2=$(_id "$CV/res/run"):$CV/res/run ") true ;;
+        *) false ;;
+    esac && SL_SM="$(sl_scanm_all "$SL_M" "$CV/base" "$CV/res/run")" && case "$SL_SM " in
+        *" -e BOMLENS_MOUNT_CHECKS=2 -e BOMLENS_MOUNT_CHECK_1=$(_id "$CV/res/run"):$CV/res/run -e BOMLENS_MOUNT_CHECK_2=$(_id "$CV/base"):$CV/base ") true ;;
+        *) false ;;
+    esac && pass "the folders bound back and a whole folder left as it is are each named with their device and inode" \
+        || fail "mount checks" "$SL_SM"
+    # This container given only such folders (a deep CVE sibling of the web
+    # UI): they are mounts inside the start and results folders, left as they
+    # are and checked. A mount elsewhere in a covered folder is covered; one
+    # inside the scanned folder is part of it.
+    mkdir -p "$CV/base/a/b/proj/vendor" "$CV/base/other/sub"
+    SL_SM="$(sl_scanm_all "bind\t/h/base/a/b/proj\t$CV/base/a/b/proj\t\trprivate\ttrue\nbind\t/h/res/run\t$CV/res/run\t\trprivate\ttrue\n" "$CV/base/a/b/proj" "$CV/res/run")"
+    if [ "$SL_SM" = "-e BOMLENS_MOUNT_CHECKS=2 -e BOMLENS_MOUNT_CHECK_1=$(_id "$CV/base/a/b/proj"):$CV/base/a/b/proj -e BOMLENS_MOUNT_CHECK_2=$(_id "$CV/res/run"):$CV/res/run" ]; then
+        pass "in a sibling given only the scanned folder and the run folder, both are left as they are and checked"
+    else
+        fail "nested sibling mounts" "$SL_SM"
+    fi
+    SL_SM="$(sl_scanm "${SL_M}bind\t/h/vendor\t$CV/base/a/b/proj/vendor\t\trprivate\ttrue\nbind\t/h/other\t$CV/base/other/sub\t\trprivate\ttrue\n" "$CV/base/a/b/proj" "$CV/res/run")"
+    case "$SL_SM " in
+        *"target=$CV/base/a/b/proj/vendor\""*) fail "a mount inside the scanned folder was covered" "$SL_SM" ;;
+        *" --mount type=tmpfs,\"target=$CV/base/other/sub\" "*) pass "a mount inside the scanned folder is kept, one elsewhere in the start folder is covered" ;;
+        *) fail "a mount elsewhere in the start folder was not covered" "$SL_SM" ;;
+    esac
+    # A folder bound back carries its mount's propagation and, for a mount
+    # made to leave out the mounts below it, that too.
+    SL_SM="$(CV_HC="[{\"Type\":\"bind\",\"Target\":\"$CV/base\",\"BindOptions\":{\"NonRecursive\":true}}]" \
+        sl_scanm "bind\t/h/base\t$CV/base\t\trslave\ttrue\nbind\t/h/res\t$CV/res\t\trprivate\ttrue\n" "$CV/base/a/b/proj" "$CV/res/run")"
+    case "$SL_SM " in
+        *" --mount type=bind,\"source=/h/base/a/b/proj\",\"target=$CV/base/a/b/proj\",bind-propagation=rslave,bind-nonrecursive=true --mount type=tmpfs,\"target=$CV/res\" --mount type=bind,\"source=/h/res/run\",\"target=$CV/res/run\" "*)
+            pass "a folder bound back keeps its mount's propagation and non-recursive bind" ;;
+        *) fail "bind options not carried" "$SL_SM" ;;
+    esac
+    # SELinux: a mount made with a private label (Z) runs the sibling at this
+    # container's level; a label that is not user:role:type:level adds nothing.
+    SL_ZM="bind\t/h/base\t$CV/base\tZ\trprivate\ttrue\nbind\t/h/res\t$CV/res\tz\trprivate\ttrue\n"
+    SL_SM="$(CV_LABEL="system_u:system_r:container_t:s0:c3,c7" sl_scanm_all "$SL_ZM" "$CV/base/a/b/proj" "$CV/res/run")"
+    SL_SM2="$(CV_LABEL="false" sl_scanm_all "$SL_ZM" "$CV/base/a/b/proj" "$CV/res/run")"
+    SL_SM3="$(CV_LABEL="system_u:system_r:container_t:s0:c3,c7" sl_scanm_all "bind\t/h/base\t$CV/base\tz\trprivate\ttrue\n" "$CV/base/a/b/proj")"
+    case "$SL_SM" in *" --security-opt label=level:s0:c3,c7") true ;; *) false ;; esac \
+        && case "$SL_SM2$SL_SM3" in *security-opt*) false ;; *) true ;; esac \
+        && pass "a private SELinux label runs the build sibling at this container's level" \
+        || fail "SELinux level" "$SL_SM | $SL_SM2 | $SL_SM3"
+    # mount_check_prelude is server.py's check, word for word, and starts
+    # the prep file; run, it passes the folders as checked and stops when one
+    # was swapped for a link after the check.
+    sed -n '/^mount_check_prelude() {/,/^}/p; /^write_prep_file() {/,/^}/p' "$ENTRY" > "$SL/mcheck.sh"
+    _prelude="$(bash -c '. "$1"; mount_check_prelude' _ "$SL/mcheck.sh")"
+    _server_sh="$(python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import server; print(server._MOUNT_CHECK_SH)' "$ROOT_DIR/docker/web" 2>/dev/null)"
+    mkdir -p "$SL/prep-run"
+    _pf="$(bash -c '. "$1"; write_prep_file "echo prep-ran" "$2"' _ "$SL/mcheck.sh" "$SL/prep-run")"
+    _chk() { env BOMLENS_MOUNT_CHECKS=1 "BOMLENS_MOUNT_CHECK_1=$(_id "$CV/base/a/b/proj"):$CV/base/a/b/proj" sh "$_pf" 2>&1; }
+    _ok1="$(_chk)"
+    mv "$CV/base/a/b/proj" "$CV/base/a/b/proj.moved"
+    ln -s "$CV/base/other" "$CV/base/a/b/proj"
+    _bad1="$(BOMLENS_MOUNT_CHECKS=1 BOMLENS_MOUNT_CHECK_1="$(stat -L -c %d:%i "$CV/base/a/b/proj.moved"):$CV/base/a/b/proj" sh "$_pf" 2>&1)"; _bad1_rc=$?
+    rm -f "$CV/base/a/b/proj"; mv "$CV/base/a/b/proj.moved" "$CV/base/a/b/proj"
+    if [ -n "$_prelude" ] && [ "$_prelude" = "$_server_sh" ] && [ "$(head -n 1 "$_pf")" = "$_prelude" ] \
+       && [ "$_ok1" = prep-ran ] && [ "$_bad1_rc" = 1 ] \
+       && [ "$_bad1" = "[ERROR] $CV/base/a/b/proj in this container is not the folder the scan was set up with, so the container stops. Start the scan again." ]; then
+        pass "the prep file starts with the mount check (server.py's, word for word); a folder swapped for a link stops it"
+    else
+        fail "mount check prelude" "same=$([ "$_prelude" = "$_server_sh" ] && echo y) ok=$_ok1 bad=$_bad1_rc $_bad1"
     fi
     if [ ! -e "$SL/stub/socket-exposed" ] && [ ! -e "$SL/stub/state-via-src" ]; then
         pass "the cdxgen sibling has no usable Docker socket, and the state folder under /src is covered"
