@@ -1262,6 +1262,11 @@ cat > "$EPD/glbin/docker" <<'GLSTUB'
 if [ "$1" = run ]; then
     echo "owner-at-run=$(cat "$GL_OWNER_AT" 2>/dev/null)" >> "$EP_DIR/gl.seen"
 fi
+if [ "$1 $2" = "ps -aq" ]; then
+    echo "docker $*" >> "$EP_DIR/log"
+    case "$*" in *"label=bomlens.guard="*"status=created"*) [ -f "$EP_DIR/gl.created" ] && echo 0abc12345678 ;; esac
+    exit 0
+fi
 if [ "$1 $2" = "ps --filter" ]; then
     echo "docker $*" >> "$EP_DIR/log"
     n="$(cat "$EP_DIR/gl.busy" 2>/dev/null || echo 0)"
@@ -1339,6 +1344,35 @@ gl_record; gl_run prepare SOURCE_ROOT_HOST="$GL_HOST/"
 { [ "$(gl_restores)" -eq 1 ] && ! grep -q "does not match" "$EPD/gl.out" && [ ! -e "$EPD/state/$GL_KEY" ]; } \
     && pass "guard: a record written for another form of the same path is found and put back" \
     || fail "guard: another form of the path" "$(cat "$EPD/gl.out" "$EPD/log" 2>/dev/null)"
+# Records under both keys (an older command line wrote the old one next to
+# the new one, or an old record's cleanup did not finish): both are finished,
+# the old one first, and the old one is kept while its snapshot is there.
+gl_record; mkdir -p "$EPD/state/$GL_OLD/snap"; echo x > "$EPD/state/$GL_OLD/snap/files.before"
+echo old-cli-sib > "$EPD/state/$GL_OLD/owner"; echo "$GL_HOST/" > "$EPD/state/$GL_OLD/path"; echo img:old > "$EPD/state/$GL_OLD/image"
+gl_run prepare SOURCE_ROOT_HOST="$GL_HOST/"
+_gl_ids="$(grep '^docker run .*BOMLENS_GUARD_RESTORE_ONLY=1' "$EPD/log" | sed -n 's/.*BOMLENS_GUARD_ID=\([0-9a-f]*\).*/\1/p' | tr '\n' ' ')"
+{ [ "$_gl_ids" = "$GL_OLD $GL_KEY " ] && [ -f "$EPD/state/$GL_OLD/snap/files.before" ] && [ ! -e "$EPD/state/$GL_KEY" ] \
+    && [ "$(tail -n 1 "$EPD/gl.out")" = "BOMLENS-GUARD-PREPARED done" ]; } \
+    && pass "guard: records under the old and the new key are both finished, the old one first, and one with a snapshot left is kept" \
+    || fail "guard: records under both keys" "ids=$_gl_ids $(cat "$EPD/gl.out"; ls "$EPD/state")"
+rm -rf "${EPD:?}/state/$GL_OLD/snap/files.before"
+gl_record; gl_run setup SOURCE_ROOT_HOST="$GL_HOST/"
+_gl_ids="$(grep '^docker run .*BOMLENS_GUARD_RESTORE_ONLY=1' "$EPD/log" | sed -n 's/.*BOMLENS_GUARD_ID=\([0-9a-f]*\).*/\1/p' | tr '\n' ' ')"
+{ [ "$_gl_ids" = "$GL_OLD $GL_KEY " ] && [ ! -e "$EPD/state/$GL_OLD" ] && [ "$(gl_owner)" = new-sib ]; } \
+    && pass "guard: the scan finishes both records, removes the old one and writes its own under the new key" \
+    || fail "guard: scan with records under both keys" "ids=$_gl_ids $(cat "$EPD/gl.out"; ls "$EPD/state")"
+# A cleanup container created and never started is removed (by its label)
+# before the next cleanup starts; the cleanup container carries that label.
+gl_record; : > "$EPD/gl.created"; gl_run prepare
+_gl_rm="$(grep -n '^docker rm -f 0abc12345678$' "$EPD/log" | cut -d: -f1)"
+_gl_run="$(grep -n '^docker run .*BOMLENS_GUARD_RESTORE_ONLY=1' "$EPD/log" | cut -d: -f1)"
+{ [ -n "$_gl_rm" ] && [ -n "$_gl_run" ] && [ "$_gl_rm" -lt "$_gl_run" ] \
+    && grep -q "^docker ps -aq --filter label=bomlens.guard=$GL_KEY --filter status=created" "$EPD/log" \
+    && grep '^docker run .*BOMLENS_GUARD_RESTORE_ONLY=1' "$EPD/log" | grep -q -- "--label bomlens.guard=$GL_KEY " \
+    && ! grep '^docker run .*BOMLENS_GUARD_RESTORE_ONLY=1' "$EPD/log" | grep -q "bomlens.owner\|bomlens.run"; } \
+    && pass "guard: a cleanup container left Created is removed first; the cleanup carries a label no cancel sweep matches" \
+    || fail "guard: Created cleanup container" "$(cat "$EPD/log")"
+rm -f "$EPD/gl.created"
 rm -rf "${EPD:?}/state/$GL_KEY"; gl_run prepare
 { [ "$(gl_restores)" = 0 ] && [ "$(cat "$EPD/gl.out")" = "BOMLENS-GUARD-PREPARED done" ]; } \
     && pass "guard: prepare-only with no record answers done and starts nothing" \

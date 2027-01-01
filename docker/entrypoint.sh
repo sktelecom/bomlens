@@ -826,13 +826,14 @@ setup_guard_state() {
         done) ;;
         left) return 0 ;;
         *)
-            read_key=$(guard_record_key_pick "$SOURCE_ROOT_HOST") || return 0
-            restore_guard_leftovers "$1" "$2" "$3" "$state_src" "$read_key" || return 0
-            # An older record (its key from the path as written) is not
-            # needed once put back: this run's record has the new key.
-            if [ "$read_key" != "$key" ] && [ ! -f "$GUARD_STATE_DIR/$read_key/snap/files.before" ]; then
-                rm -rf -- "${GUARD_STATE_DIR:?}/$read_key"
-            fi ;;
+            for read_key in $(guard_record_restore_keys "$SOURCE_ROOT_HOST"); do
+                restore_guard_leftovers "$1" "$2" "$3" "$state_src" "$read_key" || return 0
+                # An older record (its key from the path as written) is not
+                # needed once put back: this run's record has the new key.
+                if [ "$read_key" != "$key" ] && [ ! -f "$GUARD_STATE_DIR/$read_key/snap/files.before" ]; then
+                    rm -rf -- "${GUARD_STATE_DIR:?}/$read_key"
+                fi
+            done ;;
     esac
     mkdir -p "$GUARD_STATE_DIR/$key/snap" 2>/dev/null || return 0
     printf '%s\n' "$next_owner" > "$GUARD_STATE_DIR/$key/owner" 2>/dev/null || return 0
@@ -841,24 +842,33 @@ setup_guard_state() {
     GUARD_ID="$key"
 }
 
-# guard_record_key_pick HOST: the key of the folder's leftover-cleanup record
-# to read. A record's key is source_lock_key of the folder's host path, so the
-# command line and the web UI find one record for one folder. A record an
-# older version wrote has the SHA-256 of the path as written: that key is
-# read when only its record is there. The same function is in
-# scripts/bomlens.sh; keep the two in step.
-guard_record_key_pick() {
+# guard_record_restore_keys HOST: the keys of the folder's leftover-cleanup
+# records to finish, one per line, in order. A record's key is source_lock_key
+# of the folder's host path, so the command line and the web UI find one
+# record for one folder. A record an older version wrote (or an older
+# command line still writes) has the SHA-256 of the path as written: when
+# there is one it comes first, whether or not a record under the new key is
+# there too, so neither one's snapshot is left unrestored. The same function
+# is in scripts/bomlens.sh; keep the two in step.
+guard_record_restore_keys() {
     local new old
     new=$(source_lock_key "$1") || return 1
     [ -n "$new" ] || return 1
     old=$(printf '%s' "$1" | guard_hash) || old=""
     if [ -n "$old" ] && [ "$old" != "$new" ] \
-       && { [ -e "$GUARD_STATE_DIR/$old" ] || [ -L "$GUARD_STATE_DIR/$old" ]; } \
-       && ! { [ -e "$GUARD_STATE_DIR/$new" ] || [ -L "$GUARD_STATE_DIR/$new" ]; }; then
-        printf '%s' "$old"
-    else
-        printf '%s' "$new"
+       && { [ -e "$GUARD_STATE_DIR/$old" ] || [ -L "$GUARD_STATE_DIR/$old" ]; }; then
+        printf '%s\n' "$old"
     fi
+    printf '%s\n' "$new"
+}
+
+# guard_remove_created KEY: remove the cleanup containers of the record KEY
+# that were created and never started.
+guard_remove_created() {
+    local ids
+    ids=$(docker ps -aq --filter "label=bomlens.guard=$1" --filter status=created 2>/dev/null) || return 0
+    # shellcheck disable=SC2086  # one id per word
+    [ -z "$ids" ] || docker rm -f $ids >/dev/null 2>&1 || true
 }
 
 # restore_guard_leftovers SELF PREP SRC STATE_SOURCE KEY: when the record KEY
@@ -946,7 +956,12 @@ restore_guard_leftovers() {
                     echo "[WARN] could not write the leftover-cleanup record under $GUARD_STATE_DIR; leaving a previous interrupted scan's leftovers in place." >&2
                     return 1
                 fi
-                docker run --rm -u 0:0 --name "$cleanup_name" \
+                # One an earlier cleanup created and never started (the engine
+                # stopped, a kill between create and start) stays Created:
+                # it is removed first, by its label (which no cancel sweep
+                # matches, so a restore that runs is never cut short).
+                guard_remove_created "$key"
+                docker run --rm -u 0:0 --name "$cleanup_name" --label "bomlens.guard=$key" \
                     --volumes-from "$self" \
                     "${cleanup_mounts[@]}" \
                     -e BOMLENS_GUARD_RESTORE_ONLY=1 -e "BOMLENS_GUARD_ID=$key" \
@@ -970,26 +985,28 @@ restore_guard_leftovers() {
 # it cannot look (no record to find, no docker command, no container id, no
 # guard-state mount): the scan then looks itself, as it did before.
 prepare_guard_only() {
-    local src="$1" self state_src key prep
+    local src="$1" self state_src key keys prep
     [ -n "${SOURCE_ROOT_HOST:-}" ] && [ -d "$GUARD_STATE_DIR" ] && [ -d "$src" ] || return 0
     command -v docker >/dev/null 2>&1 || return 0
     self=$(self_container_id)
     [ -n "$self" ] || return 0
     state_src=$(guard_state_source "$self") || return 0
     [ -n "$state_src" ] || return 0
-    key=$(guard_record_key_pick "$SOURCE_ROOT_HOST") || return 0
-    [ -n "$key" ] || return 0
+    keys=$(guard_record_restore_keys "$SOURCE_ROOT_HOST") || return 0
+    [ -n "$keys" ] || return 0
     prep=$(cat "$LIBDIR/build-prep.sh") || return 0
-    if restore_guard_leftovers "$self" "$prep" "$src" "$state_src" "$key"; then
+    for key in $keys; do
+        if ! restore_guard_leftovers "$self" "$prep" "$src" "$state_src" "$key"; then
+            echo "BOMLENS-GUARD-PREPARED left"
+            return 0
+        fi
         # A record whose snapshot was put back is not needed any more: the
         # scan may not start a build container (a lock file read as it is)
         # and so write a record of its own over it. One whose snapshot is
         # still there (the cleanup did not finish) stays for the next scan.
         [ -f "$GUARD_STATE_DIR/$key/snap/files.before" ] || rm -rf -- "${GUARD_STATE_DIR:?}/$key"
-        echo "BOMLENS-GUARD-PREPARED done"
-    else
-        echo "BOMLENS-GUARD-PREPARED left"
-    fi
+    done
+    echo "BOMLENS-GUARD-PREPARED done"
 }
 
 # drop_unused_guard_state OWNER: after the cdxgen sibling has exited, remove
