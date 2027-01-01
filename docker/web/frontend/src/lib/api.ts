@@ -324,6 +324,20 @@ export interface SbomSummary {
     unknown: number;
     compatible: number;
   };
+  /** The layer roots of a merged SBOM that carry a finding (malicious, or a
+   *  license conflict that is incompatible or conditional). A layer root has no
+   *  row of its own, yet it is in maliciousCount and conflictCounts, so this
+   *  names it. Absent when none. */
+  layerRootFindings?: LayerRootFinding[];
+}
+
+/** One layer root of a merged SBOM with a finding (SbomSummary.layerRootFindings). */
+export interface LayerRootFinding {
+  name: string;
+  version: string;
+  purl: string;
+  malicious?: boolean;
+  licenseConflict?: "incompatible" | "conditional";
 }
 
 export const SEVERITY_ORDER = [

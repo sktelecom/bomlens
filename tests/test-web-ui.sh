@@ -3745,6 +3745,50 @@ then
 else
     fail "server and jq package totals differ"
 fi
+# A layer root has no row of its own, yet its verdicts are in the totals: the
+# summary names it (layerRootFindings). A file held by a copy that was left out
+# as a repeat is named on the row that was kept.
+mkdir -p "$OUT/lrfind_1.0" "$OUT/dupfile_1.0"
+cat > "$OUT/lrfind_1.0/lrfind_1.0_bom.json" <<'JSON'
+{"bomFormat":"CycloneDX","metadata":{"component":{"name":"prod","version":"1","type":"application","licenses":[{"license":{"id":"Apache-2.0"}}]}},
+ "components":[
+  {"bom-ref":"L1","name":"vendor-fw","version":"2","purl":"pkg:generic/vendor-fw@2","type":"firmware",
+   "properties":[{"name":"bomlens:layerRoot","value":"true"},{"name":"bomlens:malicious","value":"true"},{"name":"bomlens:licenseConflict","value":"incompatible"}],
+   "components":[{"bom-ref":"k","name":"kern","version":"5","type":"library","properties":[{"name":"bomlens:licenseConflict","value":"compatible"}]}]},
+  {"bom-ref":"L2","name":"clean-app","version":"1","type":"application",
+   "properties":[{"name":"bomlens:layerRoot","value":"true"},{"name":"bomlens:licenseConflict","value":"compatible"}]}]}
+JSON
+cat > "$OUT/dupfile_1.0/dupfile_1.0_bom.json" <<'JSON'
+{"bomFormat":"CycloneDX","components":[
+  {"bom-ref":"p","name":"p","version":"1","type":"library","components":[{"bom-ref":"q","name":"q","version":"1","type":"library"}]},
+  {"bom-ref":"h","name":"h","version":"1","type":"library","components":[
+    {"bom-ref":"p","name":"p","version":"1","type":"library","components":[
+      {"bom-ref":"q","name":"q","version":"1","type":"library"},
+      {"bom-ref":"qf","name":"qf","version":"1","type":"file","properties":[{"name":"bomlens:malicious","value":"true"},{"name":"bomlens:licenseConflict","value":"incompatible"}]}]}]}]}
+JSON
+if SBOM_OUTPUT_DIR="$OUT" python3 - "$ROOT_DIR" <<'PY'
+import sys, os
+sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
+import server
+server.write_scanmeta(os.path.join(os.environ["SBOM_OUTPUT_DIR"], "lrfind_1.0"), {"source": "sbom-merge", "mode": "MERGE"})
+s = server.sbom_summary("lrfind_1.0")
+assert s["maliciousCount"] == 1 and s["conflictCounts"]["incompatible"] == 1, s
+assert s["layerRootFindings"] == [{"name": "vendor-fw", "version": "2", "purl": "pkg:generic/vendor-fw@2",
+                                    "malicious": True, "licenseConflict": "incompatible"}], s["layerRootFindings"]
+# A run that did not write the mark has no layer roots to name.
+server.write_scanmeta(os.path.join(os.environ["SBOM_OUTPUT_DIR"], "lrfind_1.0"), {"source": "sbom", "mode": "ANALYZE"})
+assert "layerRootFindings" not in server.sbom_summary("lrfind_1.0")
+d = server.sbom_summary("dupfile_1.0")
+rows = {r["name"]: r for r in d["componentList"]}
+assert d["maliciousCount"] == 1, d
+assert rows["p"]["nestedMalicious"] == ["qf@1"], rows["p"]
+assert [e["name"] for e in rows["p"]["nestedLicenseConflict"]] == ["qf"], rows["p"]
+PY
+then
+    pass "a merge's layer roots with a finding are named in the summary, and the files of a dropped duplicate are named on the row kept"
+else
+    fail "layerRootFindings or the dropped duplicate's files"
+fi
 echo "== AI usage listed apart from components (sbom_summary) =="
 # The fixture is the SBOM build-prep.sh's AI usage pass makes from the recorded
 # cdxgen output for tests/fixtures/ai-usage (see tests/test-ai-usage.sh): two

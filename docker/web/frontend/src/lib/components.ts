@@ -6,7 +6,7 @@
  * the decision-first behaviour (risk ordering, "has vulns"/"direct only"/"needs
  * review" filters) is unit tested independently of rendering.
  */
-import type { ComponentItem, Severity } from "./api";
+import type { ComponentItem, LayerRootFinding, Severity } from "./api";
 import { componentLabel, licenseNeedsDecision, nestedConflicts } from "./licenses";
 
 export interface ComponentFilters {
@@ -290,4 +290,33 @@ export function licenseBadges(
   const cap = Math.max(1, limit);
   if (licenses.length <= cap) return { shown: licenses, hidden: 0 };
   return { shown: licenses.slice(0, cap), hidden: licenses.length - cap };
+}
+
+/** The layer roots of a merged SBOM that carry a finding, one entry each for the
+ *  list beside the malicious and license-conflict totals: the component as
+ *  name@version and its findings in words, worst first (malicious, then the
+ *  license verdict). Entries that are not well-formed, or carry no finding, are
+ *  skipped. `t` is the i18next translate function. */
+export function layerRootFindingEntries(
+  findings: unknown,
+  t: (key: string, opts?: Record<string, unknown>) => string,
+): { key: string; label: string; findings: { tone: "danger" | "attention"; text: string }[] }[] {
+  if (!Array.isArray(findings)) return [];
+  const out: { key: string; label: string; findings: { tone: "danger" | "attention"; text: string }[] }[] = [];
+  findings.forEach((raw, i) => {
+    if (!raw || typeof raw !== "object") return;
+    const f = raw as Partial<LayerRootFinding>;
+    const name = typeof f.name === "string" && f.name ? f.name : "?";
+    const version = typeof f.version === "string" && f.version ? f.version : "";
+    const list: { tone: "danger" | "attention"; text: string }[] = [];
+    if (f.malicious === true) list.push({ tone: "danger", text: t("result.layerRootMalicious") });
+    if (f.licenseConflict === "incompatible") {
+      list.push({ tone: "danger", text: t("licenses.conflictIncompatible") });
+    } else if (f.licenseConflict === "conditional") {
+      list.push({ tone: "attention", text: t("licenses.conflictConditional") });
+    }
+    if (!list.length) return;
+    out.push({ key: `${name}@${version}#${i}`, label: version ? `${name}@${version}` : name, findings: list });
+  });
+  return out;
 }
