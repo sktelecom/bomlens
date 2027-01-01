@@ -7404,16 +7404,27 @@ def run_sibling_scan(image, mode, out_dir, on_log, *, upload_file=None, model_id
         wanted.append((target_dir, True))
     if yocto_build_dir is not None:
         wanted.append((yocto_build_dir, True))
-    # A saved image is a path in this container: the sibling gets the folder
-    # that holds it (or the oci-dir folder itself), read-only, at the same path.
+    # A saved image is a path in this container. An archive file is given alone,
+    # read-only, at the same path (_sibling_file_mount: absolute, a regular file,
+    # no link); an oci-dir folder is given as an input folder.
+    archive_mount = []
     if target_image is not None and target_image.startswith(("docker-archive:", "oci-archive:", "oci-dir:")):
-        _ar_path = target_image.split(":", 1)[1]
-        if not _ar_path.startswith("/") or not os.path.exists(_ar_path):
-            on_log("[ERROR] the image archive %s must be an existing absolute path inside the "
-                   "web UI container, so the %s container is not started."
-                   % (_ar_path.replace("\n", " "), mode.lower()))
+        _ar_kind, _ar_path = target_image.split(":", 1)
+        _ar_why = []
+        if _ar_kind == "oci-dir":
+            if (_ar_path.startswith("/") and os.path.isdir(_ar_path) and not os.path.islink(_ar_path)
+                    and os.path.normpath(_ar_path) == _ar_path):
+                wanted.append((_ar_path, True))
+            else:
+                _ar_why.append("not an absolute folder path without a link or . or .. part")
+        else:
+            _am = _sibling_file_mount(self_cid, _ar_path, _ar_why)
+            if _am is not None:
+                archive_mount = _am
+        if _ar_why:
+            on_log("[ERROR] the image archive %s cannot be given to the %s container, so it is not "
+                   "started: %s." % (_ar_path.replace("\n", " "), mode.lower(), _ar_why[0]))
             return -1
-        wanted.append((_sibling_input_folder(_ar_path), True))
     why = []
     scan_mounts = _sibling_scan_mounts(self_cid, wanted, why)
     if scan_mounts is None:
@@ -7499,6 +7510,7 @@ def run_sibling_scan(image, mode, out_dir, on_log, *, upload_file=None, model_id
         # one docker inspect names, given as a quoted --mount field, so a
         # Windows drive path is never split at its ':' as a -v spec would be.
         *scan_mounts,
+        *archive_mount,
         # The engine socket only for a mode that uses it. For the others the
         # socket path is covered with /dev/null, as for the SPDX export below.
         *(["-v", "/var/run/docker.sock:/var/run/docker.sock"] if _sibling_needs_engine(mode, target_image)
