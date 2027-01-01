@@ -3747,6 +3747,14 @@ l")" = REFUSED ] || _nl_ok=false
             pass "a folder on a shared file system is checked in warn mode, one on a local file system strictly" ;;
         *) fail "check mode by file system" "$SL_SM" ;;
     esac
+    printf '1 0 0:1 / / rw - overlay overlay rw\n2 1 0:2 / %s rw - exfat /dev/sdb1 rw\n3 1 0:3 / %s rw - ext4 /dev/sda1 rw\n' \
+        "$CV/base" "$CV/res" > "$SL/mi.fat"
+    SL_SM="$(CV_MI="$SL/mi.fat" sl_scanm_all "$SL_M" "$CV/base/a/b/proj" "$CV/res/run")"
+    case "$SL_SM " in
+        *" -e BOMLENS_MOUNT_CHECK_1=$(_id "$CV/base/a/b/proj"):warn:$CV/base/a/b/proj -e BOMLENS_MOUNT_CHECK_2=$(_id "$CV/res/run"):strict:$CV/res/run "*)
+            pass "a folder on a FAT or exFAT disk is checked in warn mode" ;;
+        *) fail "check mode on FAT" "$SL_SM" ;;
+    esac
     # SELinux: a mount made with a private label (Z) runs the sibling at this
     # container's level; a label that is not user:role:type:level adds nothing.
     SL_ZM="bind\t/h/base\t$CV/base\tZ\trprivate\ttrue\nbind\t/h/res\t$CV/res\tz\trprivate\ttrue\n"

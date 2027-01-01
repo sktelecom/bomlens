@@ -617,7 +617,7 @@ mount_check_mode() {
             if ((mp == "/" || p == mp || index(p, mp "/") == 1) && length(mp) >= bl) { bl = length(mp); best = t }
         } END { print best }' "$2" 2>/dev/null)
     case "$fs" in
-        fuse|fuse.*|fuseblk|9p|virtiofs|fakeowner|grpcfuse|osxfs|drvfs|vboxsf|prl_fs|nfs|nfs4|cifs|smb3|smbfs|sshfs|ceph|glusterfs|afs|lustre|gpfs)
+        fuse|fuse.*|fuseblk|vfat|msdos|exfat|9p|virtiofs|fakeowner|grpcfuse|osxfs|drvfs|vboxsf|prl_fs|nfs|nfs4|cifs|smb3|smbfs|sshfs|ceph|glusterfs|afs|lustre|gpfs)
             echo warn ;;
         *) echo strict ;;
     esac

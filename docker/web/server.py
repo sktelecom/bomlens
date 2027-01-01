@@ -6974,7 +6974,8 @@ def _path_identity(base, rel="", want_dir=True, keep=None):
 # through two mounts (FUSE, 9p, virtiofs, Docker Desktop's file sharing,
 # network file systems). A mount check on one of them warns instead of
 # stopping the scan.
-_SHARED_FS = frozenset(("fuse", "fuseblk", "9p", "virtiofs", "fakeowner", "grpcfuse", "osxfs", "drvfs",
+_SHARED_FS = frozenset(("fuse", "fuseblk", "vfat", "msdos", "exfat", "9p", "virtiofs", "fakeowner",
+                        "grpcfuse", "osxfs", "drvfs",
                         "vboxsf", "prl_fs", "nfs", "nfs4", "cifs", "smb3", "smbfs", "sshfs", "ceph",
                         "glusterfs", "afs", "lustre", "gpfs"))
 

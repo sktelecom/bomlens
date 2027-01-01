@@ -2162,6 +2162,7 @@ with open(_mi, "w") as fh:
     fh.write("2 1 0:2 / %s rw - fuse.grpcfuse grpcfuse rw\n" % SRC)
     fh.write("3 1 0:3 / %s rw - ext4 /dev/sda1 rw\n" % OUT)
     fh.write("4 1 0:4 / %s rw - 9p drvfs rw\n" % (OUT + "/.uploads").replace(" ", "\\040"))
+    fh.write("5 1 0:5 / /media/usb rw - vfat /dev/sdb1 rw\n")
 _real_mi = server._PROC_MOUNTINFO
 server._PROC_MOUNTINFO = _mi
 try:
@@ -2169,6 +2170,8 @@ try:
     assert server._mount_check(run, (1, 2))[3] == "strict"
     assert server._mount_check(OUT + "/.uploads/tok", (1, 2))[3] == "warn"
     assert server._mount_check("/etc", (1, 2))[3] == "strict"
+    # FAT gives new inode numbers when an inode is reloaded: warn mode.
+    assert server._mount_check("/media/usb/proj", (1, 2))[3] == "warn"
 finally:
     server._PROC_MOUNTINFO = _real_mi
 # TRIVY_CACHE_DIR=/ (or empty) names no tool mount.
