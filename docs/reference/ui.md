@@ -100,7 +100,7 @@ During a run the screen shows the project and version, a Cancel button and a Ste
 
 Cancel asks first, because it stops the scan and keeps nothing it found so far. **Keep scanning** leaves the scan running; **Cancel scan** stops it, returns to New scan and says so in a short notice.
 
-When another scan of the same folder is running, from the web UI or the command line, a source scan waits for it to finish and then starts on its own.
+When another scan of the same folder is running, from the web UI or the command line, a source scan waits for it to finish and then starts on its own. If an earlier scan of the folder was stopped before it could put back what its build changed there, the new scan does that first, even when it reads a lock file instead of building, and the log says so.
 
 The address of the running view names the scan (`#/running/<id>`), so reloading the page, or opening a scan's name on the New scan screen in another tab, shows the same view with the log so far and the new lines, and lands on the result when the scan finishes. Every tab showing the scan can cancel it. A scan that no tab shows for 30 seconds is cancelled, as when its only tab is closed (`BOMLENS_REATTACH_GRACE` sets the seconds).
 

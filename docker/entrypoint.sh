@@ -923,7 +923,8 @@ restore_guard_leftovers() {
 
 # prepare_guard_only SRC: the BOMLENS_GUARD_PREPARE_ONLY run. Finishes what an
 # earlier scan of the folder left (restore_guard_leftovers) and prints
-# "BOMLENS-GUARD-PREPARED done" (nothing left, or put back) or "... left" (the
+# "BOMLENS-GUARD-PREPARED done" (nothing left, or put back, and the record
+# removed) or "... left" (the
 # leftovers stay, for the reason printed before it). Prints no such line when
 # it cannot look (no record to find, no docker command, no container id, no
 # guard-state mount): the scan then looks itself, as it did before.
@@ -939,6 +940,11 @@ prepare_guard_only() {
     [ -n "$key" ] || return 0
     prep=$(cat "$LIBDIR/build-prep.sh") || return 0
     if restore_guard_leftovers "$self" "$prep" "$src" "$state_src" "$key"; then
+        # A record whose snapshot was put back is not needed any more: the
+        # scan may not start a build container (a lock file read as it is)
+        # and so write a record of its own over it. One whose snapshot is
+        # still there (the cleanup did not finish) stays for the next scan.
+        [ -f "$GUARD_STATE_DIR/$key/snap/files.before" ] || rm -rf -- "${GUARD_STATE_DIR:?}/$key"
         echo "BOMLENS-GUARD-PREPARED done"
     else
         echo "BOMLENS-GUARD-PREPARED left"

@@ -1275,12 +1275,17 @@ gl_record; gl_run setup BOMLENS_GUARD_PREPARED=bogus
     || fail "guard: prepared bogus" "$(cat "$EPD/gl.out" "$EPD/log" 2>/dev/null)"
 
 gl_record; gl_run prepare
-{ [ "$(gl_restores)" -eq 1 ] && [ "$(gl_owner)" = old-sib ] \
+{ [ "$(gl_restores)" -eq 1 ] && [ ! -e "$EPD/state/$GL_KEY" ] \
     && grep -qx "\[INFO\] cleaning up build artifacts a previous, interrupted scan of this folder left behind..." "$EPD/gl.out" \
     && [ "$(tail -n 1 "$EPD/gl.out")" = "BOMLENS-GUARD-PREPARED done" ] \
     && grep -q "BOMLENS_GUARD_ID=$GL_KEY" "$EPD/log"; } \
-    && pass "guard: prepare-only puts the leftovers back with the same cleanup container, writes no record, answers done" \
+    && pass "guard: prepare-only puts the leftovers back with the same cleanup container, removes the record, answers done" \
     || fail "guard: prepare-only restore" "$(cat "$EPD/gl.out" "$EPD/log" 2>/dev/null)"
+# The cleanup did not finish the snapshot (it is still there): the record stays.
+gl_record; echo x > "$EPD/state/$GL_KEY/snap/files.before"; gl_run prepare
+{ [ "$(gl_restores)" -eq 1 ] && [ "$(gl_owner)" = old-sib ] && [ "$(tail -n 1 "$EPD/gl.out")" = "BOMLENS-GUARD-PREPARED done" ]; } \
+    && pass "guard: prepare-only keeps a record whose snapshot is still there" \
+    || fail "guard: prepare-only unfinished snapshot" "$(cat "$EPD/gl.out" "$EPD/log" 2>/dev/null)"
 rm -rf "${EPD:?}/state/$GL_KEY"; gl_run prepare
 { [ "$(gl_restores)" = 0 ] && [ "$(cat "$EPD/gl.out")" = "BOMLENS-GUARD-PREPARED done" ]; } \
     && pass "guard: prepare-only with no record answers done and starts nothing" \
