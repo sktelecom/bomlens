@@ -10,8 +10,8 @@
 # they agree. Exit status 1 when one pair disagrees. Needs python3, bash and jq,
 # no Docker. Set COUNT_AGREE_TSV=<file> to keep the table.
 #
-# An AI SBOM has no closing summary (the engine writes none), so only the three
-# server readers are compared for it (closing column empty).
+# An AI SBOM has no closing summary (the engine writes none), so that column is
+# empty for it; every other reader is compared.
 import json, os, shutil, subprocess, sys, tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -57,6 +57,20 @@ def closing_summary_count(path, mode):
     return None
 
 
+def jq_count(path, mode):
+    """sp_software, the definition every reader follows."""
+    r = subprocess.run(["jq", "-r", open(os.path.join(LIB, "source-project.jq")).read() + "\nsp_software | length", path],
+                       env=dict(os.environ, MODE=mode), capture_output=True, text=True)
+    return int(r.stdout.strip()) if r.returncode == 0 and r.stdout.strip().isdigit() else None
+
+
+def head_count(path, mode):
+    """RB_NCOMP, the count the heads of the risk, security and conformance reports print."""
+    r = subprocess.run(["bash", "-c", '. "$1/report-common.sh"; report_bom_facts "$2"; printf %s "$RB_NCOMP"', "_", LIB, path],
+                       env=dict(os.environ, MODE=mode), capture_output=True, text=True)
+    return int(r.stdout.strip()) if r.stdout.strip().isdigit() else None
+
+
 def conformance_count(path, mode):
     """softwareComponentCount of the conformance report validate-sbom.sh writes."""
     prefix = os.path.join(OUT, "val")
@@ -99,12 +113,13 @@ def main(files):
             diag = server._diag_sbom_facts(run)
             ai = is_ai(doc)
             closing = None if ai else closing_summary_count(path, mode)
-            conf = None if ai or os.environ.get("COUNT_AGREE_CONFORMANCE") == "0" else conformance_count(path, mode)
+            conf = None if os.environ.get("COUNT_AGREE_CONFORMANCE") == "0" else conformance_count(path, mode)
+            jqn, head = jq_count(path, mode), head_count(path, mode)
             got = (s["components"], listed, diag[0] if diag else None)
-            ok = len(set(got)) == 1 and all(x is None or x == got[0] for x in (closing, conf))
+            ok = len(set(got)) == 1 and all(x is None or x == got[0] for x in (closing, conf, jqn, head))
             bad += not ok
             rows.append((os.path.relpath(src, ROOT) if src.startswith(ROOT) else src, mode, s["components"],
-                         listed, got[2], closing, conf, s.get("componentRows", ""), s.get("fileEntries", ""),
+                         listed, got[2], closing, conf, jqn, head, s.get("componentRows", ""), s.get("fileEntries", ""),
                          "ok" if ok else "DISAGREE"))
             shutil.rmtree(os.path.join(OUT, run), ignore_errors=True)
     for r in rows:
@@ -113,7 +128,7 @@ def main(files):
     keep = os.environ.get("COUNT_AGREE_TSV")
     if keep:
         with open(keep, "w") as f:
-            f.write("sbom\tmode\tserver\tscans\tdiag\tclosing\tconformance\trows\tfiles\tverdict\n")
+            f.write("sbom\tmode\tserver\tscans\tdiag\tclosing\tconformance\tjq\thead\trows\tfiles\tverdict\n")
             for r in rows:
                 f.write("\t".join(str(x) for x in r) + "\n")
     shutil.rmtree(OUT, ignore_errors=True)

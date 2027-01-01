@@ -1680,9 +1680,13 @@ cdx_signal() {
       def layer_root: ((.type // "") | IN("application", "container", "firmware", "device", "platform"))
                       and any(.properties[]?; .name == "bomlens:layerRoot" and .value == "true")
                       and ($ENV.MODE // "") == "MERGE";
-      ([ .components[]? | select(.type != "operating-system" and .type != "file") ]) as $s
+      # The subject of an AI scan (a model, or a collected dataset, as the
+      # document root) is a component with what it holds (sp_every_with_root),
+      # and so is the uncollected data a merge'"'"'s input root holds.
+      ([ (if (_sp_root_rows | length) > 0 then sp_every_with_root else .components[]? end) | select(type == "object")
+         | select(.type != "operating-system" and .type != "file") ]) as $s
       | ($s | length) as $n
-      | ([ $s[] | select((layer_root or sp_is_structure_target($st)) | not) ] | length) as $counted
+      | (([ $s[] | select((layer_root or sp_is_structure_target($st)) | not) ] | length) + ($s | sp_layer_root_data | length)) as $counted
       | ([ $s[] | select([ (.licenses // [])[] | objects
                             | (.license.id // .license.name // .expression // "")
                             | select(type == "string" and . != "" and (ascii_upcase != "NOASSERTION") and (ascii_upcase != "NONE")) ]

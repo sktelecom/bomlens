@@ -23132,12 +23132,22 @@ cnt_doc application "[{\"type\":\"application\",\"name\":\"hal\",\"bom-ref\":\"h
     {\"type\":\"firmware\",\"name\":\"tg\",\"bom-ref\":\"tg\",\"properties\":$target,\"components\":[$(cnt_lib inner), $(cnt_file tgf)]}]" > "$CNT/merge.json"
 # a received SBOM (ANALYZE) that carries the marks: nothing is set aside, a file still is not a component
 cnt_doc application "[{\"type\":\"container\",\"name\":\"img\",\"bom-ref\":\"img\",\"properties\":$target}, $(cnt_lib z), $(cnt_file zf)]" > "$CNT/analyze.json"
-cnt_check() {  # <name> <mode> <software components> <file entries>
-    local row
+# an AI scan's subject (a model root with a package under it, and a collected dataset), and a dataset scan
+cnt_doc machine-learning-model "[{\"type\":\"data\",\"name\":\"ds\",\"bom-ref\":\"d\",\"properties\":[{\"name\":\"bomlens:dataset:collectedBy\",\"value\":\"hf\"}]}]" \
+    | jq -c --argjson k "$(cnt_lib inner)" '.metadata.component.components=[$k]' > "$CNT/modelroot.json"
+cnt_doc data "[]" | jq -c '.metadata.component.properties=[{name:"bomlens:dataset:collectedBy",value:"hf"}]' > "$CNT/dsroot.json"
+# a merge's input root holding uncollected data, a file and a package
+cnt_doc firmware "[{\"type\":\"firmware\",\"name\":\"L\",\"bom-ref\":\"L\",\"properties\":$root,\"components\":[{\"type\":\"data\",\"name\":\"cfg\",\"bom-ref\":\"cfg\"}, $(cnt_file lf), $(cnt_lib p)]}, $(cnt_lib q)]" > "$CNT/lrdata.json"
+# a received SBOM in the shape of an image scan, with a first-party component
+cnt_doc container "[{\"type\":\"container\",\"name\":\"img\",\"bom-ref\":\"img\",\"properties\":$target}, $(cnt_lib z), $(cnt_lib own | jq -c '.properties=[{name:"bomlens:origin",value:"first-party"}]')]" \
+    | jq -c '.dependencies=[{ref:"root",dependsOn:["img"]},{ref:"img",dependsOn:["z","own"]}]' > "$CNT/shape.json"
+cnt_check() {  # <name> <mode> <software components> <file entries> [noclosing: an AI SBOM has no closing summary]
+    local row want="$3|$3|$3|$3|$3|$3|$3|$4|ok"
+    [ -n "${5:-}" ] && want="$3|$3|$3|None|$3|$3|$3|$4|ok"
     row=$(COUNT_AGREE_MODES="$2" python3 "$ROOT_DIR/tests/lib/count-agree.py" "$CNT/$1.json" 2>"$CNT/$1.err" | head -n 1)
-    # columns: sbom mode server scans diag closing conformance rows files verdict
-    if [ "$(printf '%s' "$row" | awk -F'\t' '{print $3"|"$4"|"$5"|"$6"|"$7"|"$9"|"$10}')" = "$3|$3|$3|$3|$3|$4|ok" ]; then
-        pass "component count ($1, $2): $3 software components and $4 files, server, Recent list, diagnostics, closing summary and conformance agree"
+    # columns: sbom mode server scans diag closing conformance jq head rows files verdict
+    if [ "$(printf '%s' "$row" | awk -F'\t' '{print $3"|"$4"|"$5"|"$6"|"$7"|"$8"|"$9"|"$11"|"$12}')" = "$want" ]; then
+        pass "component count ($1, $2): $3 software components and $4 files; server, Recent list, diagnostics, closing summary, conformance, jq and report head agree"
     else
         fail "component count ($1, $2)" "$row $(cat "$CNT/$1.err")"
     fi
@@ -23147,6 +23157,22 @@ cnt_check image IMAGE 2 1
 cnt_check firmware FIRMWARE 2 5
 cnt_check merge MERGE 3 2
 cnt_check analyze ANALYZE 2 1
+cnt_check modelroot SOURCE 3 0 noclosing
+cnt_check dsroot SOURCE 1 0 noclosing
+cnt_check lrdata MERGE 3 1
+cnt_check shape ANALYZE 2 0
+MODE=SOURCE bash "$LIB/validate-sbom.sh" "$CNT/dsroot.json" "$CNT/dsroot-v" X >/dev/null 2>&1
+[ "$(jq -r '.emptyResult' "$CNT/dsroot-v_conformance.json")" = false ] \
+    && pass "a dataset scan is not an empty result: its subject is a component" || fail "dataset scan emptyResult" "$(jq -c '[.softwareComponentCount,.emptyResult]' "$CNT/dsroot-v_conformance.json")"
+# The NOTICE total is the entries it lists; its Counted line names each difference from the software count.
+MODE=ANALYZE bash "$LIB/generate-notice.sh" "$CNT/shape.json" "$CNT/shape-n" X >/dev/null 2>&1
+{ grep -q '^Total components: 2 ' "$CNT/shape-n_NOTICE.txt" \
+  && grep -q '^Counted: 1 libraries, 0 OS packages, 1 scanned artifact of the received SBOM; not counted: 1 first-party components$' "$CNT/shape-n_NOTICE.txt"; } \
+    && pass "NOTICE (received SBOM in an image shape): the Counted line names the scanned artifact it lists and the first-party component it leaves out" \
+    || fail "NOTICE counted line (shape)" "$(grep '^Total\|^Counted' "$CNT/shape-n_NOTICE.txt")"
+MODE=MERGE bash "$LIB/generate-notice.sh" "$CNT/lrdata.json" "$CNT/lrdata-n" X >/dev/null 2>&1
+grep -q '^Counted: ' "$CNT/lrdata-n_NOTICE.txt" && grep '^Counted:' "$CNT/lrdata-n_NOTICE.txt" | grep -q '1 input roots of the merge' \
+    && pass "NOTICE (merge): the Counted line is there and names the input root" || fail "NOTICE counted line (merge)" "$(grep '^Total\|^Counted' "$CNT/lrdata-n_NOTICE.txt")"
 # The report heads give the same number (a document with files, the scan target and a layer root in a merge).
 cnt_head() {  # <name> <mode> <expected>: the head of the conformance report
     local html

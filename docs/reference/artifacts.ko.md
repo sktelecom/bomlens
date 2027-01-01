@@ -489,7 +489,7 @@ Go 표준 라이브러리는 스캐너가 쓰는 `pkg:golang/stdlib@<버전>` �
 | `result` | `pass` 또는 `fail`. `_conformance.result`와 같은 값 |
 | `checks[]` | 검사마다 한 행(아래) |
 | `suggestions[]` | 수정 제안. 컴포넌트의 `ref`, `name`, `version`, 통과하지 못한 `check`와 `field`, 원래 값 `original`, `candidates[]`, `basis`, `confidence`(`high`, `medium`, `none`), 후보가 없을 때의 `note` |
-| `softwareComponentCount`, `emptyResult` | 소프트웨어 컴포넌트 수. 스캔이 소프트웨어로 식별한 것만 세며, 파일과 운영체제 항목, 스캔 대상 이미지·바이너리·펌웨어, 병합이 입력마다 남긴 루트, AI 사용 항목은 뺍니다. 마무리 요약, 보고서 머리글, 웹 UI의 컴포넌트 수가 같은 수를 보여 줍니다. NOTICE의 합계에는 병합의 입력 루트도 들어가며, `Counted:` 줄이 무엇을 세고 무엇을 뺐는지 밝힙니다. `emptyResult`는 그 수가 0인지 여부입니다. `--fail-on empty-result`가 읽습니다 |
+| `softwareComponentCount`, `emptyResult` | 소프트웨어 컴포넌트 수. 스캔이 소프트웨어로 식별한 것만 세며, 파일과 운영체제 항목, 스캔 대상 이미지·바이너리·펌웨어, 병합이 입력마다 남긴 루트, AI 사용 항목은 뺍니다. AI SBOM이 설명하는 모델이나 데이터셋(그 아래 항목 포함)과 병합의 입력 루트가 가진 미수집 데이터는 컴포넌트입니다. 마무리 요약, 보고서 머리글, 웹 UI의 컴포넌트 수가 같은 수를 보여 줍니다. NOTICE의 합계는 NOTICE에 나열한 항목 수라서 다를 수 있습니다. 병합의 입력 루트와 받은 SBOM의 스캔 대상 산출물도 나열하고, 자사 개발 컴포넌트는 뺍니다. 합계가 다르면 `Counted:` 줄이 항상 나오고 차이마다 이유를 밝힙니다. `emptyResult`는 그 수가 0인지 여부입니다. `--fail-on empty-result`가 읽습니다 |
 | `licenseCoverage` | 그 컴포넌트 가운데 라이선스가 있는 것의 `declared`, `total`, `pct`. `--fail-on license-coverage`가 읽는다 |
 | `untraceableComponents` | purl이 `pkg:generic`인 컴포넌트 수 |
 | `pipelineStepsFailed[]`, `pipelineStepsFailedMore` | SBOM이 `bomlens:pipeline-step-failed`에 기록한 단계 20개까지와 나머지 수 |
