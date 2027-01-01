@@ -1503,6 +1503,8 @@ for k in ("SYFT_REGISTRY_AUTH_USERNAME", "SYFT_REGISTRY_AUTH_PASSWORD", "DOCKER_
     assert a[a.index(k) - 1] == "-e", (k, a)
 assert "reg-secret" not in " ".join(a), a
 assert file_mounts == ["/cfg/auth.json"], file_mounts
+# DOCKER_CONFIG: the folder is checked alone first, then given read-only.
+assert wanted[-2] == [("/cfg", True)] and ("/cfg", True) in wanted[-1], wanted[-2:]
 assert "type=bind,source=/h/cfg/auth.json,target=/cfg/auth.json,readonly" in a, a
 captured.clear()
 server.run_sibling_scan(own, "BINARY", run_out, lambda ln: None, upload_file=upfile, own_image=True)
@@ -1516,6 +1518,24 @@ rc = server.run_sibling_scan(own, "IMAGE", run_out, logs.append, target_image="r
 assert rc == 0 and "BOMLENS_REGISTRY_AUTH_FILE" not in captured["args"], captured["args"]
 assert any("BOMLENS_REGISTRY_AUTH_FILE" in ln and "not a regular file" in ln for ln in logs), logs
 server._sibling_file_mount = real_file_mount
+# A DOCKER_CONFIG folder the scan container could not see is not named to it,
+# with a warning; the scan still starts.
+def refusing_mounts(cid, want, why=None, **kw):
+    wanted.append(list(want))
+    if ("/cfg", True) in want:
+        why.append("the folder is not on a mount that can be given to the scan container: /cfg")
+        return None
+    return []
+server._sibling_scan_mounts = refusing_mounts
+logs = []
+captured.clear()
+rc = server.run_sibling_scan(own, "IMAGE", run_out, logs.append, target_image="registry:alpine",
+                             own_image=True)
+a = captured["args"]
+assert rc == 0 and "DOCKER_CONFIG" not in a and ("/cfg", True) not in wanted[-1], (a, wanted[-1])
+assert "SYFT_REGISTRY_AUTH_USERNAME" in a, a
+assert any(ln.startswith("[WARN] DOCKER_CONFIG (/cfg)") and "not on a mount" in ln for ln in logs), logs
+server._sibling_scan_mounts = fake_mounts
 for k in reg_env:
     os.environ.pop(k)
 # No sibling starts while the engine is reached over plain TCP.
@@ -1744,6 +1764,11 @@ echo 'busybox core2_64 1.36.1' > "$ISO/root/poky2/tmp/deploy/images/qemux86-64/c
 cat > "$ISO/bin/docker" <<'STUB'
 #!/bin/bash
 echo "docker $*" >> "$ISO_DIR/docker.log"
+# An engine address where nothing listens, as the real CLI answers it.
+if [ "${DOCKER_HOST:-}" = tcp://127.0.0.1:1 ]; then
+    echo "Cannot connect to the Docker daemon at tcp://127.0.0.1:1. Is the docker daemon running?" >&2
+    exit 1
+fi
 case "$1 $2 $3" in
   "inspect -f {{.Image}}")
     [ -f "$ISO_DIR/no-image" ] && exit 1
@@ -1758,18 +1783,20 @@ STUB
 chmod +x "$ISO/bin/docker"
 cat > "$ISO/bin/run-scan" <<'STUB'
 #!/bin/sh
-echo "in-process $MODE DOCKER_HOST=${DOCKER_HOST:-}" >> "$ISO_DIR/inproc.log"
+echo "in-process $MODE DOCKER_HOST=${DOCKER_HOST:-}${SOURCE_ROOT_HOST:+ SOURCE_ROOT_HOST=$SOURCE_ROOT_HOST}" >> "$ISO_DIR/inproc.log"
 STUB
 chmod +x "$ISO/bin/run-scan"
 printf 'GGUF\003\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000' > "$ISO/m.gguf"
 printf 'PK\005\006\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000' > "$ISO/lib.jar"
 printf 'MZ installer' > "$ISO/setup.exe"
 printf 'not really an image' > "$ISO/root/img.tar"
+mkdir -p "$ISO/root/.docker"
 echo '{"bomFormat":"CycloneDX","specVersion":"1.6","components":[]}' > "$ISO/in.cdx.json"
 ISO_PORT=$((PORT + 21)); ISO_BASE="http://127.0.0.1:${ISO_PORT}"
 ISO_DIR="$ISO" PATH="$ISO/bin:$PATH" SBOM_OUTPUT_DIR="$ISO/out" UI_PORT="$ISO_PORT" \
     SBOM_UI_SCAN_ROOTS="$ISO/root|/host/root" SBOM_RUN_SCAN="$ISO/bin/run-scan" \
     SBOM_DOCKER_SOCK="$ISO/sock" SBOM_CONTAINER_MARKERS="$ISO/marker" HOSTNAME=isoselfcid \
+    DOCKER_CONFIG="$ISO/root/.docker" \
     python3 "$SERVER" > "$WORK/server-iso.log" 2>&1 &
 ISO_PID=$!
 disown "$ISO_PID" 2>/dev/null || true
@@ -1813,11 +1840,12 @@ if iso_wait "$ISO_BASE"; then
     iso_scan "$ISO_BASE" imgname project=isoin version=1.0 source=docker-image "target=alpine:3.20"
 fi
 kill "$ISO_PID" 2>/dev/null
-# The engine reached over plain TCP (DOCKER_HOST, no DOCKER_TLS_VERIFY) with
-# the socket also mounted: a scan that needs a container of its own (a root
-# file system scan, a source scan that would start its build container) stops
-# with the reason, while an image scan of a registry: reference runs here as
-# before.
+# The engine reached over plain TCP (DOCKER_HOST, no DOCKER_TLS_VERIFY, an
+# address where nothing listens) with the socket also mounted: a scan that
+# needs a container of its own (a root file system scan) stops with that
+# reason, before any docker command; a source scan reads the manifests without
+# the build container, with a warning; an image scan of a registry: reference
+# runs here as before.
 python3 -c 'import sys,zipfile; z=zipfile.ZipFile(sys.argv[1],"w"); z.writestr("app/package.json","{}"); z.close()' "$ISO/src.zip"
 ISO3_PORT=$((PORT + 23)); ISO3_BASE="http://127.0.0.1:${ISO3_PORT}"
 ISO_DIR="$ISO" PATH="$ISO/bin:$PATH" SBOM_OUTPUT_DIR="$ISO/out3" UI_PORT="$ISO3_PORT" \
@@ -1897,19 +1925,33 @@ assert "AI_USAGE_CONTEXT=product" in runs[3], runs[3]
 assert [ln for ln in log if ln.startswith("docker pull")] == ["docker pull " + fw], log
 inproc = open(os.path.join(d, "inproc.log")).read().splitlines()
 # Only the image scan by plain name (in the engine), the host-run scan and,
-# with the engine over plain TCP, the registry: image scan ran here; only the
-# image scans keep the engine variable.
-assert inproc == ["in-process IMAGE DOCKER_HOST=", "in-process IMAGE DOCKER_HOST=tcp://127.0.0.1:1",
+# with the engine over plain TCP, the source scan (without SOURCE_ROOT_HOST,
+# so no build container) and the registry: image scan ran here; only the
+# image and source scans keep the engine variable.
+assert inproc == ["in-process IMAGE DOCKER_HOST=", "in-process SOURCE DOCKER_HOST=tcp://127.0.0.1:1",
+                  "in-process IMAGE DOCKER_HOST=tcp://127.0.0.1:1",
                   "in-process ROOTFS DOCKER_HOST="], inproc
+# The Docker config folder in a user folder reaches the image siblings alone,
+# read-only, and no other sibling.
+cfg = '--mount type=bind,"source=%s/root/.docker","target=%s/root/.docker",readonly ' % (d, d)
+for i, ln in enumerate(runs):
+    image_run = " -e MODE=IMAGE " in ln
+    assert (cfg in ln) is image_run and (" -e DOCKER_CONFIG " in ln) is image_run, (i, ln)
 for name in ("imgreg", "imgar"):
     sse = open(os.path.join(d, name + ".sse")).read()
     assert "launching image in a sibling container" in sse and "event: done" in sse, (name, sse[-1500:])
-# Over plain TCP: no container at all for the refused scans.
+# Over plain TCP: no container at all, and the refusal comes before any
+# docker command of the scan (no own-image lookup), so its reason is the one
+# given even though the engine cannot be reached.
 log3 = open(os.path.join(d, "docker3.log")).read().splitlines()
-assert not [ln for ln in log3 if ln.startswith("docker run ")], log3
-for name, mode in (("tcprootfs", "rootfs"), ("tcpsource", "source")):
-    sse = open(os.path.join(d, name + ".sse")).read()
-    assert "event: error" in sse and "without TLS" in sse and "The separate container the %s scan" % mode in sse, (name, sse[-1500:])
+assert not [ln for ln in log3 if ln.startswith("docker run ") or "{{.Image}}" in ln], log3
+sse = open(os.path.join(d, "tcprootfs.sse")).read()
+assert "event: error" in sse and "without TLS" in sse and "The separate container the rootfs scan" in sse, sse[-1500:]
+assert "docker inspect" not in sse and "Cannot connect" not in sse, sse[-1500:]
+sse = open(os.path.join(d, "tcpsource.sse")).read()
+assert "The separate container" not in sse and "event: done" in sse, sse[-1500:]
+assert "[WARN] This web UI reaches the Docker engine over TCP without TLS" in sse, sse[-1500:]
+assert "starts none and reads the manifests and lock files only" in sse, sse[-1500:]
 sse = open(os.path.join(d, "tcpimage.sse")).read()
 assert "without TLS" not in sse and "event: done" in sse, sse[-1500:]
 for name, mode in (("rootfs", "rootfs"), ("analyze", "analyze"), ("binary", "binary"),
@@ -1924,7 +1966,7 @@ sse = open(os.path.join(d, "nocli.sse")).read()
 assert "event: error" in sse and "no docker command" in sse, sse[-1500:]
 PY
 then
-    pass "handed-in inputs (rootfs, SBOM, binary, model file, installer, Yocto document and manifests, dataset, registry: and saved images) run in a socketless sibling; no image or no docker command stops the scan; a host run drops DOCKER_HOST; a plain TCP engine starts no scan container"
+    pass "handed-in inputs (rootfs, SBOM, binary, model file, installer, Yocto document and manifests, dataset, registry: and saved images) run in a socketless sibling; no image or no docker command stops the scan; a host run drops DOCKER_HOST; a plain TCP engine starts no scan container (source scans read manifests only), its reason comes first; DOCKER_CONFIG in a user folder is given alone"
 else
     fail "isolated scan routing end to end failed" "$(tail -5 "$WORK/server-iso.log")"
 fi

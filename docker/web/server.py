@@ -7032,9 +7032,13 @@ def engine_open_to_containers():
     asked for (the docker CLI turns TLS verification on for any non-empty
     value). A container this server starts reaches such an engine over the
     network as well as this server does, so no scan container is started then
-    (see the scan handler and run_sibling_scan). An engine that asks for TLS
-    client certificates is taken as closed: the containers are not given
-    DOCKER_CERT_PATH. An engine reached through a docker context is not read."""
+    (see the scan handler and run_sibling_scan).
+    This reads the client's settings only, not the engine's: it cannot tell
+    whether the engine requires client certificates. An engine started with
+    --tls but without --tlsverify accepts a client with none, so a scan
+    container could still reach it. The containers stay out only when the
+    engine requires TLS client certificates (they are not given
+    DOCKER_CERT_PATH). An engine reached through a docker context is not read."""
     host = os.environ.get("DOCKER_HOST", "").strip().lower()
     return host.startswith(("tcp://", "http://")) and not os.environ.get("DOCKER_TLS_VERIFY", "")
 
@@ -7045,6 +7049,15 @@ _OPEN_ENGINE_REFUSAL = (
     "This web UI reaches the Docker engine over TCP without TLS (DOCKER_HOST is a tcp:// address "
     "and DOCKER_TLS_VERIFY is not set). The separate container the %s scan runs in could reach "
     "that engine too, so the scan is not started. Mount the engine socket "
+    "(/var/run/docker.sock) instead of setting DOCKER_HOST, or use an engine that requires TLS "
+    "client certificates (DOCKER_TLS_VERIFY and DOCKER_CERT_PATH).")
+
+# The warning of a source scan that reads the manifests only for that reason.
+_OPEN_ENGINE_SOURCE_WARNING = (
+    "[WARN] This web UI reaches the Docker engine over TCP without TLS (DOCKER_HOST is a tcp:// "
+    "address and DOCKER_TLS_VERIFY is not set). A build container could reach that engine too, so "
+    "this source scan starts none and reads the manifests and lock files only (direct "
+    "dependencies where no lock file lists the rest). For a full build, mount the engine socket "
     "(/var/run/docker.sock) instead of setting DOCKER_HOST, or use an engine that requires TLS "
     "client certificates (DOCKER_TLS_VERIFY and DOCKER_CERT_PATH).")
 
@@ -8283,6 +8296,26 @@ def run_sibling_scan(image, mode, out_dir, on_log, *, upload_file=None, model_id
             on_log("[ERROR] the image archive %s cannot be given to the %s container, so it is not "
                    "started: %s." % (_ar_path.replace("\n", " "), mode.lower(), _ar_why[0]))
             return -1
+    # An image scan's Docker config folder (DOCKER_CONFIG, registry
+    # credentials) is given read-only when it can be: at the same path when it
+    # lies in one of the user's folders, with its mount when on another one.
+    # A folder the scan container could not see (in this container's own
+    # layer, say) is not named to it, with a warning, as for
+    # BOMLENS_REGISTRY_AUTH_FILE below.
+    docker_config_given = False
+    _dc = os.environ.get("DOCKER_CONFIG", "")
+    if mode == "IMAGE" and _dc:
+        _dwhy = []
+        _probe = _sibling_scan_mounts(self_cid, [(_dc, True)], _dwhy)
+        if _probe is None:
+            on_log("[WARN] DOCKER_CONFIG (%s) cannot be given to the image container: %s. The "
+                   "image is read without the credentials in it."
+                   % (_dc.replace("\n", " "), _dwhy[0] if _dwhy else "unknown reason"))
+        else:
+            if isinstance(_probe, _SiblingMounts):
+                _probe.close()
+            wanted.append((_dc, True))
+            docker_config_given = True
     why = []
     # A source scan starts the build container itself and keeps its guard
     # state for it (entrypoint.sh); no other mode is given the folder.
@@ -8314,8 +8347,8 @@ def run_sibling_scan(image, mode, out_dir, on_log, *, upload_file=None, model_id
         if "COSIGN_KEY" in sign_args and os.environ.get("COSIGN_PASSWORD"):
             sign_args += ["-e", "COSIGN_PASSWORD"]
     # Registry credentials for an image scan, which an in-process run read from
-    # this server's environment: syft's SYFT_REGISTRY_* settings and a Docker
-    # config folder (DOCKER_CONFIG) by name, and the engine runner's
+    # this server's environment: syft's SYFT_REGISTRY_* settings by name, the
+    # Docker config folder given above (DOCKER_CONFIG) by name, and the engine runner's
     # BOMLENS_REGISTRY_AUTH_FILE like a signing key (a file in one of the
     # user's folders bound alone, read-only). Only an IMAGE sibling gets them.
     auth_args = []
@@ -8334,7 +8367,7 @@ def run_sibling_scan(image, mode, out_dir, on_log, *, upload_file=None, model_id
                 _amount.fds = []
         for _k in sorted(os.environ):
             if (re.fullmatch(r"[A-Z][A-Z0-9_]{0,63}", _k)
-                    and (_k.startswith("SYFT_REGISTRY_") or _k == "DOCKER_CONFIG")):
+                    and (_k.startswith("SYFT_REGISTRY_") or (_k == "DOCKER_CONFIG" and docker_config_given))):
                 auth_args += ["-e", _k]
     if model_id is not None:
         _m = _MODEL_RE.fullmatch(model_id)
@@ -13291,7 +13324,8 @@ class Handler(BaseHTTPRequestHandler):
             # UI can act on (build the image after the user accepts the terms)
             # instead of starting a scan that cannot do its job. The pipeline raises
             # the same code from its own check for runs that do not come through here.
-            if env.get("MODE") == "SOURCE" and env.get("SOURCE_ROOT") and docker_capable():
+            if (env.get("MODE") == "SOURCE" and env.get("SOURCE_ROOT") and docker_capable()
+                    and not engine_open_to_containers()):
                 _api = detect_android_source(env["SOURCE_ROOT"])
                 _img = android_image_ref(_api) if _api is not None else None
                 if _img and not _sibling_image_present(_img):
@@ -13346,6 +13380,23 @@ class Handler(BaseHTTPRequestHandler):
                 if route:
                     sibling = route
 
+            # No scan container is started while the engine is reached over
+            # plain TCP (engine_open_to_containers): it could reach the engine
+            # too. Checked before any docker command of this scan, so this is
+            # the reason given even when the engine cannot be reached. A scan
+            # that needs its own container stops. A source scan reads the
+            # manifests and lock files without the build container, as it does
+            # without the socket: the entrypoint starts none (nor the leftover
+            # cleanup one) when SOURCE_ROOT_HOST is empty. An image scan stays
+            # here (below).
+            pre_warnings = []
+            if engine_open_to_containers():
+                if sibling is not None or (mode in _ISOLATED_MODES and engine_socket_held()):
+                    fail(_OPEN_ENGINE_REFUSAL % mode.lower())
+                    return
+                if mode == "SOURCE" and env.pop("SOURCE_ROOT_HOST", None) and docker_capable():
+                    pre_warnings.append(_OPEN_ENGINE_SOURCE_WARNING)
+                    sse("log", json.dumps(_OPEN_ENGINE_SOURCE_WARNING))
             # A scan that reads a handed-in file or folder does not run in this
             # container while it holds the engine socket: it runs in a sibling
             # without it (isolated_scan_sibling), from this container's own image
@@ -13378,14 +13429,6 @@ class Handler(BaseHTTPRequestHandler):
                 sibling, why = isolated_scan_sibling("IMAGE", env)
                 if sibling is None:
                     fail(why); return
-            # No scan container is started while the engine is reached over
-            # plain TCP: it could reach the engine too. That is any sibling,
-            # and the build container a source scan starts with the socket.
-            if engine_open_to_containers() and (
-                    sibling is not None
-                    or (mode == "SOURCE" and docker_capable() and env.get("SOURCE_ROOT_HOST"))):
-                fail(_OPEN_ENGINE_REFUSAL % mode.lower())
-                return
             # A scan that stays in this container and does not use the engine
             # (anything but SOURCE and IMAGE) is not told where the engine is.
             if sibling is None and mode not in ("SOURCE", "IMAGE"):
@@ -13430,7 +13473,7 @@ class Handler(BaseHTTPRequestHandler):
             # ("no package manifest detected", "0 components", a sparse-result
             # notice for C/C++ or Swift). Deduplicated and capped: a repeated
             # line says nothing more the second time.
-            scan_warnings = []
+            scan_warnings = list(pre_warnings)
             # Tracks this run's [ERROR] block(s), for errorMessage on the done
             # event below when the run fails with no other classification
             # (error_sent stays False): see _ScanErrorTracker.
