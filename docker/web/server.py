@@ -2108,7 +2108,8 @@ def _build_tool_purls(run_id):
     except (OSError, ValueError, MemoryError):
         return set()
     out = set()
-    for c in _dicts(_as_dict(data).get("components")):
+    # Nested components too, as the rows list them.
+    for c in _every_component(_as_dict(data).get("components")):
         for prop in _dicts(c.get("properties")):
             if prop.get("name") == "bomlens:dependency-role" and prop.get("value") == "build-tool":
                 if isinstance(c.get("purl"), str) and c["purl"]:
@@ -3308,9 +3309,63 @@ def _project_root_refs(data):
 def _is_nested_listed(c):
     """A component nested in another one that is listed on its own
     (sp_is_nested_listed in docker/lib/source-project.jq): an object that is not
-    of type "file". The file components nested in a component are the files it
-    is delivered as, read as part of it, so they stay under it."""
-    return isinstance(c, dict) and c.get("type") != "file"
+    of type "file", nor of type "data" without a collector's mark
+    (_is_collected_dataset). The files nested in a component are the files it
+    is delivered as, and uncollected data nested in one is data of that
+    component, not an AI dataset; both are read as part of it and stay under it."""
+    return isinstance(c, dict) and c.get("type") != "file" \
+        and (c.get("type") != "data" or _is_collected_dataset(c))
+
+
+def _every_component(comps):
+    """Every component object of a list, at any depth, in document order (each
+    one before what is nested in it). A nested one whose bom-ref is already
+    taken by a component of the top level or by an earlier nested one is left
+    out, as _source_packages leaves it out of the rows; what it holds is still
+    read. A stack, not recursion,
+    so a deep document cannot exhaust it."""
+    top = _dicts(comps)
+    seen = {c["bom-ref"] for c in top if isinstance(c.get("bom-ref"), str)}
+    out = []
+    stack = [(c, False) for c in reversed(top)]
+    while stack:
+        c, nested = stack.pop()
+        ref = c.get("bom-ref")
+        if not (nested and isinstance(ref, str) and ref in seen):
+            if nested and isinstance(ref, str):
+                seen.add(ref)
+            out.append(c)
+        # What a left-out copy holds is still read.
+        stack.extend((k, True) for k in reversed(_dicts(c.get("components"))))
+    return out
+
+
+def _listed_below(c):
+    """The components nested in c that are listed on their own
+    (_is_nested_listed), in document order: its direct ones, and the ones
+    nested in its files at any depth (_sp_listed_below in
+    docker/lib/source-project.jq). A stack, not recursion."""
+    out = []
+    stack = list(reversed(_as_list(c.get("components"))))
+    while stack:
+        k = stack.pop()
+        if _is_nested_listed(k):
+            out.append(k)
+        elif isinstance(k, dict):
+            stack.extend(reversed(_as_list(k.get("components"))))
+    return out
+
+
+def _file_keep(f):
+    """A file without the components listed on their own below it, at any
+    depth (_sp_file_keep): a copy when it holds one, else the file itself."""
+    if not isinstance(f, dict) or not _listed_below(f):
+        return f
+    kept = [_file_keep(k) for k in _as_list(f.get("components")) if not _is_nested_listed(k)]
+    copy = {k: v for k, v in f.items() if k != "components"}
+    if kept:
+        copy["components"] = kept
+    return copy
 
 
 def _source_packages(comps, in_part=False, layers=None, origins=None):
@@ -3322,8 +3377,10 @@ def _source_packages(comps, in_part=False, layers=None, origins=None):
     A component nested in any other component (a firmware holding its packages,
     as CycloneDX allows) follows it too, at any depth, and is left out when its
     bom-ref is already listed; the component keeps its place, as a copy that
-    holds only its nested files (_is_nested_listed). A list without any of these
-    comes back with the same components. When origins is a set, it receives the
+    holds only its nested files (_is_nested_listed), and a component nested in
+    one of those files is listed too (_listed_below). A list without any of
+    these comes back with the same components. When origins is a set, it
+    receives the
     id of every component of the input that takes a place in the returned list,
     as itself or as a copy (what only a copy holds nested inside it does not),
     so a caller can tell which objects of the document are already listed."""
@@ -3331,17 +3388,22 @@ def _source_packages(comps, in_part=False, layers=None, origins=None):
         layers = _has_layers(comps)
     out, nested = [], []
     _collect_packages(comps, in_part, layers, origins, out, nested, False)
-    if not any(nested):
+    if all(n is None for n in nested):
         return out
     # Once by bom-ref (sp_dedupe_nested): a component listed from inside
-    # another one is left out when the same bom-ref is already listed.
+    # another one is left out when the same bom-ref is already listed. Its
+    # object is then not counted as listed in origins, so a caller that lists
+    # nested models and datasets apart (_packages_with_nested_ai) still lists
+    # each of those objects once, as assess-ai-risk.sh judges each one.
     seen = {c.get("bom-ref") for c, n in zip(out, nested)
-            if not n and isinstance(c, dict) and isinstance(c.get("bom-ref"), str)}
+            if n is None and isinstance(c.get("bom-ref"), str)}
     kept = []
     for c, n in zip(out, nested):
-        ref = c.get("bom-ref") if n and isinstance(c, dict) else None
+        ref = c.get("bom-ref") if n is not None else None
         if isinstance(ref, str):
             if ref in seen:
+                if origins is not None:
+                    origins.discard(id(n))
                 continue
             seen.add(ref)
         kept.append(c)
@@ -3349,8 +3411,9 @@ def _source_packages(comps, in_part=False, layers=None, origins=None):
 
 
 def _collect_packages(comps, in_part, layers, origins, out, nested, under):
-    """_source_packages into out, with nested[i] telling whether out[i] was
-    listed from inside a component that is not a part (under)."""
+    """_source_packages into out, with nested[i] the component of the input
+    that out[i] stands for when it was listed from inside a component that is
+    not a part (under), else None."""
     for c in _dicts(comps):
         if _is_part(c, in_part, layers):
             _collect_packages(c.get("components"), _is_module_parent(c, in_part), layers, origins,
@@ -3358,28 +3421,28 @@ def _collect_packages(comps, in_part, layers, origins, out, nested, under):
             continue
         if origins is not None:
             origins.add(id(c))
+        src = c if under else None
         kids = c.get("components")
         if _is_scan_target(c) and isinstance(kids, list):
             # Outside a merge the scanned artifact keeps its place, and what is
             # nested in it is listed after it (sp_hoist).
             out.append({k: v for k, v in c.items() if k != "components"})
-            nested.append(under)
+            nested.append(src)
             _collect_packages(kids, False, layers, origins, out, nested, under)
-        elif isinstance(kids, list) and any(_is_nested_listed(k) for k in kids):
-            own = [k for k in kids if not _is_nested_listed(k)]
+        elif isinstance(kids, list) and _listed_below(c):
+            own = [_file_keep(k) for k in kids if not _is_nested_listed(k)]
             copy = {k: v for k, v in c.items() if k != "components"}
             if own:
                 copy["components"] = own
             out.append(copy)
-            nested.append(under)
-            _collect_packages([k for k in kids if _is_nested_listed(k)], False, layers, origins,
-                              out, nested, True)
+            nested.append(src)
+            _collect_packages(_listed_below(c), False, layers, origins, out, nested, True)
         elif _needs_rewrite(kids, layers):
             out.append(dict(c, components=_source_packages(kids, False, layers)))
-            nested.append(under)
+            nested.append(src)
         else:
             out.append(c)
-            nested.append(under)
+            nested.append(src)
 
 
 def _needs_rewrite(comps, layers):
@@ -3483,7 +3546,9 @@ def _ai_usage_list(data):
     Returns (rows, truncated). Only the fields listed here are read: endpoints,
     commands, environment variables and every other property stay in the SBOM.
     """
-    comps = _dicts(data.get("components"))
+    # Every depth: an item nested in another component is listed too, once by
+    # bom-ref, as the component rows read nested components.
+    comps = _every_component(data.get("components"))
     services = _dicts(data.get("services"))
     model_names = {
         c.get("bom-ref"): c.get("name")

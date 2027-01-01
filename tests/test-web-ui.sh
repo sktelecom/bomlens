@@ -4711,19 +4711,44 @@ assert len(doc["components"]) == 3 and len(doc["components"][0]["components"]) =
 # A component holding only files comes back as it is.
 one = [{"name": "d", "components": [{"name": "f", "type": "file"}]}]
 assert server._source_packages(one)[0] is one[0]
+# A package inside a file is listed; the file stays under its holder.
+inf = [{"name": "h", "components": [{"name": "f", "type": "file", "components": [
+    {"name": "lib", "type": "library", "bom-ref": "lib"}, {"name": "f2", "type": "file"}]}]}]
+got = server._source_packages(inf)
+assert [c["name"] for c in got] == ["h", "lib"], got
+assert got[0]["components"] == [{"name": "f", "type": "file", "components": [{"name": "f2", "type": "file"}]}], got[0]
+assert inf[0]["components"][0]["components"][0]["name"] == "lib"
+# Nested data no collector marked stays under its holder; a collected dataset is listed.
+dat = [{"name": "h", "components": [{"name": "cfg", "type": "data"},
+       {"name": "ds", "type": "data", "properties": [{"name": "bomlens:dataset:collectedBy", "value": "hf"}]}]}]
+assert [c["name"] for c in server._source_packages(dat)] == ["h", "ds"]
+# AI usage items and build-tool marks are read at every depth, once by bom-ref.
+ai = {"components": [{"name": "lib", "type": "library", "components": [
+        {"name": "gpt", "type": "machine-learning-model", "bom-ref": "u1",
+         "properties": [{"name": "bomlens:ai:usage", "value": "model"}]},
+        {"name": "again", "bom-ref": "u1", "properties": [{"name": "bomlens:ai:usage", "value": "model"}]}]}]}
+rows, _ = server._ai_usage_list(ai)
+assert [r["name"] for r in rows] == ["gpt"], rows
+bt = os.path.join(os.environ["SBOM_OUTPUT_DIR"], "nestbt_1.0")
+os.makedirs(bt, exist_ok=True)
+json.dump({"components": [{"name": "app", "type": "library", "components": [
+    {"name": "cocoapods", "type": "library", "purl": "pkg:gem/cocoapods@1.15.2",
+     "properties": [{"name": "bomlens:dependency-role", "value": "build-tool"}]}]}]},
+    open(os.path.join(bt, "nestbt_1.0_bom.json"), "w"))
+assert server._build_tool_purls("nestbt_1.0") == {server._norm_purl("pkg:gem/cocoapods@1.15.2")}
 PY
 then
     pass "nested components are rows and counted once by bom-ref, nested files stay with their component"
 else
     fail "nested components missing from the rows or the counts (see assertion above)"
 fi
-rm -rf "$OUT/nestplain_1.0"
+rm -rf "$OUT/nestplain_1.0" "$OUT/nestbt_1.0"
 
 # list_scans must count and label a scan the same way: a model that is only
 # nested (the root is the application), nested data that no collector stamped
-# (listed as any nested component, not as AI), a collected nested dataset
-# (listed), and a model listed once although it sits inside a part that holds a
-# part of its own.
+# (not listed: data of the component holding it, not an AI dataset), a
+# collected nested dataset (listed), and a model listed once although it sits
+# inside a part that holds a part of its own.
 cat > "$OUT/aimo_1.0_bom.json" <<'JSON'
 {"bomFormat":"CycloneDX","metadata":{"component":{"name":"app","version":"9","type":"application"}},
  "components":[
@@ -4755,7 +4780,7 @@ import server
 s = server.sbom_summary("aimo_1.0")
 names = [r["name"] for r in s["componentList"]]
 assert names.count("only-nested-model") == 1 and names.count("holder-model") == 1, names
-assert names.count("coll-ds") == 1 and names.count("plain-cfg") == 1, names
+assert names.count("coll-ds") == 1 and "plain-cfg" not in names, names
 assert s["assessCounts"] == {"ok": 1, "conditional": 0, "caution": 0, "review": 1}, s
 row = next(r for r in server.list_scans() if r["id"] == "aimo_1.0")
 assert row["isAiScan"] is True, row
@@ -4764,16 +4789,46 @@ only = next(r for r in server.list_scans() if r["id"] == "aimq_1.0")
 assert only["isAiScan"] is True and only["project"] == "only-nested-model" and only["version"] == "2", only
 assert row["components"] == s["components"], (row, s["components"])
 plain = [r["name"] for r in server.sbom_summary("aimp_1.0")["componentList"]]
-assert plain == ["lib", "cfg"], plain
+assert plain == ["lib"], plain
 prow = next(r for r in server.list_scans() if r["id"] == "aimp_1.0")
-assert prow["isAiScan"] is False and prow["components"] == 2, prow
+assert prow["isAiScan"] is False and prow["components"] == 1, prow
 PY
 then
-    pass "list_scans and sbom_summary agree on nested AI components; non-AI nested data is listed, not as AI; no double listing"
+    pass "list_scans and sbom_summary agree on nested AI components; non-AI nested data stays out; no double listing"
 else
     fail "nested AI listing in list_scans/sbom_summary is wrong (see assertion above)"
 fi
 rm -f "$OUT"/aimo_1.0_* "$OUT"/aimp_1.0_* "$OUT"/aimq_1.0_*
+# A nested model that shares its bom-ref with a top-level one is still listed
+# and counted as a model of its own, as assess-ai-risk.sh judges each object;
+# a plain package written twice under one bom-ref is listed once.
+cat > "$OUT/aimd_1.0_bom.json" <<'JSON'
+{"bomFormat":"CycloneDX","metadata":{"component":{"name":"app","version":"9","type":"application"}},
+ "components":[
+   {"bom-ref":"m","name":"top-m","version":"1","type":"machine-learning-model",
+    "properties":[{"name":"bomlens:assessment:overall","value":"ok"}]},
+   {"bom-ref":"p","name":"pkg","version":"1","type":"library"},
+   {"name":"holder","version":"1","type":"library","components":[
+     {"bom-ref":"m","name":"nested-m","version":"1","type":"machine-learning-model",
+      "properties":[{"name":"bomlens:assessment:overall","value":"review"}]},
+     {"bom-ref":"p","name":"pkg","version":"1","type":"library"}]}
+ ]}
+JSON
+if SBOM_OUTPUT_DIR="$OUT" python3 - "$ROOT_DIR" <<'PY'
+import sys, os
+sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
+import server
+s = server.sbom_summary("aimd_1.0")
+names = [r["name"] for r in s["componentList"]]
+assert sorted(names) == ["holder", "nested-m", "pkg", "top-m"], names
+assert s["assessCounts"] == {"ok": 1, "conditional": 0, "caution": 0, "review": 1}, s
+PY
+then
+    pass "a nested model sharing a bom-ref is still listed and assessed; a plain duplicate is listed once"
+else
+    fail "nested model with a shared bom-ref dropped, or a plain duplicate listed twice"
+fi
+rm -f "$OUT"/aimd_1.0_*
 
 echo "== sbom-tool-degraded property (sbom_summary) =="
 # When entrypoint records the syft fallback as bomlens:sbom-tool-degraded, the

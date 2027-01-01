@@ -199,10 +199,42 @@ function partsOf(
 
 /** A component nested in another one that is listed on its own (the server's
  *  `_is_nested_listed`, sp_is_nested_listed in docker/lib/source-project.jq):
- *  an object that is not of type "file". The file components nested in a
- *  component are the files it is delivered as, read as part of it. */
+ *  an object that is not of type "file", nor of type "data" without a dataset
+ *  collector's mark. Those are the files a component is delivered as and data
+ *  of the component, read as part of it. */
 function isNestedListed(c: unknown): boolean {
-  return !!c && typeof c === "object" && (c as RawComponent).type !== "file";
+  if (!c || typeof c !== "object") return false;
+  const k = c as RawComponent;
+  if (k.type === "file") return false;
+  if (k.type !== "data") return true;
+  return (
+    Array.isArray(k.properties) &&
+    k.properties.some((p) => !!p && typeof p === "object" && p.name === "bomlens:dataset:collectedBy")
+  );
+}
+
+/** The components nested in c that are listed on their own, in document
+ *  order: its direct ones, and the ones nested in its files at any depth (the
+ *  server's `_listed_below`). */
+function listedBelow(c: RawComponent): RawComponent[] {
+  const out: RawComponent[] = [];
+  const stack: unknown[] = Array.isArray(c.components) ? c.components.slice().reverse() : [];
+  while (stack.length) {
+    const k = stack.pop() as RawComponent;
+    if (isNestedListed(k)) out.push(k);
+    else if (k && typeof k === "object" && Array.isArray(k.components))
+      for (let i = k.components.length - 1; i >= 0; i--) stack.push(k.components[i]);
+  }
+  return out;
+}
+
+/** A file without the components listed on their own below it, at any depth
+ *  (the server's `_file_keep`): a copy when it holds one, else the file. */
+function fileKeep(f: RawComponent): RawComponent {
+  if (!f || typeof f !== "object" || !listedBelow(f).length) return f;
+  const { components: kids, ...rest } = f;
+  const kept = (kids as RawComponent[]).filter((k) => !isNestedListed(k)).map(fileKeep);
+  return kept.length ? { ...rest, components: kept } : rest;
 }
 
 /** The component list as the package counts read it: a part of the product is
@@ -211,8 +243,9 @@ function isNestedListed(c: unknown): boolean {
  *  Outside a merge, a scan target keeps its place and what is nested in it
  *  follows it. A component nested in any other component follows it too, at
  *  any depth, and is left out when its bom-ref is already listed; the
- *  component keeps its place, as a copy that holds only its nested files. A
- *  list without any of these keeps its components. */
+ *  component keeps its place, as a copy that holds only its nested files, and
+ *  a component nested in one of those files is listed too. A list without any
+ *  of these keeps its components. */
 function sourcePackagesOf(components: unknown, layers: boolean = hasLayers(components)): RawComponent[] {
   const out: RawComponent[] = [];
   const nested: boolean[] = [];
@@ -250,13 +283,12 @@ function collectPackages(
       out.push(own as RawComponent);
       nested.push(under);
       collectPackages(kids, false, out, nested, under, layers);
-    } else if (c && typeof c === "object" && Array.isArray(c.components) && c.components.some(isNestedListed)) {
+    } else if (c && typeof c === "object" && Array.isArray(c.components) && listedBelow(c).length) {
       const { components: kids, ...rest } = c;
-      const all = kids as RawComponent[];
-      const files = all.filter((k) => !isNestedListed(k));
+      const files = (kids as RawComponent[]).filter((k) => !isNestedListed(k)).map(fileKeep);
       out.push(files.length ? { ...rest, components: files } : rest);
       nested.push(under);
-      collectPackages(all.filter(isNestedListed), false, out, nested, true, layers);
+      collectPackages(listedBelow(c), false, out, nested, true, layers);
     } else if (c && typeof c === "object" && needsRewrite(c.components, layers)) {
       out.push({ ...c, components: sourcePackagesOf(c.components, layers) });
       nested.push(under);

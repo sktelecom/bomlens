@@ -151,11 +151,32 @@ def sp_flat($inpart; $layers):
 def sp_flat($inpart): sp_flat($inpart; false);
 
 # A component nested in another one that is listed on its own (sp_hoist): an
-# object that is not of type "file". The file components nested in a component
-# are the files it is delivered as (apply-declared-components.py writes them,
-# and the BSI rows read a component's per-file fields from them), so they stay
-# under it.
-def sp_is_nested_listed: type == "object" and (.type // "") != "file";
+# object that is not of type "file", nor of type "data" without the mark a
+# dataset collector stamps. The file components nested in a component are the
+# files it is delivered as (apply-declared-components.py writes them, and the
+# BSI rows read a component's per-file fields from them), and a data component
+# nested in one is data of that component (a configuration, say), not an AI
+# dataset, as assess-ai-risk.sh and the web UI read it; both stay under it. A
+# collected dataset is listed.
+def sp_is_nested_listed:
+  type == "object"
+  and ((.type // "") as $t | $t != "file"
+       and ($t != "data" or any(.properties | arrays | .[]; type == "object" and .name == "bomlens:dataset:collectedBy")));
+
+# The components nested in a component that are listed on their own (the
+# ones sp_is_nested_listed takes), in document order: its direct ones, and the
+# ones nested in its files at any depth (a file stays under its holder, a
+# package inside it is a component).
+def _sp_listed_below:
+  (.components | arrays | .[])
+  | if sp_is_nested_listed then . elif type == "object" then _sp_listed_below else empty end;
+
+# A file without the components listed on their own below it, at any depth.
+def _sp_file_keep:
+  if type == "object" and (.components | type) == "array" and any(_sp_listed_below; true)
+  then ([ .components[] | select(sp_is_nested_listed | not) | _sp_file_keep ]) as $k
+       | if $k == [] then del(.components) else .components = $k end
+  else . end;
 
 # The key sp_hoist tags what it lists from a component that is not a part
 # with, so sp_dedupe_nested can tell it apart. Never written to a document.
@@ -167,10 +188,10 @@ def _sp_hoist($inpart):
                 or sp_is_unhonoured_scan_target)
                 and (.components | type) == "array"
            then (del(.components)), (.components | _sp_hoist(false))[]
-           elif type == "object" and (.components | type) == "array" and any(.components[]; sp_is_nested_listed)
-           then ([ .components[] | select(sp_is_nested_listed | not) ]) as $own
+           elif type == "object" and (.components | type) == "array" and any(_sp_listed_below; true)
+           then ([ .components[] | select(sp_is_nested_listed | not) | _sp_file_keep ]) as $own
                 | (if $own == [] then del(.components) else .components = $own end),
-                  (([ .components[] | select(sp_is_nested_listed) ] | _sp_hoist(false))[]
+                  (([ _sp_listed_below ] | _sp_hoist(false))[]
                    | if type == "object" then .[_sp_nested_tag] = true else . end)
            elif type == "object" and (.components | type) == "array" then .components |= _sp_hoist(false)
            else . end ];
@@ -197,7 +218,8 @@ def sp_dedupe_nested:
 # dependencies are read, never whether a component's own facts are checked or
 # listed. A component nested in any other component (a firmware holding its
 # packages, as CycloneDX allows) is listed after it too, at any depth and once
-# by bom-ref, and the component keeps its place and its nested files.
+# by bom-ref, and the component keeps its place and its nested files; a
+# component nested in one of those files is listed as well.
 def sp_hoist($inpart): _sp_hoist($inpart) | sp_dedupe_nested;
 # An entry of a received document that is not an object is not a component,
 # and is left out. The properties, licenses, hashes and externalReferences of

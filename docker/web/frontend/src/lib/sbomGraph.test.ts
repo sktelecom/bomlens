@@ -581,6 +581,25 @@ describe("the projects of a source tree", () => {
     expect(sbom.components![0].components).toHaveLength(3);
   });
 
+  it("lists a package inside a nested file, and keeps uncollected nested data under its holder", () => {
+    const sbom: RawSbom = {
+      metadata: { component: { "bom-ref": "root", name: "N", version: "1" } },
+      components: [
+        { "bom-ref": "h", name: "h", version: "1", type: "application",
+          components: [
+            { "bom-ref": "h#f", name: "f", type: "file",
+              components: [{ "bom-ref": "lib", name: "lib", version: "1", type: "library" }] },
+            { "bom-ref": "cfg", name: "cfg", type: "data" },
+            { "bom-ref": "ds", name: "ds", type: "data",
+              properties: [{ name: "bomlens:dataset:collectedBy", value: "hf" }] },
+          ] },
+      ],
+      dependencies: [{ ref: "root", dependsOn: ["h"] }],
+    };
+    // h, lib and the collected dataset ds.
+    expect(parseSbomGraph(sbom).componentCount).toBe(3);
+  });
+
   it("finds a scanned artifact nested in a source project, as the server does", () => {
     const marker = [{ name: "bomlens:source-project", value: "true" }];
     const sbom: RawSbom = {

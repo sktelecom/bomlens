@@ -291,13 +291,15 @@ printf '%s' "$STRUCTURE_TARGET_REFS" | jq -e 'type == "object"' >/dev/null 2>&1 
 # the rows written for them; what is nested in one is listed beside it
 # (sp_measured_view), so it is measured as well. So is a component nested in
 # any other component (a firmware holding its packages, as CycloneDX allows):
-# it is listed beside the one it is nested in, once by bom-ref, and the nested
-# files of a component stay under it as its delivered files.
+# it is listed beside the one it is nested in, once by bom-ref. The nested
+# files of a component stay under it as its delivered files, and so does
+# nested data no dataset collector marked (sp_is_nested_listed).
 if jq -e 'any(.components[]? | recurse(.components[]?); type == "object"
               and (any(.properties[]?; .name == "bomlens:source-project" and .value == "true")
                    or (any(.properties[]?; (.name == "bomlens:layerRoot" or .name == "bomlens:scan-target") and .value == "true")
                        and ((.components // []) | length) > 0)
-                   or any(.components | arrays | .[]; type == "object" and (.type // "") != "file")))' "$SBOM" >/dev/null 2>&1; then
+                   or any(.components | arrays | .[]; type == "object" and (.type // "") != "file"
+                          and ((.type // "") != "data" or any(.properties[]?; .name == "bomlens:dataset:collectedBy")))))' "$SBOM" >/dev/null 2>&1; then
     SOURCE_PROJECT_FREE=$(mktemp)
     trap 'rm -f "${SHAPE_FREE:-}" "${AI_USAGE_FREE:-}" "${SCAN_TARGET_FREE:-}" "${SOURCE_PROJECT_FREE:-}"' EXIT
     # The newline keeps the call apart from a comment on the file's last line.

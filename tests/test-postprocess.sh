@@ -1467,6 +1467,20 @@ sp_listed | map([.name, ((.components // []) | map(.name))])' "$WORK/npl.json" 2
   && cmp -s "$WORK/npl.json" "$WORK/npl-orig.json"; } \
     && pass "nested components: listed after their component once by bom-ref in the conformance count, closing summary, NOTICE and risk report (5); files stay under their component" \
     || fail "nested components" "$(jq -r '.softwareComponentCount' "$WORK/npl-val_conformance.json" 2>&1) $(sed -n 1p "$WORK/npl_summary.result") $(grep '^Total components' "$WORK/npl-n_NOTICE.txt") $npl_listed"
+# A package inside a nested file is listed, the file staying under its
+# holder; nested data no dataset collector marked stays under its holder, a
+# collected dataset is listed.
+npl_more=$(MODE=ANALYZE jq -c "$(cat "$LIB/source-project.jq")"'
+sp_listed | map([.name, ((.components // []) | map([.name, ((.components // []) | map(.name))]))])' <<'JSON' 2>&1
+{"components":[{"type":"application","name":"h","components":[
+  {"type":"file","name":"f","components":[{"type":"library","name":"lib","bom-ref":"lib"},{"type":"file","name":"f2"}]},
+  {"type":"data","name":"cfg"},
+  {"type":"data","name":"ds","properties":[{"name":"bomlens:dataset:collectedBy","value":"hf"}]}]}]}
+JSON
+)
+[ "$npl_more" = '[["h",[["f",["f2"]],["cfg",[]]]],["lib",[]],["ds",[]]]' ] \
+    && pass "nested components: a package inside a file is listed, uncollected nested data stays under its holder" \
+    || fail "nested components in files and data" "$npl_more"
 # A firmware holding 20000 packages, each holding one more: one walk, not a
 # search per component.
 jq -nc '{bomFormat:"CycloneDX",specVersion:"1.6",components:[{type:"firmware",name:"fw","bom-ref":"fw",components:[range(0;20000) as $i | {type:"library",name:"p\($i)",version:"1","bom-ref":"p\($i)",components:[{type:"library",name:"q\($i)",version:"1","bom-ref":"q\($i)"}]}]}]}' > "$WORK/npl-wide.json"
