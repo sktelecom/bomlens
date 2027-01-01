@@ -592,14 +592,35 @@ SIBLING_SCAN_PARENTS="/scan-targets"
 
 # mount_check_prelude: the shell code run first in a sibling given folders of
 # the user's (build-prep.sh starts with it, write_prep_file): each path named
-# in BOMLENS_MOUNT_CHECK_<n> ("device:inode:path", n from 1 to
+# in BOMLENS_MOUNT_CHECK_<n> ("device:inode:mode:path", n from 1 to
 # BOMLENS_MOUNT_CHECKS, from sibling_scan_mounts) must be the folder that
-# device and inode name, as this container saw it, or the sibling stops. The
-# same text as server.py's _MOUNT_CHECK_SH.
+# device and inode name, as this container saw it, or the sibling stops; with
+# mode "warn" (a shared file system) a mismatch only warns. An image with no
+# stat command skips the checks with a warning. The same text as server.py's
+# _MOUNT_CHECK_SH.
 mount_check_prelude() {
     cat <<'EOF_MOUNT_CHECK'
-case "${BOMLENS_MOUNT_CHECKS:-0}" in ''|*[!0-9]*) BOMLENS_MOUNT_CHECKS=0 ;; esac; _bmc_i=1; while [ "$_bmc_i" -le "${BOMLENS_MOUNT_CHECKS:-0}" ]; do eval "_bmc_c=\${BOMLENS_MOUNT_CHECK_$_bmc_i-}"; _bmc_w=${_bmc_c%%:*}; _bmc_c=${_bmc_c#*:}; _bmc_w=$_bmc_w:${_bmc_c%%:*}; _bmc_p=${_bmc_c#*:}; _bmc_g=$(stat -L -c %d:%i -- "$_bmc_p" 2>/dev/null) || _bmc_g=; if [ -z "$_bmc_p" ] || [ "$_bmc_g" != "$_bmc_w" ]; then echo "[ERROR] $_bmc_p in this container is not the folder the scan was set up with, so the container stops. Start the scan again." >&2; exit 1; fi; unset "BOMLENS_MOUNT_CHECK_$_bmc_i"; _bmc_i=$((_bmc_i + 1)); done; unset BOMLENS_MOUNT_CHECKS _bmc_i _bmc_c _bmc_w _bmc_p _bmc_g
+case "${BOMLENS_MOUNT_CHECKS:-0}" in ''|*[!0-9]*) BOMLENS_MOUNT_CHECKS=0 ;; esac; if [ "${BOMLENS_MOUNT_CHECKS:-0}" -gt 0 ] && ! command -v stat >/dev/null 2>&1; then echo "[WARN] this image has no stat command, so the folders given to this container are not checked." >&2; BOMLENS_MOUNT_CHECKS=0; fi; _bmc_i=1; while [ "$_bmc_i" -le "${BOMLENS_MOUNT_CHECKS:-0}" ]; do eval "_bmc_c=\${BOMLENS_MOUNT_CHECK_$_bmc_i-}"; _bmc_w=${_bmc_c%%:*}; _bmc_c=${_bmc_c#*:}; _bmc_w=$_bmc_w:${_bmc_c%%:*}; _bmc_c=${_bmc_c#*:}; _bmc_m=${_bmc_c%%:*}; _bmc_p=${_bmc_c#*:}; _bmc_g=$(stat -L -c %d:%i -- "$_bmc_p" 2>/dev/null) || _bmc_g=; if [ -z "$_bmc_p" ] || [ "$_bmc_g" != "$_bmc_w" ]; then if [ "$_bmc_m" = warn ] && [ -n "$_bmc_p" ]; then echo "[WARN] $_bmc_p could not be confirmed as the folder the scan was set up with (its file system may not keep file numbers), so the scan goes on." >&2; else echo "[ERROR] $_bmc_p in this container is not the folder the scan was set up with, so the container stops. Start the scan again. If the folder was moved or replaced on the host, restart the web UI first." >&2; exit 1; fi; fi; unset "BOMLENS_MOUNT_CHECK_$_bmc_i"; _bmc_i=$((_bmc_i + 1)); done; unset BOMLENS_MOUNT_CHECKS _bmc_i _bmc_c _bmc_w _bmc_m _bmc_p _bmc_g
 EOF_MOUNT_CHECK
+}
+
+# mount_check_mode PATH MOUNTINFO: "warn" when PATH is on a file system that
+# may not keep inode numbers the same for a folder seen through two mounts
+# (FUSE, 9p, virtiofs, Docker Desktop's file sharing, network file systems;
+# the longest mount point in MOUNTINFO holding it), else "strict". The same
+# list as server.py's _SHARED_FS.
+mount_check_mode() {
+    local fs
+    fs=$(awk -v p="$1" '{
+            mp = $5; gsub(/\\040/, " ", mp); t = ""
+            for (i = 7; i <= NF; i++) if ($i == "-") { t = $(i + 1); break }
+            if ((mp == "/" || p == mp || index(p, mp "/") == 1) && length(mp) >= bl) { bl = length(mp); best = t }
+        } END { print best }' "$2" 2>/dev/null)
+    case "$fs" in
+        fuse|fuse.*|fuseblk|9p|virtiofs|fakeowner|grpcfuse|osxfs|drvfs|vboxsf|prl_fs|nfs|nfs4|cifs|smb3|smbfs|sshfs|ceph|glusterfs|afs|lustre|gpfs)
+            echo warn ;;
+        *) echo strict ;;
+    esac
 }
 
 # sibling_scan_mounts SELF PATH...: --mount flags, one per line, for a sibling
@@ -609,8 +630,8 @@ EOF_MOUNT_CHECK
 # inside one, is covered with an empty tmpfs, and each PATH inside it is bound
 # back at the same container path from the host folder the engine names for
 # that mount (docker inspect, as guard_state_source), read-only when the
-# mount is, with its bind propagation and, when it leaves out the mounts
-# below its folder, that too. A mount that is itself one of the PATHs (the
+# mount is, with its bind propagation and recursion (bind-recursive). A mount
+# that is itself one of the PATHs (the
 # whole start folder scanned), or lies inside one, is left as it is. This
 # container may itself have been given only such paths (a sibling the web UI
 # started for a deep CVE scan): they are mounts inside the folders above, and
@@ -628,19 +649,26 @@ EOF_MOUNT_CHECK
 #
 # For each bind-mounted folder of these the sibling gets (a PATH bound back or
 # a mount left as it is), the device and inode this container sees there go
-# into -e BOMLENS_MOUNT_CHECK_<n> flags for mount_check_prelude. When a mount
+# into -e BOMLENS_MOUNT_CHECK_<n> flags for mount_check_prelude, with the
+# mode mount_check_mode gives for it. When a mount
 # was made with an SELinux private label (Z), the sibling runs at this
 # container's SELinux level (--security-opt), so it can read what this
 # container can.
 sibling_scan_mounts() {
     local self="$1"; shift
     local nl=$'\n' tab=$'\t' inspect line tabs m_type m_src m_dst m_mode m_prop m_rw m_real m_id
-    local p p_real p_id i j best d r rel ro prop out="" n=0 checks="" nchecks=0 private="" level nonrec
-    local -a b_type=() b_src=() b_dst=() b_real=() b_id=() b_rw=() b_prop=() b_whole=() b_binds=()
+    local p p_real p_id i j best d r rel ro prop out="" n=0 checks="" nchecks=0 private="" level recs rec
+    local mi=/proc/self/mountinfo
+    local -a b_type=() b_src=() b_dst=() b_real=() b_id=() b_rw=() b_prop=() b_rec=() b_whole=() b_binds=()
     inspect=$(docker inspect -f '{{range .Mounts}}{{.Type}}{{"\t"}}{{.Source}}{{"\t"}}{{.Destination}}{{"\t"}}{{.Mode}}{{"\t"}}{{.Propagation}}{{"\t"}}{{.RW}}{{"\n"}}{{end}}' "$self" 2>/dev/null) || return 1
-    # The bind mounts made to leave out the mounts below their folder.
-    nonrec=$(docker inspect -f '{{json .HostConfig.Mounts}}' "$self" 2>/dev/null \
-        | jq -r '.[]? | select(.Type == "bind" and (.BindOptions.NonRecursive // false) == true) | .Target' 2>/dev/null)
+    # How each bind mount treats the mounts below its folder, as --mount's
+    # bind-recursive names it: disabled (left out), or for a read-only bind
+    # writable (left writable) or readonly (made read-only by force).
+    recs=$(docker inspect -f '{{json .HostConfig.Mounts}}' "$self" 2>/dev/null \
+        | jq -r '.[]? | select(.Type == "bind") | (.BindOptions // {}) as $b
+                 | (if $b.NonRecursive == true then "disabled" elif $b.ReadOnlyForceRecursive == true then "readonly"
+                    elif $b.ReadOnlyNonRecursive == true then "writable" else empty end) as $r
+                 | "\($r)\t\(.Target)"' 2>/dev/null)
     while IFS= read -r line; do
         [ -n "$line" ] || continue
         # Six fields. A line with another number of tabs, or with a value
@@ -673,9 +701,14 @@ sibling_scan_mounts() {
         m_id=$(cd "$m_dst" 2>/dev/null && pwd -P && stat -L -c %d:%i .) || return 1
         m_real="${m_id%"$nl"*}"
         case "$m_prop" in shared|slave|private|rshared|rslave) ;; *) m_prop="" ;; esac
-        case "$nl$nonrec$nl" in *"$nl$m_dst$nl"*|*"$nl$m_dst/$nl"*) m_prop="$m_prop${m_prop:+ }nonrec" ;; esac
+        rec=""
+        while IFS="$tab" read -r r d; do
+            [ -n "$d" ] && [ "${d%/}" = "$m_dst" ] && rec="$r"
+        done <<EOF_SCAN_RECS
+$recs
+EOF_SCAN_RECS
         b_type[n]="$m_type"; b_src[n]="$m_src"; b_dst[n]="$m_dst"; b_real[n]="$m_real"; b_id[n]="${m_id##*"$nl"}"
-        b_rw[n]="$m_rw"; b_prop[n]="$m_prop"; b_whole[n]=""; b_binds[n]=""
+        b_rw[n]="$m_rw"; b_prop[n]="$m_prop"; b_rec[n]="$rec"; b_whole[n]=""; b_binds[n]=""
         n=$((n + 1))
     done <<EOF_SCAN_MOUNTS
 $inspect
@@ -719,19 +752,22 @@ EOF_SCAN_MOUNTS
         [ "${b_type[best]}" = bind ] || return 1
         case "${b_src[best]}" in ''|*'"'*) return 1 ;; esac
         ro=""; [ "${b_rw[best]}" = true ] || ro=",readonly"
-        prop=""
-        case " ${b_prop[best]} " in *" nonrec "*) prop=",bind-nonrecursive=true" ;; esac
-        case "${b_prop[best]}" in nonrec|"") ;; *) prop=",bind-propagation=${b_prop[best]%% *}$prop" ;; esac
+        prop="${b_prop[best]:+,bind-propagation=${b_prop[best]}}"
+        case "${b_rec[best]}:$ro" in
+            disabled:*) prop="$prop,bind-recursive=disabled" ;;
+            readonly:,readonly) prop=",bind-propagation=rprivate,bind-recursive=readonly" ;;
+            writable:,readonly) prop="$prop,bind-recursive=writable" ;;
+        esac
         line="type=bind,\"source=${b_src[best]%/}/$rel\",\"target=$p\"$ro$prop"
         case "$nl${b_binds[best]}" in *"$nl$line$nl"*) ;; *)
             b_binds[best]="${b_binds[best]}$line$nl"
-            nchecks=$((nchecks + 1)); checks="$checks-e${nl}BOMLENS_MOUNT_CHECK_$nchecks=$p_id:$p$nl" ;;
+            nchecks=$((nchecks + 1)); checks="$checks-e${nl}BOMLENS_MOUNT_CHECK_$nchecks=$p_id:$(mount_check_mode "$p" "$mi"):$p$nl" ;;
         esac
     done
     for ((i = 0; i < n; i++)); do
         if [ -n "${b_whole[i]}" ]; then
             if [ "${b_type[i]}" = bind ]; then
-                nchecks=$((nchecks + 1)); checks="$checks-e${nl}BOMLENS_MOUNT_CHECK_$nchecks=${b_id[i]}:${b_dst[i]}$nl"
+                nchecks=$((nchecks + 1)); checks="$checks-e${nl}BOMLENS_MOUNT_CHECK_$nchecks=${b_id[i]}:$(mount_check_mode "${b_dst[i]}" "$mi"):${b_dst[i]}$nl"
             fi
             continue
         fi
@@ -743,6 +779,10 @@ ${b_binds[i]}
 EOF_SCAN_BINDS
     done
     [ "$nchecks" -eq 0 ] || out="$out-e${nl}BOMLENS_MOUNT_CHECKS=$nchecks$nl$checks"
+    # A mount made with a private SELinux label (Z) carries this container's
+    # MCS categories, so a sibling at a level of its own could not read it
+    # (and --volumes-from would relabel it away from this container): the
+    # sibling runs at this container's level.
     if [ -n "$private" ]; then
         level=$(docker inspect -f '{{.ProcessLabel}}' "$self" 2>/dev/null)
         level="${level#*:*:*:}"

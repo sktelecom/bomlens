@@ -1174,7 +1174,7 @@ _sr="$(ep_sib_run)"
 # The sibling is told the device and inode of the scanned folder and the run
 # folder as seen here, and checks them before the build (mount_check_prelude).
 case "$_sr " in
-    *" -e BOMLENS_MOUNT_CHECKS=2 -e BOMLENS_MOUNT_CHECK_1=$(stat -L -c %d:%i "$EPD/start/team/app"):$EPD/start/team/app -e BOMLENS_MOUNT_CHECK_2=$(stat -L -c %d:%i "$EPD/out"):$EPD/out "*)
+    *" -e BOMLENS_MOUNT_CHECKS=2 -e BOMLENS_MOUNT_CHECK_1=$(stat -L -c %d:%i "$EPD/start/team/app"):strict:$EPD/start/team/app -e BOMLENS_MOUNT_CHECK_2=$(stat -L -c %d:%i "$EPD/out"):strict:$EPD/out "*)
         pass "UI: the sibling is given the scanned folder's and the run folder's device and inode to check" ;;
     *) fail "UI: no mount checks for the sibling" "$_sr" ;;
 esac

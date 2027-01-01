@@ -3609,7 +3609,8 @@ else
     # folder /h/base), $CV/res for the results folder (/h/res) and $CV/tg/* for
     # added scan targets. Of these the sibling gets only the scanned folder and
     # the run folder; a scan path through a link is refused.
-    sed -n '/^sibling_scan_mounts() {/,/^}/p' "$ENTRY" > "$SL/scanm.sh"
+    sed -n '/^mount_check_mode() {/,/^}/p; /^sibling_scan_mounts() {/,/^}/p' "$ENTRY" \
+        | sed 's#=/proc/self/mountinfo#="${CV_MI:-/proc/self/mountinfo}"#' > "$SL/scanm.sh"
     mkdir -p "$CV/base/a/b/proj" "$CV/base/real/svc" "$CV/base/other" "$CV/res/run" "$CV/res/up/repo" "$CV/tg/x/etc" "$CV/tg/vol/in"
     ln -s real/svc "$CV/base/link"
     ln -s "$CV/tg/x/etc" "$CV/res/up/repo/to-mount"
@@ -3693,10 +3694,10 @@ l")" = REFUSED ] || _nl_ok=false
     _id() { stat -L -c %d:%i "$1"; }
     SL_SM="$(sl_scanm_all "$SL_M" "$CV/base/a/b/proj" "$CV/res/run")"
     case "$SL_SM " in
-        *" -e BOMLENS_MOUNT_CHECKS=2 -e BOMLENS_MOUNT_CHECK_1=$(_id "$CV/base/a/b/proj"):$CV/base/a/b/proj -e BOMLENS_MOUNT_CHECK_2=$(_id "$CV/res/run"):$CV/res/run ") true ;;
+        *" -e BOMLENS_MOUNT_CHECKS=2 -e BOMLENS_MOUNT_CHECK_1=$(_id "$CV/base/a/b/proj"):strict:$CV/base/a/b/proj -e BOMLENS_MOUNT_CHECK_2=$(_id "$CV/res/run"):strict:$CV/res/run ") true ;;
         *) false ;;
     esac && SL_SM="$(sl_scanm_all "$SL_M" "$CV/base" "$CV/res/run")" && case "$SL_SM " in
-        *" -e BOMLENS_MOUNT_CHECKS=2 -e BOMLENS_MOUNT_CHECK_1=$(_id "$CV/res/run"):$CV/res/run -e BOMLENS_MOUNT_CHECK_2=$(_id "$CV/base"):$CV/base ") true ;;
+        *" -e BOMLENS_MOUNT_CHECKS=2 -e BOMLENS_MOUNT_CHECK_1=$(_id "$CV/res/run"):strict:$CV/res/run -e BOMLENS_MOUNT_CHECK_2=$(_id "$CV/base"):strict:$CV/base ") true ;;
         *) false ;;
     esac && pass "the folders bound back and a whole folder left as it is are each named with their device and inode" \
         || fail "mount checks" "$SL_SM"
@@ -3706,7 +3707,7 @@ l")" = REFUSED ] || _nl_ok=false
     # inside the scanned folder is part of it.
     mkdir -p "$CV/base/a/b/proj/vendor" "$CV/base/other/sub"
     SL_SM="$(sl_scanm_all "bind\t/h/base/a/b/proj\t$CV/base/a/b/proj\t\trprivate\ttrue\nbind\t/h/res/run\t$CV/res/run\t\trprivate\ttrue\n" "$CV/base/a/b/proj" "$CV/res/run")"
-    if [ "$SL_SM" = "-e BOMLENS_MOUNT_CHECKS=2 -e BOMLENS_MOUNT_CHECK_1=$(_id "$CV/base/a/b/proj"):$CV/base/a/b/proj -e BOMLENS_MOUNT_CHECK_2=$(_id "$CV/res/run"):$CV/res/run" ]; then
+    if [ "$SL_SM" = "-e BOMLENS_MOUNT_CHECKS=2 -e BOMLENS_MOUNT_CHECK_1=$(_id "$CV/base/a/b/proj"):strict:$CV/base/a/b/proj -e BOMLENS_MOUNT_CHECK_2=$(_id "$CV/res/run"):strict:$CV/res/run" ]; then
         pass "in a sibling given only the scanned folder and the run folder, both are left as they are and checked"
     else
         fail "nested sibling mounts" "$SL_SM"
@@ -3722,9 +3723,29 @@ l")" = REFUSED ] || _nl_ok=false
     SL_SM="$(CV_HC="[{\"Type\":\"bind\",\"Target\":\"$CV/base\",\"BindOptions\":{\"NonRecursive\":true}}]" \
         sl_scanm "bind\t/h/base\t$CV/base\t\trslave\ttrue\nbind\t/h/res\t$CV/res\t\trprivate\ttrue\n" "$CV/base/a/b/proj" "$CV/res/run")"
     case "$SL_SM " in
-        *" --mount type=bind,\"source=/h/base/a/b/proj\",\"target=$CV/base/a/b/proj\",bind-propagation=rslave,bind-nonrecursive=true --mount type=tmpfs,\"target=$CV/res\" --mount type=bind,\"source=/h/res/run\",\"target=$CV/res/run\" "*)
+        *" --mount type=bind,\"source=/h/base/a/b/proj\",\"target=$CV/base/a/b/proj\",bind-propagation=rslave,bind-recursive=disabled --mount type=tmpfs,\"target=$CV/res\" --mount type=bind,\"source=/h/res/run\",\"target=$CV/res/run\" "*)
             pass "a folder bound back keeps its mount's propagation and non-recursive bind" ;;
         *) fail "bind options not carried" "$SL_SM" ;;
+    esac
+    # A read-only mount whose mounts below stay writable, or are made
+    # read-only by force (with the rprivate propagation that needs).
+    SL_RO="bind\t/h/base\t$CV/base\t\trslave\tfalse\nbind\t/h/res\t$CV/res\t\trprivate\tfalse\n"
+    SL_SM="$(CV_HC="[{\"Type\":\"bind\",\"Target\":\"$CV/base\",\"BindOptions\":{\"ReadOnlyNonRecursive\":true}},{\"Type\":\"bind\",\"Target\":\"$CV/res\",\"BindOptions\":{\"ReadOnlyForceRecursive\":true}}]" \
+        sl_scanm "$SL_RO" "$CV/base/a/b/proj" "$CV/res/run")"
+    case "$SL_SM " in
+        *"\"target=$CV/base/a/b/proj\",readonly,bind-propagation=rslave,bind-recursive=writable "*"\"target=$CV/res/run\",readonly,bind-propagation=rprivate,bind-recursive=readonly "*)
+            pass "a read-only folder bound back keeps bind-recursive writable or readonly" ;;
+        *) fail "read-only recursion not carried" "$SL_SM" ;;
+    esac
+    # On a shared file system (FUSE, 9p, virtiofs, Docker Desktop's file
+    # sharing) the check is in warn mode; the longest mount point decides.
+    printf '1 0 0:1 / / rw - overlay overlay rw\n2 1 0:2 / %s rw - fuse.grpcfuse grpcfuse rw\n3 1 0:3 / %s rw - ext4 /dev/sda1 rw\n' \
+        "$CV/base" "$CV/res" > "$SL/mi.shared"
+    SL_SM="$(CV_MI="$SL/mi.shared" sl_scanm_all "$SL_M" "$CV/base/a/b/proj" "$CV/res/run")"
+    case "$SL_SM " in
+        *" -e BOMLENS_MOUNT_CHECK_1=$(_id "$CV/base/a/b/proj"):warn:$CV/base/a/b/proj -e BOMLENS_MOUNT_CHECK_2=$(_id "$CV/res/run"):strict:$CV/res/run "*)
+            pass "a folder on a shared file system is checked in warn mode, one on a local file system strictly" ;;
+        *) fail "check mode by file system" "$SL_SM" ;;
     esac
     # SELinux: a mount made with a private label (Z) runs the sibling at this
     # container's level; a label that is not user:role:type:level adds nothing.
@@ -3744,18 +3765,32 @@ l")" = REFUSED ] || _nl_ok=false
     _server_sh="$(python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import server; print(server._MOUNT_CHECK_SH)' "$ROOT_DIR/docker/web" 2>/dev/null)"
     mkdir -p "$SL/prep-run"
     _pf="$(bash -c '. "$1"; write_prep_file "echo prep-ran" "$2"' _ "$SL/mcheck.sh" "$SL/prep-run")"
-    _chk() { env BOMLENS_MOUNT_CHECKS=1 "BOMLENS_MOUNT_CHECK_1=$(_id "$CV/base/a/b/proj"):$CV/base/a/b/proj" sh "$_pf" 2>&1; }
+    _chk() { env BOMLENS_MOUNT_CHECKS=1 "BOMLENS_MOUNT_CHECK_1=$(_id "$CV/base/a/b/proj"):strict:$CV/base/a/b/proj" sh "$_pf" 2>&1; }
     _ok1="$(_chk)"
     mv "$CV/base/a/b/proj" "$CV/base/a/b/proj.moved"
     ln -s "$CV/base/other" "$CV/base/a/b/proj"
-    _bad1="$(BOMLENS_MOUNT_CHECKS=1 BOMLENS_MOUNT_CHECK_1="$(stat -L -c %d:%i "$CV/base/a/b/proj.moved"):$CV/base/a/b/proj" sh "$_pf" 2>&1)"; _bad1_rc=$?
+    _moved_id="$(stat -L -c %d:%i "$CV/base/a/b/proj.moved")"
+    _bad1="$(BOMLENS_MOUNT_CHECKS=1 BOMLENS_MOUNT_CHECK_1="$_moved_id:strict:$CV/base/a/b/proj" sh "$_pf" 2>&1)"; _bad1_rc=$?
+    _warn1="$(BOMLENS_MOUNT_CHECKS=1 BOMLENS_MOUNT_CHECK_1="$_moved_id:warn:$CV/base/a/b/proj" sh "$_pf" 2>&1)"; _warn1_rc=$?
     rm -f "$CV/base/a/b/proj"; mv "$CV/base/a/b/proj.moved" "$CV/base/a/b/proj"
+    # An image with sh but no stat command (a custom CDXGEN_JAVA_IMAGE): the
+    # checks are skipped with a warning.
+    mkdir -p "$SL/nostat"; ln -sf "$(command -v echo)" "$SL/nostat/echo"
+    _nostat="$(sed 's/^echo prep-ran$/echo nostat-ran/' "$_pf" > "$SL/prep-nostat.sh"
+        PATH="$SL/nostat" BOMLENS_MOUNT_CHECKS=1 BOMLENS_MOUNT_CHECK_1="1:2:strict:$CV/base" "$(command -v sh)" "$SL/prep-nostat.sh" 2>&1)"; _nostat_rc=$?
     if [ -n "$_prelude" ] && [ "$_prelude" = "$_server_sh" ] && [ "$(head -n 1 "$_pf")" = "$_prelude" ] \
        && [ "$_ok1" = prep-ran ] && [ "$_bad1_rc" = 1 ] \
-       && [ "$_bad1" = "[ERROR] $CV/base/a/b/proj in this container is not the folder the scan was set up with, so the container stops. Start the scan again." ]; then
+       && [ "$_bad1" = "[ERROR] $CV/base/a/b/proj in this container is not the folder the scan was set up with, so the container stops. Start the scan again. If the folder was moved or replaced on the host, restart the web UI first." ]; then
         pass "the prep file starts with the mount check (server.py's, word for word); a folder swapped for a link stops it"
     else
         fail "mount check prelude" "same=$([ "$_prelude" = "$_server_sh" ] && echo y) ok=$_ok1 bad=$_bad1_rc $_bad1"
+    fi
+    if [ "$_warn1_rc" = 0 ] && [ "$_warn1" = "[WARN] $CV/base/a/b/proj could not be confirmed as the folder the scan was set up with (its file system may not keep file numbers), so the scan goes on.
+prep-ran" ] && [ "$_nostat_rc" = 0 ] && [ "$_nostat" = "[WARN] this image has no stat command, so the folders given to this container are not checked.
+nostat-ran" ]; then
+        pass "in warn mode a mismatch warns and the build goes on; an image without stat skips the checks with a warning"
+    else
+        fail "warn mode or missing stat" "warn=$_warn1_rc $_warn1 | nostat=$_nostat_rc $_nostat"
     fi
     if [ ! -e "$SL/stub/socket-exposed" ] && [ ! -e "$SL/stub/state-via-src" ]; then
         pass "the cdxgen sibling has no usable Docker socket, and the state folder under /src is covered"
