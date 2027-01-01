@@ -4885,6 +4885,40 @@ row = next(r for r in server.list_scans() if r["id"] == "nestrn_1.0")
 assert d["components"] == 3 and row["components"] == 3 and server._diag_sbom_facts("nestrn_1.0")[0] == 3, (d["components"], row)
 assert row["project"] == "acme/m" and row["isAiScan"] is True, row
 os.remove(os.path.join(os.environ["SBOM_OUTPUT_DIR"], "nestrn_1.0_bom.json"))
+# An AI usage root is not a row, so the top-level copy under its bom-ref is
+# listed; a model root's nested copy of a bom-ref wins over a top-level one;
+# each nested component follows the component that holds it.
+def ov(v):
+    return [{"name": "bomlens:assessment:overall", "value": v}]
+cases = (
+    ("nestau_1.0",
+     {"metadata": {"component": {"bom-ref": "U", "name": "gpt", "type": "machine-learning-model",
+                                 "properties": [{"name": "bomlens:ai:usage", "value": "model"}]}},
+      "components": [{"bom-ref": "U", "name": "gpt", "version": "1", "type": "machine-learning-model", "properties": ov("ok")},
+                     {"bom-ref": "x", "name": "x", "version": "1", "type": "library"}]},
+     ["gpt", "x"], {"ok": 1, "conditional": 0, "caution": 0, "review": 0}),
+    ("nestrx_1.0",
+     {"metadata": {"component": {"bom-ref": "R", "name": "root-m", "version": "1", "type": "machine-learning-model",
+                                 "components": [{"bom-ref": "X", "name": "x-in-root", "version": "1",
+                                                 "type": "machine-learning-model", "properties": ov("review")}]}},
+      "components": [{"bom-ref": "X", "name": "x-top", "version": "1", "type": "machine-learning-model", "properties": ov("ok")}]},
+     ["root-m", "x-in-root"], {"ok": 0, "conditional": 0, "caution": 0, "review": 1}),
+    ("nestor_1.0",
+     {"metadata": {"component": {"name": "app", "type": "application"}},
+      "components": [{"bom-ref": "h1", "name": "h1", "type": "library", "components": [
+                         {"bom-ref": "m1", "name": "m1", "type": "machine-learning-model"}]},
+                     {"bom-ref": "m2", "name": "m2", "type": "machine-learning-model"}]},
+     ["h1", "m1", "m2"], None),
+)
+for rid, doc, want, counts in cases:
+    json.dump({"bomFormat": "CycloneDX", **doc}, open(os.path.join(os.environ["SBOM_OUTPUT_DIR"], rid + "_bom.json"), "w"))
+    d = server.sbom_summary(rid)
+    assert [r["name"] for r in d["componentList"]] == want, (rid, d["componentList"])
+    if counts:
+        assert d["assessCounts"] == counts, (rid, d["assessCounts"])
+    row = next(r for r in server.list_scans() if r["id"] == rid)
+    assert d["components"] == row["components"] == server._diag_sbom_facts(rid)[0] == len(want), (rid, row)
+    os.remove(os.path.join(os.environ["SBOM_OUTPUT_DIR"], rid + "_bom.json"))
 # A dataset root a collector marked, holding a library, with a
 # top-level copy under its bom-ref: the root once, first, then what it holds,
 # the same count in the summary, the Recent list and the diagnostics. A data

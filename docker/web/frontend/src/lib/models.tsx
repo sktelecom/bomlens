@@ -400,7 +400,8 @@ export function datasetTreeRows(datasets: DatasetRef[]): DatasetRow[] {
   return rows;
 }
 
-const isCollected = (c: Obj) => propReader(c).one("bomlens:dataset:collectedBy") !== undefined;
+const hasProp = (c: Obj, name: string) => arr(c.properties).some((p) => obj(p).name === name);
+const isCollected = (c: Obj) => hasProp(c, "bomlens:dataset:collectedBy");
 
 /** What the given components hold, at any depth, in document order (each
  *  holder's nested components depth first), the holders themselves left out.
@@ -422,16 +423,24 @@ function nestedOf(holders: Obj[]): Obj[] {
   return found;
 }
 
+const isAiUsage = (c: Obj) => hasProp(c, "bomlens:ai:usage");
+
 /** The document's components as the server's rows read them
- *  (`_packages_with_nested_ai`): a model root, or a dataset root a collector
- *  marked, first; then the top level; then what is nested at any depth, in
- *  document order, a nested `data` component only when a collector marked it.
- *  Once by bom-ref, the first one listed winning. */
+ *  (`_packages_with_nested_ai`), in its order: a model root, or a dataset root
+ *  a collector marked (not an AI usage item), and what it holds first, winning
+ *  over every later copy under their bom-refs, a top-level one too; then each
+ *  top-level component followed by what it holds, at any depth, a nested copy
+ *  under a bom-ref already listed left out; a nested `data` component only
+ *  when a collector marked it. Any other root is not listed: the models and
+ *  collected datasets nested in it follow the rest. */
 function rowComponents(sbom: unknown): Obj[] {
   const doc = obj(sbom);
   const root = obj(obj(doc.metadata).component);
   const top = arr(doc.components).filter((c) => c && typeof c === "object") as Obj[];
-  const rootRow = root.type === "machine-learning-model" || (root.type === "data" && isCollected(root));
+  const rootRow =
+    !isAiUsage(root) &&
+    (root.type === "machine-learning-model" || (root.type === "data" && isCollected(root)));
+  const nestedOk = (c: Obj) => c.type !== "data" || isCollected(c);
   const out: Obj[] = [];
   const seen = new Set<string>();
   const take = (c: Obj) => {
@@ -442,13 +451,29 @@ function rowComponents(sbom: unknown): Obj[] {
     }
     out.push(c);
   };
-  const nestedOk = (c: Obj) => c.type !== "data" || isCollected(c);
   if (rootRow) {
     take(root);
     for (const c of nestedOf([root])) if (nestedOk(c)) take(c);
   }
-  for (const c of top) take(c);
-  for (const c of nestedOf(top)) if (nestedOk(c)) take(c);
+  const first = new Set(seen);
+  const keep = (c: Obj) => {
+    const ref = str(c["bom-ref"]);
+    return !(ref && first.has(ref));
+  };
+  // The top level is listed before any nested copy of it.
+  for (const c of top) {
+    const ref = str(c["bom-ref"]);
+    if (ref && keep(c)) seen.add(ref);
+  }
+  for (const c of top) {
+    if (keep(c)) out.push(c);
+    for (const n of nestedOf([c])) if (nestedOk(n)) take(n);
+  }
+  if (!rootRow) {
+    for (const c of nestedOf([root])) {
+      if (c.type === "machine-learning-model" || (c.type === "data" && isCollected(c))) take(c);
+    }
+  }
   return out;
 }
 

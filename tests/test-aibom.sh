@@ -940,6 +940,32 @@ aimd_row=$(grep -m1 -E '^\| [0-9]+ \| [0-9]+ \| [0-9]+ \| [0-9]+ \|$' "$WORK/aim
     && pass "a model repeated under one bom-ref counts once with the listed verdict (profile and risk report)" \
     || fail "repeated model counts" "profile=$aimd_counts report='$aimd_row'"
 
+# An AI usage root is not counted, so the top-level copy under its bom-ref
+# is; a model root's nested copy of a bom-ref wins over a top-level one (as the
+# web UI lists them).
+for rr in au rx; do
+    case $rr in
+        au) jq -n '{bomFormat:"CycloneDX",
+              metadata:{component:{"bom-ref":"U",name:"gpt",type:"machine-learning-model",properties:[{name:"bomlens:ai:usage",value:"model"}]}},
+              components:[{"bom-ref":"U",name:"gpt",version:"1",type:"machine-learning-model",properties:[{name:"bomlens:assessment:overall",value:"ok"}]},
+                          {"bom-ref":"x",name:"x",version:"1",type:"library"}]}' > "$WORK/rr${rr}_bom.json"
+            want='[1,0]'; want_row='| 1 | 0 | 0 | 0 |' ;;
+        rx) jq -n '{bomFormat:"CycloneDX",
+              metadata:{component:{"bom-ref":"R",name:"root-m",version:"1",type:"machine-learning-model",components:[
+                {"bom-ref":"X",name:"x-in-root",version:"1",type:"machine-learning-model",properties:[{name:"bomlens:assessment:overall",value:"review"}]}]}},
+              components:[{"bom-ref":"X",name:"x-top",version:"1",type:"machine-learning-model",properties:[{name:"bomlens:assessment:overall",value:"ok"}]}]}' > "$WORK/rr${rr}_bom.json"
+            want='[0,1]'; want_row='| 0 | 0 | 0 | 1 |' ;;
+    esac
+    printf '{"project":"r","result":"pass","checks":[{"id":"g7-x","label":"x","cluster":"models","source":"auto","status":"pass"}]}' > "$WORK/rr${rr}_conformance.json"
+    REPORT_LANG=en bash "$LIB/generate-ai-profile.sh" "$WORK/rr$rr" r >/dev/null 2>&1
+    REPORT_LANG=en bash "$LIB/generate-risk-report.sh" "$WORK/rr$rr" r >/dev/null 2>&1
+    rr_counts=$(jq -c '.riskAssessment.counts | [.ok, .review]' "$WORK/rr${rr}_ai-profile.json" 2>/dev/null)
+    rr_row=$(grep -m1 -E '^\| [0-9]+ \| [0-9]+ \| [0-9]+ \| [0-9]+ \|$' "$WORK/rr${rr}_risk-report.md" 2>/dev/null)
+    [ "$rr_counts" = "$want" ] && [ "$rr_row" = "$want_row" ] \
+        && pass "document root ($rr): the profile and the risk report count the copy the web UI lists" \
+        || fail "document root ($rr) counts" "profile=$rr_counts report='$rr_row'"
+done
+
 echo "== malformed model and dataset objects, top-level and nested =="
 # Each shape sits next to a valid Apache-2.0 model, once at the top level and
 # once under a library. The run must finish, count what it can judge, keep the

@@ -380,11 +380,34 @@ def sp_every_component:
          else .e = $c end;
        .e | select(. != null));
 
-# The same with the document's own component first (metadata.component and
-# what is nested in it), as the web server lists a model or dataset root
-# before the rest: a component whose bom-ref one of those carries is left out.
-# Read by the AI profile and the risk report's model assessment counts.
+# The same with the document's own component first when the web server lists
+# it as a row (_is_root_row in docker/web/server.py: a model, or a dataset a
+# collector marked, and not an AI usage item): it and what it holds come
+# first and win, so a component after them under one of their bom-refs is left
+# out, at the top level too, while what that one holds is still read. Nested
+# `data` counts only when a collector marked it. Any other root is not listed;
+# the models and collected datasets nested in it follow the rest, as the
+# server adds them. Read by the AI profile and the risk report's model
+# assessment counts.
+def _sp_collected: any(.properties[]?; .name == "bomlens:dataset:collectedBy");
+def _sp_first_by_ref($seed):
+  foreach .[] as $c ({s: $seed, e: null};
+    ($c["bom-ref"]) as $r
+    | if ($r | type) == "string"
+      then (if .s[$r] then .e = null else .s[$r] = true | .e = $c end)
+      else .e = $c end;
+    .e | select(. != null));
+def _sp_ref_set: [ .[] | .["bom-ref"] | strings ] | map({key: ., value: true}) | from_entries;
 def sp_every_with_root:
-  [ .metadata | objects | .component | objects | ., ((.components | arrays | .[] | objects) | recurse(.components | arrays | .[] | objects)) ] as $m
-  | ([ $m[] | .["bom-ref"] | strings ] | map({key: ., value: true}) | from_entries) as $mr
-  | $m[], (sp_every_component | select((.["bom-ref"] | type) != "string" or ($mr[.["bom-ref"]] | not)));
+  [ .metadata | objects | .component | objects ] as $ro
+  | [ $ro[] | (.components | arrays | .[] | objects) | recurse(.components | arrays | .[] | objects) ] as $below
+  | ([ $ro[] | select((.type == "machine-learning-model" or (.type == "data" and _sp_collected))
+                      and (any(.properties[]?; .name == "bomlens:ai:usage") | not)) ] | length > 0) as $row
+  | (if $row then [ $ro[], ($below[] | select(.type != "data" or _sp_collected)) ] | [ _sp_first_by_ref({}) ] else [] end) as $m
+  | ($m | _sp_ref_set) as $mr
+  | [ sp_every_component | select((.["bom-ref"] | type) != "string" or ($mr[.["bom-ref"]] | not)) ] as $e
+  | $m[], $e[],
+    (if $row then empty
+     else [ $below[] | select(.type == "machine-learning-model" or (.type == "data" and _sp_collected)) ]
+          | _sp_first_by_ref(($e | _sp_ref_set))
+     end);

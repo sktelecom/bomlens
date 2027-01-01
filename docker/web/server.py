@@ -1979,21 +1979,13 @@ def _is_root_row(root):
     )
 
 
-def _without_ref(comps, ref):
-    """comps without the components whose bom-ref is ref (all of them when ref
-    is not a bom-ref)."""
-    if not isinstance(ref, str):
-        return comps
-    return [c for c in comps if c.get("bom-ref") != ref]
-
-
-def _packages_with_nested_ai(data, comps):
+def _packages_with_nested_ai(data, comps, root_first=False):
     """_source_packages(comps) plus the nested models and datasets of the
     document that it does not already list (compared on the document's own
     objects, so a listed copy of a component still counts as listing it, and
     by bom-ref)."""
     origins = set()
-    out = _source_packages(comps, origins=origins)
+    out = _source_packages(comps, origins=origins, root_first=root_first)
     root = _as_dict(_as_dict(data.get("metadata")).get("component"))
     nested = _nested_ai_components([root] + _dicts(data.get("components")))
     # Once by bom-ref, as _source_packages lists components.
@@ -3386,7 +3378,7 @@ def _file_keep(f):
     return copy
 
 
-def _source_packages(comps, in_part=False, layers=None, origins=None):
+def _source_packages(comps, in_part=False, layers=None, origins=None, root_first=False):
     """The component list as the package counts read it: a part of the product
     (_is_part) is not a package, so each is replaced by what is nested in it, at
     any depth (sp_product_flat in docker/lib/source-project.jq, which
@@ -3401,23 +3393,44 @@ def _source_packages(comps, in_part=False, layers=None, origins=None):
     receives the
     id of every component of the input that takes a place in the returned list,
     as itself or as a copy (what only a copy holds nested inside it does not),
-    so a caller can tell which objects of the document are already listed."""
+    so a caller can tell which objects of the document are already listed.
+    With root_first, comps[0] is the document's own component folded in
+    (_is_root_row): it and what it holds come first and win, so a component
+    after them under one of their bom-refs is left out, at the top level too,
+    and what that one holds is still read (sp_every_with_root)."""
     if layers is None:
         layers = _has_layers(comps)
     out, nested = [], []
-    _collect_packages(comps, in_part, layers, origins, out, nested, False)
-    if all(n is None for n in nested):
+    lead = 0
+    if root_first and isinstance(comps, list) and comps:
+        _collect_packages(comps[:1], in_part, layers, origins, out, nested, False)
+        lead = len(out)
+        _collect_packages(comps[1:], in_part, layers, origins, out, nested, False)
+    else:
+        _collect_packages(comps, in_part, layers, origins, out, nested, False)
+    if not lead and all(n is None for n in nested):
         return out
     # Once by bom-ref (sp_dedupe_nested): a component listed from inside
     # another one is left out when the same bom-ref is already listed, a model
     # or a dataset too (the row, and its assessment, is the listed one's). Its
     # object stays in origins, so _packages_with_nested_ai does not add it back.
-    seen = {c.get("bom-ref") for c, n in zip(out, nested)
-            if n is None and isinstance(c.get("bom-ref"), str)}
-    kept = []
-    for c, n in zip(out, nested):
-        ref = c.get("bom-ref") if n is not None else None
+    kept, seen = [], set()
+    for c in out[:lead]:
+        ref = c.get("bom-ref")
         if isinstance(ref, str):
+            if ref in seen:
+                continue
+            seen.add(ref)
+        kept.append(c)
+    first = set(seen)
+    seen.update(c.get("bom-ref") for c, n in zip(out[lead:], nested[lead:])
+                if n is None and isinstance(c.get("bom-ref"), str))
+    for c, n in zip(out[lead:], nested[lead:]):
+        ref = c.get("bom-ref")
+        if n is None:
+            if isinstance(ref, str) and ref in first:
+                continue
+        elif isinstance(ref, str):
             if ref in seen:
                 continue
             seen.add(ref)
@@ -3824,19 +3837,20 @@ def sbom_summary(run_id, max_rows=MAX_COMPONENT_ROWS):
     # document, components[] is empty, and without folding it in the scan reports
     # nothing at all. It qualifies on the marker the dataset collectors stamp, so
     # an ordinary SBOM that happens to carry a `data` root is not swept in.
-    if _is_root_row(_root):
-        # One row per bom-ref, the root first (sp_every_with_root in
-        # docker/lib/source-project.jq, which the AI profile and the risk
-        # report count with): a top-level copy under the root's bom-ref is not
-        # listed again.
-        comps = [_root] + _without_ref(comps, _root.get("bom-ref"))
+    root_row = _is_root_row(_root)
+    if root_row:
+        # One row per bom-ref, the root and what it holds first
+        # (sp_every_with_root in docker/lib/source-project.jq, which the AI
+        # profile and the risk report count with): a later copy under one of
+        # their bom-refs, a top-level one too, is not listed again.
+        comps = [_root] + comps
     # AI usage items (bomlens:ai:usage) are listed apart in aiUsage below, not
     # as components: every count, KPI and row here is about packages, and a
     # source scan that calls a hosted model must not read as an AI model scan.
     # A project of a source tree is not a package either: what it holds is.
     # Models and datasets nested inside other components are listed and judged
     # like top-level ones (assess-ai-risk.sh stamps them at any depth).
-    comps = [c for c in _packages_with_nested_ai(data, comps) if not _is_ai_usage(c)]
+    comps = [c for c in _packages_with_nested_ai(data, comps, root_row) if not _is_ai_usage(c)]
     # The scanned image, binary or firmware is not one of its own packages:
     # it is reported apart as scanTarget, not counted or listed.
     scan_target = _scan_target(data)
@@ -5499,10 +5513,11 @@ def list_scans(limit=RECENT_SCANS_CAP):
         # its own components and stays out. The root comes first, once by
         # bom-ref, and what it holds is listed after it, as sbom_summary lists
         # them.
-        if _is_root_row(meta):
-            comps = [meta] + _without_ref(comps, meta.get("bom-ref"))
+        root_row = _is_root_row(meta)
+        if root_row:
+            comps = [meta] + comps
         # Nested models and datasets are counted as sbom_summary counts them.
-        comps = _packages_with_nested_ai(data, comps)
+        comps = _packages_with_nested_ai(data, comps, root_row)
         # AI usage items are not packages and do not make this an AI model
         # scan; leave them out exactly as sbom_summary does.
         comps = [c for c in comps if not _is_ai_usage(c)]
@@ -5813,7 +5828,7 @@ def _diag_sbom_facts(run_id):
     root = _as_dict(meta.get("component"))
     if _is_root_row(root):
         # The root first, once by bom-ref, as sbom_summary lists it.
-        comps = _source_packages([root] + _without_ref(top, root.get("bom-ref")))
+        comps = _source_packages([root] + top, root_first=True)
     else:
         comps = _source_packages(top)
     count = sum(1 for c in comps if not _is_ai_usage(c) and not _is_structure_target(c))

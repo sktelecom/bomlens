@@ -306,12 +306,49 @@ describe("parseModelCards", () => {
       ],
     };
     const { models, datasets } = parseModelCards(doc);
-    // One card per bom-ref: the root before its copy, the top-level a before
-    // the nested one (as the server lists them).
-    expect(models.map((m) => m.name)).toEqual(["root-m", "top-a", "in-project", "in-library"]);
+    // One card per bom-ref, in the server's order (each nested model after the
+    // component that holds it): the root before its copy, the top-level a
+    // before the nested one.
+    expect(models.map((m) => m.name)).toEqual(["root-m", "in-project", "in-library", "top-a"]);
     expect(models.map((m) => m.assessment?.overall)).toEqual(["ok", "ok", "ok", "ok"]);
     // Nested data only when a collector marked it.
     expect(datasets.map((d) => d.name)).toEqual(["hf-ds"]);
+  });
+
+  it("lists the top-level copy when the root is an AI usage item", () => {
+    const doc = {
+      metadata: { component: { "bom-ref": "U", name: "gpt", type: "machine-learning-model",
+                               properties: [{ name: "bomlens:ai:usage", value: "model" }] } },
+      components: [{ "bom-ref": "U", name: "gpt", version: "1", type: "machine-learning-model",
+                     properties: [{ name: "bomlens:assessment:overall", value: "ok" }] }],
+    };
+    const { models } = parseModelCards(doc);
+    expect(models.map((m) => [m.name, m.assessment?.overall])).toEqual([["gpt", "ok"]]);
+  });
+
+  it("keeps the copy inside a model root over a top-level one under the same bom-ref", () => {
+    const doc = {
+      metadata: { component: { "bom-ref": "R", name: "root-m", version: "1", type: "machine-learning-model",
+        components: [{ "bom-ref": "X", name: "x-in-root", version: "1", type: "machine-learning-model",
+                       properties: [{ name: "bomlens:assessment:overall", value: "review" }] }] } },
+      components: [{ "bom-ref": "X", name: "x-top", version: "1", type: "machine-learning-model",
+                     properties: [{ name: "bomlens:assessment:overall", value: "ok" }] }],
+    };
+    expect(parseModelCards(doc).models.map((m) => m.name)).toEqual(["root-m", "x-in-root"]);
+  });
+
+  it("puts a nested model after the component that holds it, as the server lists it", () => {
+    const doc = {
+      metadata: { component: { name: "app", type: "application" } },
+      components: [
+        { "bom-ref": "h1", name: "h1", type: "library",
+          components: [{ "bom-ref": "m1", name: "m1", type: "machine-learning-model" }] },
+        { "bom-ref": "m2", name: "m2", type: "machine-learning-model" },
+        { name: "h2", type: "library",
+          components: [{ "bom-ref": "m2", name: "m2-copy", type: "machine-learning-model" }] },
+      ],
+    };
+    expect(parseModelCards(doc).models.map((m) => m.name)).toEqual(["m1", "m2"]);
   });
 
   it("names a dependency that points at a nested component", () => {
