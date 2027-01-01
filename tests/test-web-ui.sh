@@ -3684,6 +3684,67 @@ then
 else
     fail "license-conflict totals differ between the web UI, the risk report and the gate"
 fi
+# The same totals, server against jq, for the shapes where the two walks could
+# part: a scanned artifact holding a package that a top-level one repeats, a
+# nested copy dropped as a duplicate that holds files, a layer root, and a
+# model as the document's own component; in every mode a run can have.
+if SBOM_OUTPUT_DIR="$OUT" python3 - "$ROOT_DIR" <<'PY'
+import sys, os, json, subprocess
+root = sys.argv[1]
+sys.path.insert(0, os.path.join(root, "docker", "web"))
+import server
+jq = open(os.path.join(root, "docker", "lib", "source-project.jq")).read()
+ST = [{"name": "bomlens:scan-target", "value": "true"}]
+LR = [{"name": "bomlens:layerRoot", "value": "true"}]
+SP = [{"name": "bomlens:source-project", "value": "true"}]
+def c(name, typ="library", props=None, kids=None, ref=None):
+    d = {"bom-ref": ref or name, "name": name, "version": "1", "type": typ, "properties": list(props or [])}
+    if kids is not None:
+        d["components"] = kids
+    return d
+docs = {
+  "target_top": {"components": [c("T", "firmware", ST, [c("p"), c("tf", "file")]), c("p")]},
+  "dup_holder": {"components": [c("h", kids=[c("q")]), c("m", kids=[c("h", kids=[c("q"), c("qf", "file")])])]},
+  "layer": {"components": [c("vendor-fw", "firmware", LR, [c("in")]), c("x")]},
+  "rootnest": {"metadata": {"component": c("acme/m", "machine-learning-model", kids=[c("lib")], ref="m")},
+               "components": [c("m-again", ref="m", kids=[c("k")]), c("d", "data")]},
+  "project": {"components": [c("proj", "application", SP, [c("a", kids=[c("af", "file")])]), c("a")]},
+}
+bad = []
+for name, doc in docs.items():
+    for mode in ("ANALYZE", "SOURCE", "IMAGE", "FIRMWARE", "MERGE"):
+        run = "pk%s%s_1.0" % (name.replace("_", ""), mode.lower())
+        d = os.path.join(os.environ["SBOM_OUTPUT_DIR"], run)
+        os.makedirs(d, exist_ok=True)
+        full = json.loads(json.dumps(doc)); full["bomFormat"] = "CycloneDX"
+        md = full.setdefault("metadata", {}); md.setdefault("component", c("prod", "application"))
+        md["component"].setdefault("licenses", [{"license": {"id": "Apache-2.0"}}])
+        def flag(x):
+            if isinstance(x, dict):
+                x["properties"] += [{"name": "bomlens:malicious", "value": "true"},
+                                    {"name": "bomlens:licenseConflict", "value": "incompatible"}]
+                for k in x.get("components", []):
+                    flag(k)
+        for x in full["components"]:
+            flag(x)
+        if name == "rootnest":
+            flag(md["component"])
+        f = os.path.join(d, run + "_bom.json")
+        json.dump(full, open(f, "w"))
+        server.write_scanmeta(d, {"source": "folder", "mode": mode})
+        s = server.sbom_summary(run)
+        got = [s.get("maliciousCount", 0), s["conflictCounts"]["incompatible"]]
+        q = '[sp_every_package] as $p | [[$p[] | select(any(.properties[]?; .name == "bomlens:malicious"))] | length, [$p[] | select(any(.properties[]?; .name == "bomlens:licenseConflict" and .value == "incompatible"))] | length]'
+        out = subprocess.run(["jq", "-c", jq + "\n" + q, f], env=dict(os.environ, MODE=mode), capture_output=True, text=True).stdout
+        if json.loads(out) != got:
+            bad.append((name, mode, out.strip(), got))
+assert not bad, bad
+PY
+then
+    pass "the server and the jq walk count the same packages in every mode (artifact holding a repeat, dropped duplicate with files, layer root, model root, project)"
+else
+    fail "server and jq package totals differ"
+fi
 echo "== AI usage listed apart from components (sbom_summary) =="
 # The fixture is the SBOM build-prep.sh's AI usage pass makes from the recorded
 # cdxgen output for tests/fixtures/ai-usage (see tests/test-ai-usage.sh): two

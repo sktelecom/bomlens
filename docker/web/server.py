@@ -3350,6 +3350,55 @@ def _every_component(comps, key="components"):
     return out
 
 
+def _flat_parts(comps, in_part=False):
+    """A component list with each source project and module replaced by what it
+    holds, at any depth; layer roots and scan targets keep their place
+    (sp_flat with layers off in docker/lib/source-project.jq)."""
+    out = []
+    for c in _dicts(comps):
+        if _is_part(c, in_part, False):
+            out.extend(_flat_parts(c.get("components"), _is_module_parent(c, in_part)))
+        elif isinstance(c.get("components"), list):
+            out.append(dict(c, components=_flat_parts(c.get("components"), False)))
+        else:
+            out.append(c)
+    return out
+
+
+def _every_package(data):
+    """Every package of a document at any depth, once by bom-ref: the set the
+    license-conflict and malicious totals count (sp_every_package in
+    docker/lib/source-project.jq, which the risk report and --fail-on read).
+    A source project or module is replaced by what it holds; a merge's layer
+    root stays, with its verdicts. The scanned artifact and an AI usage item
+    are left out, what the artifact holds is counted, and a file a component
+    delivers is kept. The document's own component, when it is listed as a row
+    (_is_root_row), comes first with what it holds; a top-level component under
+    one of their bom-refs is left out, what it holds is still read."""
+    data = _as_dict(data)
+    root = _as_dict(_as_dict(data.get("metadata")).get("component"))
+    ro = [root] if _is_root_row(root) else []
+    taken = set()
+    stack = list(ro)
+    while stack:
+        c = stack.pop()
+        if isinstance(c.get("bom-ref"), str):
+            taken.add(c["bom-ref"])
+        stack.extend(_dicts(c.get("components")))
+
+    def lift(comps):
+        out = []
+        for c in _dicts(comps):
+            if isinstance(c.get("bom-ref"), str) and c["bom-ref"] in taken:
+                out.extend(lift(c.get("components")))
+            else:
+                out.append(c)
+        return out
+
+    top = ro + lift(_flat_parts(data.get("components")))
+    return [c for c in _every_component(top) if not (_is_scan_target(c) or _is_ai_usage(c))]
+
+
 def _listed_below(c):
     """The components nested in c that are listed on their own
     (_is_nested_listed), in document order: its direct ones, and the ones
@@ -4419,7 +4468,7 @@ def sbom_summary(run_id, max_rows=MAX_COMPONENT_ROWS):
         conflict_counts = {"incompatible": 0, "conditional": 0, "unknown": 0, "compatible": 0}
         # Nested components count too, as normalize-sbom.sh stamps them and
         # evaluate-gate.sh counts them, once by bom-ref (_every_component).
-        for c in _every_component(comps):
+        for c in _every_package(data):
             v = next(
                 (
                     p.get("value")
@@ -4437,7 +4486,7 @@ def sbom_summary(run_id, max_rows=MAX_COMPONENT_ROWS):
     # the snapshot may simply not have been bundled.
     # Nested components count too, as evaluate-gate.sh counts them, once by
     # bom-ref (_every_component).
-    malicious_count = sum(1 for c in _every_component(comps) if _is_malicious(c))
+    malicious_count = sum(1 for c in _every_package(data) if _is_malicious(c))
     if malicious_count:
         summary["maliciousCount"] = malicious_count
     if assessed_models:
