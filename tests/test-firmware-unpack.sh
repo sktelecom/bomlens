@@ -1434,7 +1434,8 @@ roots_body="$(lift_fn fw_tree_paths)
 $(lift_fn docker_data_dirs)
 $(lift_fn package_db_roots)
 $(lift_fn language_package_roots)
-$(lift_fn extra_scan_roots)"
+$(lift_fn extra_scan_roots)
+$(lift_fn extra_root_excludes)"
 if ! printf '%s' "$roots_body" | grep -q 'extra_scan_roots()'; then
     fail "could not lift the extra-root search out of scan-firmware.sh" "was it renamed?"
 else
@@ -1552,6 +1553,64 @@ else
     else
         fail "a nested tree was offered on top of the tree containing it" \
              "$(extra_scan_roots)"
+    fi
+    rm -rf "$TREE"
+
+    # An extra root that holds the rootfs (the unpacked folder itself) is kept,
+    # with the rootfs subtree named to be left out; a root inside the rootfs is
+    # dropped; a sibling has nothing to leave out.
+    TREE="$(mktemp -d)"
+    mkdir -p "$TREE/u/fs/etc" "$TREE/u/fs/var/lib/dpkg" "$TREE/u/side/var/lib/dpkg" \
+             "$TREE/u/var/lib/dpkg" "$TREE/u/fs/opt/inner/var/lib/dpkg"
+    : > "$TREE/u/fs/var/lib/dpkg/status"
+    : > "$TREE/u/side/var/lib/dpkg/status"
+    : > "$TREE/u/var/lib/dpkg/status"
+    : > "$TREE/u/fs/opt/inner/var/lib/dpkg/status"
+    ln -s "$TREE/u/fs/opt/inner" "$TREE/u/link_inner"
+    # shellcheck disable=SC2034
+    EXTRACT="$TREE/u"
+    # shellcheck disable=SC2034
+    ROOTFS="$TREE/u/fs"
+    got="$(extra_scan_roots | cut -f1 | sort | tr '\n' ' ')"
+    if [ "$got" = "$TREE/u " ]; then
+        pass "an extra root holding the rootfs is kept (it also covers the sibling inside it) and a root inside the rootfs is dropped"
+    else
+        fail "extra roots around the rootfs are wrong" "got $got"
+    fi
+    if [ "$(extra_root_excludes "$TREE/u")" = "fs" ] \
+       && [ -z "$(extra_root_excludes "$TREE/u/side")" ]; then
+        pass "only the root holding the rootfs has a subtree to leave out"
+    else
+        fail "the subtree to leave out is wrong" \
+             "holder=$(extra_root_excludes "$TREE/u") sibling=$(extra_root_excludes "$TREE/u/side")"
+    fi
+    # Offered alone: the sibling case is unchanged.
+    rm -rf "$TREE/u/var"
+    rm -f "$TREE/u/link_inner"
+    got="$(extra_scan_roots | cut -f1)"
+    [ "$got" = "$TREE/u/side" ] \
+        && pass "a sibling extra root is offered as before" \
+        || fail "the sibling extra root changed" "got $got"
+
+    # With the real catalogue tool: the rootfs packages appear once, and the
+    # package outside the rootfs is still found.
+    if command -v syft >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
+        mkpkg() { printf 'Package: %s\nStatus: install ok installed\nVersion: 1\nArchitecture: all\nMaintainer: a\n\n' "$1" > "$2"; }
+        mkpkg inrootfs "$TREE/u/fs/var/lib/dpkg/status"
+        mkdir -p "$TREE/u/var/lib/dpkg"
+        mkpkg outside "$TREE/u/var/lib/dpkg/status"
+        ex_args=()
+        while IFS= read -r sub; do ex_args+=(--exclude "./$sub" --exclude "./$sub/**"); done \
+            < <(extra_root_excludes "$TREE/u")
+        names="$(syft "dir:$TREE/u" "${ex_args[@]}" -o cyclonedx-json 2>/dev/null \
+            | jq -r '[.components[]? | select(.type == "library") | .name] | sort | join(" ")')"
+        if [ "$names" = "outside" ]; then
+            pass "the extra root holding the rootfs adds only what lies outside the rootfs"
+        else
+            fail "the holding root still catalogs the rootfs files" "got '$names'"
+        fi
+    else
+        echo "  skip: syft or jq not installed; the real-catalogue case was not run"
     fi
     rm -rf "$TREE"
 fi

@@ -634,6 +634,7 @@ extra_scan_roots() {
         package_db_roots
         language_package_roots
     } | while IFS="$(printf '\t')" read -r root kind; do
+        local rreal r
         [ -n "$root" ] || continue
         # Data that lives *inside* the rootfs is the rootfs scan's: syft's
         # package catalogers match their evidence files at any depth. A
@@ -645,6 +646,18 @@ extra_scan_roots() {
         if [ -n "${ROOTFS_TWIN:-}" ]; then
             case "$root/" in "$ROOTFS_TWIN"/*) continue ;; esac
         fi
+        # The same by real path, so a link into the rootfs does not get through.
+        # A root that holds the rootfs is kept: what it has outside the rootfs
+        # is read, and the rootfs subtree is left out of that read (see
+        # extra_root_excludes).
+        rreal="$(realpath -e "$root" 2>/dev/null)" || rreal=""
+        if [ -n "$rreal" ]; then
+            for r in "$ROOTFS" "${ROOTFS_TWIN:-}"; do
+                [ -n "$r" ] || continue
+                r="$(realpath -e "$r" 2>/dev/null)" || continue
+                case "$rreal/" in "$r"/*) continue 2 ;; esac
+            done
+        fi
         printf '%s\t%s\n' "$root" "$kind"
     done \
       | sort -u \
@@ -655,6 +668,19 @@ extra_scan_roots() {
           # every Debian layer carries its own package database.
           { for (i = 1; i <= n; i++) if (index($1 "/", kept[i] "/") == 1) next
             kept[++n] = $1; print }'
+}
+
+# extra_root_excludes <root> — the root filesystems that lie inside <root>, as
+# paths relative to it, one per line. An extra root that holds the rootfs (the
+# unpacked folder itself, say) would catalog its files a second time.
+extra_root_excludes() {
+    local root r rr
+    root="$(realpath -e "$1" 2>/dev/null)" || return 0
+    for r in "$ROOTFS" "${ROOTFS_TWIN:-}"; do
+        [ -n "$r" ] || continue
+        rr="$(realpath -e "$r" 2>/dev/null)" || continue
+        case "$rr" in "$root"/?*) printf '%s\n' "${rr#"$root"/}" ;; esac
+    done
 }
 
 # ②.2 (continued): every root filesystem in the extraction, before any pass
@@ -748,9 +774,13 @@ firmware_image_tag() {
     esac
 }
 
+# catalog_packages <dir> <out> <label> [<subtree>...] — each <subtree> is a path
+# relative to <dir>, left out of the scan (it is read on its own).
 catalog_packages() {
-    local dir="$1" out="$2" label="$3" err attempt tries=2 rc=0 emulated="" memlimit=""
-    local -a run=(env)
+    local dir="$1" out="$2" label="$3" err attempt tries=2 rc=0 emulated="" memlimit="" sub
+    local -a run=(env) skip=()
+    shift 3
+    for sub in "$@"; do skip+=(--exclude "./${sub}" --exclude "./${sub}/**"); done
     if declare -F emulated_host_arch >/dev/null; then
         emulated="$(emulated_host_arch 2>/dev/null)" || emulated=""
     fi
@@ -773,7 +803,7 @@ catalog_packages() {
         # The syft-json copy beside it keeps each package's file list, which the
         # CycloneDX output drops; owned_files reads it (see ③.9).
         rm -f "$out.syft.json"
-        "${run[@]}" syft "dir:$dir" -o "cyclonedx-json@$CDX_SPEC_VERSION" \
+        "${run[@]}" syft "dir:$dir" ${skip[@]+"${skip[@]}"} -o "cyclonedx-json@$CDX_SPEC_VERSION" \
             -o "syft-json=$out.syft.json" > "$out" 2>"$err" || rc=$?
         if [ "$rc" -eq 0 ]; then
             rm -f "$err"
@@ -861,7 +891,11 @@ if [ "${FW_EXTRA_ROOTS:-true}" != "false" ]; then
         echo "[firmware] syft: cataloging $extra_what beside the rootfs:" \
              "$(fw_root_name "$extra_root")"
         printf '%s' "${extra_root#"$EXTRACT"/}" > "$WORK/extra/$extra_scanned.root"
-        if ! catalog_packages "$extra_root" "$WORK/extra/$extra_scanned.cdx.json" firmware-extra-roots; then
+        extra_skip=()
+        while IFS= read -r _sub; do
+            [ -n "$_sub" ] && extra_skip+=("$_sub")
+        done < <(extra_root_excludes "$extra_root")
+        if ! catalog_packages "$extra_root" "$WORK/extra/$extra_scanned.cdx.json" firmware-extra-roots ${extra_skip[@]+"${extra_skip[@]}"}; then
             echo "[firmware] WARN: syft failed on $(fw_root_name "$extra_root");" \
                  "its contents are not in the SBOM." >&2
         fi
