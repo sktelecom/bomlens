@@ -1216,6 +1216,100 @@ ep_run EP_MOUNTINFO="$EPD/mountinfo.shared" EP_BASES="$EPD/start $EPD/out" EP_SC
 { grep -qx "rc=1 reason=cdxgen-unavailable" "$EPD/res" && [ "$(ep_runs)" -eq 0 ]; } \
     && pass "UI: a line break in a host path skips the build step instead of mounting the folder whole" \
     || fail "UI: line break in a host path" "$(cat "$EPD/res" "$EPD/stdout")"
+echo "== leftover cleanup: done before a web UI scan starts, not looked at again =="
+# The web server deals with what an earlier, interrupted scan of the folder
+# left before the scan starts (run-scan with BOMLENS_GUARD_PREPARE_ONLY=1,
+# prepare_guard_only) and says how it ended in BOMLENS_GUARD_PREPARED:
+# setup_guard_state then does not look again. done writes this run's record,
+# left writes none; without it the scan looks itself, as before.
+GL_HOST="/h/gl-src"
+GL_KEY="$(printf '%s' "$GL_HOST" | sha256sum | awk '{print $1}')"
+gl_record() {  # gl_record: a record an interrupted scan left, its container gone
+    rm -rf "${EPD:?}/state/$GL_KEY"; mkdir -p "$EPD/state/$GL_KEY/snap"
+    echo old-sib > "$EPD/state/$GL_KEY/owner"; echo "$GL_HOST" > "$EPD/state/$GL_KEY/path"
+    echo img:old > "$EPD/state/$GL_KEY/image"
+}
+gl_run() {  # gl_run setup|prepare [VAR=value...]: results in $EPD/gl.out and $EPD/log
+    local call="$1"; shift
+    rm -f "$EPD/log" "$EPD/names" "$EPD/cids"
+    ( cd "$EPD/out" || exit 1
+      set +u
+      export PROJECT_NAME=p PROJECT_VERSION=1 SOURCE_ROOT_HOST="$GL_HOST"
+      unset BOMLENS_GUARD_PREPARED
+      for kv in "$@"; do export "${kv?}"; done
+      export EP_DIR="$EPD" PATH="$EPD/bin:$PATH" LIBDIR="$ROOT_DIR/docker/lib" EP_MOUNTINFO="$EPD/mountinfo.shared"
+      # shellcheck source=../docker/lib/source-detect.sh
+      . "$ROOT_DIR/docker/lib/source-detect.sh"
+      # shellcheck disable=SC1091
+      . "$EPD/fn.sh"
+      self_container_id() { echo self; }
+      guard_state_source() { echo "$EPD/state"; }
+      GUARD_STATE_DIR="$EPD/state"; mkdir -p "$GUARD_STATE_DIR"
+      if [ "$call" = setup ]; then
+          setup_guard_state self "prep" "$EPD/src" new-sib img:new "$EPD/state"
+          echo "guard_id=$GUARD_ID"
+      else
+          prepare_guard_only "$EPD/src"
+      fi
+    ) > "$EPD/gl.out" 2>&1
+}
+gl_restores() { cat "$EPD/log" 2>/dev/null | grep -c '^docker run .*BOMLENS_GUARD_RESTORE_ONLY=1'; }
+gl_owner() { cat "$EPD/state/$GL_KEY/owner" 2>/dev/null; }
+
+gl_record; gl_run setup
+{ [ "$(gl_restores)" -eq 1 ] && [ "$(gl_owner)" = new-sib ] && grep -qx "guard_id=$GL_KEY" "$EPD/gl.out"; } \
+    && pass "guard: without BOMLENS_GUARD_PREPARED the scan puts the leftovers back itself, then writes its record" \
+    || fail "guard: the scan's own cleanup" "$(cat "$EPD/gl.out" "$EPD/log" 2>/dev/null)"
+gl_record; gl_run setup BOMLENS_GUARD_PREPARED=done
+{ [ "$(gl_restores)" = 0 ] && [ "$(gl_owner)" = new-sib ] && grep -qx "guard_id=$GL_KEY" "$EPD/gl.out" \
+    && ! grep -q "cleaning up" "$EPD/gl.out"; } \
+    && pass "guard: BOMLENS_GUARD_PREPARED=done starts no cleanup container and writes the record" \
+    || fail "guard: prepared done" "$(cat "$EPD/gl.out" "$EPD/log" 2>/dev/null)"
+gl_record; gl_run setup BOMLENS_GUARD_PREPARED=left
+{ [ "$(gl_restores)" = 0 ] && [ "$(gl_owner)" = old-sib ] && grep -qx "guard_id=" "$EPD/gl.out"; } \
+    && pass "guard: BOMLENS_GUARD_PREPARED=left starts no cleanup container and keeps the earlier record" \
+    || fail "guard: prepared left" "$(cat "$EPD/gl.out" "$EPD/log" 2>/dev/null)"
+gl_record; gl_run setup BOMLENS_GUARD_PREPARED=bogus
+{ [ "$(gl_restores)" -eq 1 ] && [ "$(gl_owner)" = new-sib ]; } \
+    && pass "guard: any other BOMLENS_GUARD_PREPARED value is ignored (the scan looks itself)" \
+    || fail "guard: prepared bogus" "$(cat "$EPD/gl.out" "$EPD/log" 2>/dev/null)"
+
+gl_record; gl_run prepare
+{ [ "$(gl_restores)" -eq 1 ] && [ "$(gl_owner)" = old-sib ] \
+    && grep -qx "\[INFO\] cleaning up build artifacts a previous, interrupted scan of this folder left behind..." "$EPD/gl.out" \
+    && [ "$(tail -n 1 "$EPD/gl.out")" = "BOMLENS-GUARD-PREPARED done" ] \
+    && grep -q "BOMLENS_GUARD_ID=$GL_KEY" "$EPD/log"; } \
+    && pass "guard: prepare-only puts the leftovers back with the same cleanup container, writes no record, answers done" \
+    || fail "guard: prepare-only restore" "$(cat "$EPD/gl.out" "$EPD/log" 2>/dev/null)"
+rm -rf "${EPD:?}/state/$GL_KEY"; gl_run prepare
+{ [ "$(gl_restores)" = 0 ] && [ "$(cat "$EPD/gl.out")" = "BOMLENS-GUARD-PREPARED done" ]; } \
+    && pass "guard: prepare-only with no record answers done and starts nothing" \
+    || fail "guard: prepare-only no record" "$(cat "$EPD/gl.out" "$EPD/log" 2>/dev/null)"
+mkdir -p "$EPD/elsewhere"; ln -s "$EPD/elsewhere" "$EPD/state/$GL_KEY"; gl_run prepare
+{ [ "$(gl_restores)" = 0 ] && grep -q "^\[WARN\] found a leftover-cleanup record for this folder that this tool did not write" "$EPD/gl.out" \
+    && [ "$(tail -n 1 "$EPD/gl.out")" = "BOMLENS-GUARD-PREPARED left" ]; } \
+    && pass "guard: prepare-only leaves a record it did not write, says why, answers left" \
+    || fail "guard: prepare-only linked record" "$(cat "$EPD/gl.out" "$EPD/log" 2>/dev/null)"
+rm -f "$EPD/state/$GL_KEY"
+gl_record; gl_run prepare SOURCE_ROOT_HOST=
+{ [ "$(gl_restores)" = 0 ] && [ ! -s "$EPD/gl.out" ]; } \
+    && pass "guard: prepare-only with no host path prints no answer (the scan looks itself)" \
+    || fail "guard: prepare-only no host path" "$(cat "$EPD/gl.out" "$EPD/log" 2>/dev/null)"
+
+# The whole script in that mode touches neither the results folder nor the
+# run's manifest, and stops before the scan.
+mkdir -p "$EPD/hout" "$EPD/gl-cwd"
+echo keep > "$EPD/hout/p_1_bom.json"; echo keep > "$EPD/hout/bomlens-result.json"
+( cd "$EPD/gl-cwd" && env PATH="$EPD/bin:$PATH" EP_DIR="$EPD" MODE=SOURCE PROJECT_NAME=p PROJECT_VERSION=1 \
+    SOURCE_ROOT="$EPD/src" SOURCE_ROOT_HOST="$GL_HOST" BOMLENS_GUARD_PREPARE_ONLY=1 \
+    HOST_OUTPUT_DIR="$EPD/hout" BOMLENS_ARTIFACT_CLEANUP=1 BOMLENS_EVENTS=file \
+    BOMLENS_LIBDIR="$ROOT_DIR/docker/lib" bash "$ROOT_DIR/docker/entrypoint.sh" ) > "$EPD/gl-ep.out" 2>&1
+_gl_rc=$?
+{ [ "$_gl_rc" = 0 ] && [ "$(cat "$EPD/hout/p_1_bom.json")" = keep ] && [ "$(cat "$EPD/hout/bomlens-result.json")" = keep ] \
+    && [ -z "$(ls -A "$EPD/gl-cwd")" ] && [ ! -e "$EPD/hout/bomlens-events.jsonl" ] \
+    && [ ! -s "$EPD/gl-ep.out" ]; } \
+    && pass "guard: the prepare-only run prints nothing of the scan and leaves the results folder and manifest alone" \
+    || fail "guard: prepare-only run side effects" "rc=$_gl_rc $(cat "$EPD/gl-ep.out"; ls -A "$EPD/gl-cwd" "$EPD/hout")"
 rm -rf "$EPD"
 
 echo "== --model routes a Figshare item to the dataset path =="

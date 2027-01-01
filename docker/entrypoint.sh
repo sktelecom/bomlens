@@ -78,6 +78,16 @@ if [ "${TRIVY_CACHE_DIR:-}" = "/trivy-cache" ] && [ -z "${TRIVY_CACHE_BACKEND:-}
     export TRIVY_CACHE_BACKEND=memory
 fi
 
+# BOMLENS_GUARD_PREPARE_ONLY=1 (the web server, before a SOURCE scan): only
+# finish what an earlier, interrupted scan of the folder left, then stop
+# (prepare_guard_only). Nothing here touches the results folder or the run's
+# records, and no tool needs the extra CA, so the settings that lead there are
+# dropped first.
+if [ "${BOMLENS_GUARD_PREPARE_ONLY:-}" = 1 ]; then
+    unset HOST_OUTPUT_DIR BOMLENS_RUN_INPUT BOMLENS_ARTIFACT_CLEANUP BOMLENS_EVENTS \
+        COMPONENT_VERSIONS_FILE BOMLENS_EXTRA_CA_CERTS
+fi
+
 # An extra CA bundle (BOMLENS_EXTRA_CA_CERTS, for a proxy that inspects TLS):
 # trusted by every tool started from here on, the web server included.
 # shellcheck source=docker/lib/extra-ca.sh
@@ -105,7 +115,7 @@ fi
 . "$LIBDIR/engine-result.sh"
 # shellcheck source=docker/lib/match-decisions.sh
 . "$LIBDIR/match-decisions.sh"
-er_init
+[ "${BOMLENS_GUARD_PREPARE_ONLY:-}" = 1 ] || er_init
 # Run-scoped files of a Yocto build scan (set further down), removed on every
 # way out, a refused declaration included.
 YOCTO_FILES_LIST=""
@@ -797,32 +807,58 @@ EOF_SCAN_BINDS
     fi
     printf '%s' "$out"
 }
+# setup_guard_state SELF PREP SRC NEXT_OWNER NEXT_IMAGE STATE_SOURCE: finish
+# what an earlier, interrupted scan of this folder left (restore_guard_leftovers)
+# and write this run's record. The web server does the first part itself
+# before the scan starts, with this script in BOMLENS_GUARD_PREPARE_ONLY mode
+# (prepare_guard_only), and says how it ended in BOMLENS_GUARD_PREPARED: done
+# (nothing left, or put back) writes the record without looking again; left
+# (the leftovers stay, for the reason already printed) writes none.
 setup_guard_state() {
-    local self="$1" prep="$2" src="$3" next_owner="$4" next_image="$5" state_src="${6:-}"
+    local next_owner="$4" next_image="$5" state_src="${6:-}"
     [ -n "${SOURCE_ROOT_HOST:-}" ] || return 0
     [ -d "$GUARD_STATE_DIR" ] || return 0
     [ -n "$state_src" ] || return 0
-    local key owner_file owner ps_out ps_rc recorded_path recorded_image cleanup_image self_image
+    local key
     key=$(printf '%s' "$SOURCE_ROOT_HOST" | guard_hash) || return 0
     [ -n "$key" ] || return 0
+    case "${BOMLENS_GUARD_PREPARED:-}" in
+        done) ;;
+        left) return 0 ;;
+        *) restore_guard_leftovers "$1" "$2" "$3" "$state_src" "$key" || return 0 ;;
+    esac
+    mkdir -p "$GUARD_STATE_DIR/$key/snap" 2>/dev/null || return 0
+    printf '%s\n' "$next_owner" > "$GUARD_STATE_DIR/$key/owner" 2>/dev/null || return 0
+    printf '%s\n' "$SOURCE_ROOT_HOST" > "$GUARD_STATE_DIR/$key/path" 2>/dev/null || return 0
+    printf '%s\n' "$next_image" > "$GUARD_STATE_DIR/$key/image" 2>/dev/null || return 0
+    GUARD_ID="$key"
+}
+
+# restore_guard_leftovers SELF PREP SRC STATE_SOURCE KEY: when the record KEY
+# names an earlier scan of this folder, wait for its container if it still
+# runs, then put back what it left with a cleanup container. Returns 1 when
+# the leftovers stay (the reason is printed): this run then writes no record.
+restore_guard_leftovers() {
+    local self="$1" prep="$2" src="$3" state_src="$4" key="$5"
+    local owner_file owner ps_out ps_rc recorded_path recorded_image cleanup_image self_image
     owner_file="$GUARD_STATE_DIR/$key/owner"
     if [ -L "$GUARD_STATE_DIR/$key" ] || [ -L "$owner_file" ] || [ -L "$GUARD_STATE_DIR/$key/path" ] \
        || [ -L "$GUARD_STATE_DIR/$key/image" ] || [ -L "$GUARD_STATE_DIR/$key/snap" ]; then
         echo "[WARN] found a leftover-cleanup record for this folder that this tool did not write; leaving it in place." >&2
-        return 0
+        return 1
     fi
     if [ -f "$owner_file" ]; then
         owner=$(cat "$owner_file" 2>/dev/null)
         recorded_path=$(cat "$GUARD_STATE_DIR/$key/path" 2>/dev/null)
         if [ -z "$owner" ] || [ "$recorded_path" != "$SOURCE_ROOT_HOST" ] || ! command -v docker >/dev/null 2>&1; then
             echo "[WARN] found a leftover-cleanup record for this folder that does not match it (or cannot be confirmed); leaving it in place." >&2
-            return 0
+            return 1
         fi
         ps_out=$(docker ps --filter "name=^${owner}\$" --format '{{.Names}}' 2>/dev/null)
         ps_rc=$?
         if [ "$ps_rc" -ne 0 ]; then
             echo "[WARN] could not confirm whether a previous scan of this folder ($owner) is still running; leaving its leftovers in place this time." >&2
-            return 0
+            return 1
         fi
         if [ -n "$ps_out" ]; then
             # This scan holds the folder's lock (take_source_lock), so no other
@@ -835,7 +871,7 @@ setup_guard_state() {
                 sleep 2
                 ps_out=$(docker ps --filter "name=^${owner}\$" --format '{{.Names}}' 2>/dev/null) || {
                     echo "[WARN] could not confirm whether the earlier scan container ($owner) is still running; leaving its leftovers in place this time. Scan again once it has ended (docker ps)." >&2
-                    return 0
+                    return 1
                 }
             done
             # It finished on its own and removed its record: nothing to clean up.
@@ -854,14 +890,14 @@ setup_guard_state() {
             fi
             if [ -z "$cleanup_image" ]; then
                 echo "[WARN] no locally available image to clean up a previous interrupted scan's leftovers with; leaving them in place." >&2
-                return 0
+                return 1
             fi
             echo "[INFO] cleaning up build artifacts a previous, interrupted scan of this folder left behind..."
             local cleanup_name="bomlens-guard-$$-${RANDOM}${RANDOM}" cleanup_dir="" cleanup_prep_file=""
             local cleanup_mounts=() cleanup_scan=""
             if ! cleanup_scan=$(sibling_scan_mounts "$self" "$src"); then
                 echo "[WARN] could not limit the cleanup container to the scanned folder; leaving a previous interrupted scan's leftovers in place." >&2
-                return 0
+                return 1
             fi
             mkdir -p "$GUARD_STATE_DIR/$key/snap" 2>/dev/null \
                 && cleanup_dir=$(make_run_dir "$cleanup_name") \
@@ -882,11 +918,31 @@ setup_guard_state() {
             fi
         fi
     fi
-    mkdir -p "$GUARD_STATE_DIR/$key/snap" 2>/dev/null || return 0
-    printf '%s\n' "$next_owner" > "$GUARD_STATE_DIR/$key/owner" 2>/dev/null || return 0
-    printf '%s\n' "$SOURCE_ROOT_HOST" > "$GUARD_STATE_DIR/$key/path" 2>/dev/null || return 0
-    printf '%s\n' "$next_image" > "$GUARD_STATE_DIR/$key/image" 2>/dev/null || return 0
-    GUARD_ID="$key"
+    return 0
+}
+
+# prepare_guard_only SRC: the BOMLENS_GUARD_PREPARE_ONLY run. Finishes what an
+# earlier scan of the folder left (restore_guard_leftovers) and prints
+# "BOMLENS-GUARD-PREPARED done" (nothing left, or put back) or "... left" (the
+# leftovers stay, for the reason printed before it). Prints no such line when
+# it cannot look (no record to find, no docker command, no container id, no
+# guard-state mount): the scan then looks itself, as it did before.
+prepare_guard_only() {
+    local src="$1" self state_src key prep
+    [ -n "${SOURCE_ROOT_HOST:-}" ] && [ -d "$GUARD_STATE_DIR" ] && [ -d "$src" ] || return 0
+    command -v docker >/dev/null 2>&1 || return 0
+    self=$(self_container_id)
+    [ -n "$self" ] || return 0
+    state_src=$(guard_state_source "$self") || return 0
+    [ -n "$state_src" ] || return 0
+    key=$(printf '%s' "$SOURCE_ROOT_HOST" | guard_hash) || return 0
+    [ -n "$key" ] || return 0
+    prep=$(cat "$LIBDIR/build-prep.sh") || return 0
+    if restore_guard_leftovers "$self" "$prep" "$src" "$state_src" "$key"; then
+        echo "BOMLENS-GUARD-PREPARED done"
+    else
+        echo "BOMLENS-GUARD-PREPARED left"
+    fi
 }
 
 # drop_unused_guard_state OWNER: after the cdxgen sibling has exited, remove
@@ -1520,6 +1576,13 @@ case "$SCAN_MODE" in
     AIBOM|MODELFILE|DATASET|AIDECLARE) AI_MODEL_SCAN=true ;;
     *) AI_MODEL_SCAN=false ;;
 esac
+
+# The web server's BOMLENS_GUARD_PREPARE_ONLY run (prepare_guard_only) stops
+# here, before the scan prints or writes anything.
+if [ "${BOMLENS_GUARD_PREPARE_ONLY:-}" = 1 ]; then
+    [ "$SCAN_MODE" != SOURCE ] || prepare_guard_only "${SOURCE_ROOT:-/src}"
+    exit 0
+fi
 
 echo "=========================================="
 echo " BomLens (post-process)"

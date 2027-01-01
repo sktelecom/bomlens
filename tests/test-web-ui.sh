@@ -10139,6 +10139,155 @@ fi
 kill "$LK_PID" 2>/dev/null
 trap 'cleanup2; cleanup' EXIT
 
+# Every SOURCE scan that can start a build container holds its folder's lock
+# from the server (an extracted upload too), and the leftovers of an earlier,
+# interrupted scan of the folder are dealt with before the scan starts: the
+# server runs the scanner in BOMLENS_GUARD_PREPARE_ONLY mode when the folder
+# has a record, shows its lines as the scan's own, and hands the answer on in
+# BOMLENS_GUARD_PREPARED (prepare_guard_state). Values of the two settings
+# in the server's own environment never reach a scan.
+echo "== leftover cleanup: done by the server before a SOURCE scan, under the server's lock =="
+GP="$WORK/gp"; mkdir -p "$GP/state" "$GP/out" "$GP/log"
+cat > "$WORK/bin/gp-run-scan" <<'GPSTUB'
+#!/bin/bash
+v="$PROJECT_VERSION"; d="$GP_DIR/log/$v"
+lockpid="$(cat "$GP_DIR/state/${BOMLENS_SOURCE_LOCK_HELD:-none}.lock/pid" 2>/dev/null)"
+if [ "${BOMLENS_GUARD_PREPARE_ONLY:-}" = 1 ]; then
+    { echo "HOST=${SOURCE_ROOT_HOST:-}"; echo "HELD=${BOMLENS_SOURCE_LOCK_HELD:-}"
+      echo "LOCK_PID=$lockpid"; echo "PREPARED=${BOMLENS_GUARD_PREPARED:-}"; } > "$d.prep"
+    case "$v" in
+        done) echo "[INFO] cleaning up build artifacts a previous, interrupted scan of this folder left behind..."
+              echo "BOMLENS-GUARD-PREPARED done" ;;
+        left) echo "[WARN] found a leftover-cleanup record for this folder that this tool did not write; leaving it in place." >&2
+              echo "BOMLENS-GUARD-PREPARED left" ;;
+        bogus) echo "BOMLENS-GUARD-PREPARED maybe" ;;
+        hang) : > "$GP_DIR/hanging"; exec -a gp-prep-hang-sleep sleep 60 ;;
+    esac
+    exit 0
+fi
+{ echo "PREPARED=${BOMLENS_GUARD_PREPARED:-}"; echo "HELD=${BOMLENS_SOURCE_LOCK_HELD:-}"
+  echo "LOCK_PID=$lockpid"; echo "ONLY=${BOMLENS_GUARD_PREPARE_ONLY:-}"; } > "$d.scan"
+echo "[INFO] the scan runs"
+printf '{"bomFormat":"CycloneDX","specVersion":"1.6","version":1,"components":[]}' > "${PROJECT_NAME}_${PROJECT_VERSION}_bom.json"
+GPSTUB
+chmod +x "$WORK/bin/gp-run-scan"
+python3 -c 'import sys,zipfile; z=zipfile.ZipFile(sys.argv[1],"w"); z.writestr("package.json","{}"); z.writestr("index.js",""); z.close()' "$GP/src.zip"
+GP_PORT=$((PORT + 27)); GP_BASE="http://127.0.0.1:${GP_PORT}"
+SBOM_OUTPUT_DIR="$GP/out" UI_PORT="$GP_PORT" SBOM_UI_HOST_DIR="/host/gp" \
+    BOMLENS_STATE_DIR="$GP/state" HOSTNAME=0123456789ac \
+    SBOM_RUN_SCAN="$WORK/bin/gp-run-scan" SBOM_DOCKER_SOCK="$WORK/no-such.sock" \
+    BOMLENS_REATTACH_GRACE=1 BOMLENS_CANCEL_GRACE=2 \
+    BOMLENS_GUARD_PREPARED=left BOMLENS_GUARD_PREPARE_ONLY=1 \
+    GP_DIR="$GP" python3 "$SERVER" > "$WORK/server-gp.log" 2>&1 &
+GP_PID=$!
+disown "$GP_PID" 2>/dev/null || true
+gp_ready=0
+for _ in $(seq 1 30); do curl -fsS "$GP_BASE/capabilities" >/dev/null 2>&1 && { gp_ready=1; break; }; sleep 0.3; done
+gp_scan() {  # gp_scan <version> <record: yes|no> <max seconds>
+    local token
+    token="$(curl -fsS -F "kind=zip" -F "file=@$GP/src.zip" "$GP_BASE/upload?kind=zip" \
+        | python3 -c "import sys,json;print(json.load(sys.stdin).get('token',''))")"
+    echo "$token" > "$GP/$1.token"
+    if [ "$2" = yes ]; then
+        local key
+        key="$(printf '%s' "/host/gp/.uploads/$token/extracted" | sha256sum | awk '{print $1}')"
+        mkdir -p "$GP/state/$key/snap"; echo old-sib > "$GP/state/$key/owner"
+    fi
+    curl -sN --max-time "$3" "$GP_BASE/scan-stream?project=gp&version=$1&source=zip-upload&token=$token" > "$GP/$1.sse"
+}
+if [ "$gp_ready" = 1 ]; then
+    gp_scan norec no 30
+    gp_scan "done" yes 30
+    gp_scan left yes 30
+    gp_scan none yes 30
+    gp_scan bogus yes 30
+    gp_scan hang yes 2
+    for _ in $(seq 1 40); do
+        [ -e "$GP/out/.cancelled/gp_hang.json" ] && ! pgrep -f gp-prep-hang-sleep >/dev/null && break
+        sleep 0.5
+    done
+    sleep 1
+fi
+if [ "$gp_ready" = 1 ] && GP_DIR="$GP" GP_PID="$GP_PID" python3 - <<'PY'
+import json, os, re, subprocess
+d = os.environ["GP_DIR"]; pid = os.environ["GP_PID"]
+def kv(name):
+    p = os.path.join(d, "log", name)
+    if not os.path.exists(p):
+        return None
+    return dict(line.split("=", 1) for line in open(p).read().splitlines())
+def logs(v):
+    out = []
+    for block in open(os.path.join(d, v + ".sse")).read().split("\n\n"):
+        if block.startswith("event: log"):
+            out.append(json.loads(block.split("data: ", 1)[1]))
+    return out
+def done_ok(v):
+    s = open(os.path.join(d, v + ".sse")).read()
+    return '"ok": true' in s.split("event: done", 1)[1] if "event: done" in s else False
+for v in ("norec", "done", "left", "none", "bogus"):
+    assert done_ok(v), (v, open(os.path.join(d, v + ".sse")).read()[-800:])
+    sc = kv(v + ".scan")
+    # The server holds the extracted upload's lock for the scan, and neither
+    # setting from its own environment reaches the scan.
+    assert re.fullmatch(r"[0-9a-f]{64}", sc["HELD"]) and sc["LOCK_PID"] == pid, (v, sc)
+    assert sc["ONLY"] == "", (v, sc)
+    assert not any("BOMLENS-GUARD-PREPARED" in ln for ln in logs(v)), (v, logs(v))
+    assert logs(v).count("[INFO] the scan runs") == 1, (v, logs(v))
+# No record: nothing runs before the scan, which is told there is nothing left.
+assert kv("norec.prep") is None and kv("norec.scan")["PREPARED"] == "done"
+# A record: the prepare-only run comes first, under the same lock, with the
+# folder's host path and no answer of its own handed in.
+for v in ("done", "left", "none", "bogus"):
+    pr = kv(v + ".prep")
+    tok = open(os.path.join(d, v + ".token")).read().strip()
+    assert pr == {"HOST": "/host/gp/.uploads/%s/extracted" % tok, "HELD": kv(v + ".scan")["HELD"],
+                  "LOCK_PID": pid, "PREPARED": ""}, (v, pr)
+assert kv("done.scan")["PREPARED"] == "done"
+lg = logs("done")
+i = lg.index("[INFO] cleaning up build artifacts a previous, interrupted scan of this folder left behind...")
+assert i < lg.index("[INFO] the scan runs"), lg
+assert kv("left.scan")["PREPARED"] == "left"
+assert any(ln.startswith("[WARN] found a leftover-cleanup record") for ln in logs("left")), logs("left")
+# No answer, or one it does not know: the scan looks itself.
+assert kv("none.scan")["PREPARED"] == "" and kv("bogus.scan")["PREPARED"] == ""
+# A cancel while it runs: the scan never starts, the run is recorded as
+# cancelled, and no lock, upload folder or process is left.
+assert kv("hang.prep") is not None and kv("hang.scan") is None
+assert os.path.exists(os.path.join(d, "out", ".cancelled", "gp_hang.json"))
+assert subprocess.run(["pgrep", "-f", "gp-prep-hang-sleep"], stdout=subprocess.DEVNULL).returncode != 0
+assert not [n for n in os.listdir(os.path.join(d, "state")) if n.endswith(".lock")], os.listdir(os.path.join(d, "state"))
+assert os.listdir(os.path.join(d, "out", ".uploads")) == [], os.listdir(os.path.join(d, "out", ".uploads"))
+PY
+then
+    pass "SOURCE scan: the server holds an upload's lock, deals with the folder's leftovers first (done, left, no answer, a cancel) and hands the answer on"
+else
+    fail "server-side leftover cleanup (see assertion above)" "$(tail -5 "$WORK/server-gp.log")"
+fi
+kill "$GP_PID" 2>/dev/null
+pkill -f gp-prep-hang-sleep 2>/dev/null
+
+# prepare_guard_state itself: no guard-state folder or no host path runs
+# nothing and sets nothing.
+if python3 - "$ROOT_DIR" "$GP" <<'PY'
+import os, sys
+os.environ["BOMLENS_STATE_DIR"] = os.path.join(sys.argv[2], "no-such-state")
+sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
+import server
+server.RUN_SCAN = "/nonexistent/run-scan"
+env = {"SOURCE_ROOT_HOST": "/h/x"}
+assert server.prepare_guard_state(env, print, lambda: False) is True and server.GUARD_PREPARED_ENV not in env
+os.environ["BOMLENS_STATE_DIR"] = os.path.join(sys.argv[2], "state")
+env = {}
+assert server.prepare_guard_state(env, print, lambda: False) is True and env == {}
+assert server.guard_record_key("/h/x") == __import__("hashlib").sha256(b"/h/x").hexdigest()
+PY
+then
+    pass "prepare_guard_state: no guard-state folder or no host path runs nothing"
+else
+    fail "prepare_guard_state without a guard-state folder or host path"
+fi
+
 # Ids are checked strictly; an unknown one is 404, and nothing reads a path.
 bad_ok=1
 for q in "id=..%2F..%2Fetc" "id=..%2Fout" "id=" "id=a%2Fb" "id=%00x"; do
