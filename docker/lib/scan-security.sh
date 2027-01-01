@@ -285,6 +285,7 @@ fi
 # qualifier, so the main pass reads the SBOM without them, and each distro they
 # name gets a pass of its own below (its packages and an operating-system
 # component for that distro). Snap packages with no known distro are not matched.
+trap 'rm -f "$TRIVY_ERR" "${SHAPE_FREE:-}"; [ "$SBOM_TRIVY" = "$SBOM_MATCH" ] || rm -f "$SBOM_TRIVY"; [ -z "${SNAP_FULL:-}" ] || [ "$SNAP_FULL" = "$SBOM_MATCH" ] || rm -f "$SNAP_FULL"; [ "$SBOM_MATCH" = "$SBOM" ] || rm -f "$SBOM_MATCH"' EXIT
 SNAP_PASS_GROUPS=""; SNAP_FAILED=""; SNAP_UNCHECKED_LIST='[]'; SNAP_FULL=""
 SNAP_SEL='(((.purl // "") | test("^pkg:(rpm|deb|apk)/")) and any((.properties // [])[]?; .name == "bomlens:snap"))'
 if command -v jq >/dev/null 2>&1 && jq -e "any(.components[]?; $SNAP_SEL)" "$SBOM_TRIVY" >/dev/null 2>&1; then
@@ -1143,7 +1144,8 @@ fi
         echo "${UNCHECKED_N} component(s) could not be checked against a vulnerability database:"
         echo "they have no version, or no package purl that Trivy can query and no CPE that was"
         echo "matched, or they come from a package ecosystem no vulnerability data source covers"
-        echo "(pkg:cocoapods). A clean result does not cover them."
+        echo "(pkg:cocoapods), or they are packages in a snap whose base distro is unknown or could"
+        echo "not be matched. A clean result does not cover them."
         if [ -n "${BOMLENS_CPE_INDEX_SKIPPED:-}" ] && echo "$UNCHECKED" | jq -e 'any(.[]; .Reason != "no-version")' >/dev/null 2>&1; then
             echo ""
             echo "$UNCHECKED_NOTE"
@@ -1352,7 +1354,7 @@ HTMLHEAD
     if [ "${UNCHECKED_N:-0}" -gt 0 ]; then
         report_next_id
         echo "<div class=\"box\"><div class=\"box-head\"><h2 id=\"${REPORT_BOX_ID}\">$(sec_s h2_unchecked 'Components that could not be checked')</h2><span class=\"counter\">$(report_num "$UNCHECKED_N")</span>"
-        echo "<p class=\"meta\">$(sec_s unchecked_intro 'They have no version, or no package purl that Trivy can query and no CPE that was matched, or they come from a package ecosystem no vulnerability data source covers (pkg:cocoapods), so no vulnerability database was asked about them. A clean result does not cover them.')</p>"
+        echo "<p class=\"meta\">$(sec_s unchecked_intro 'They have no version, or no package purl that Trivy can query and no CPE that was matched, or they come from a package ecosystem no vulnerability data source covers (pkg:cocoapods), or they are packages in a snap whose base distro is unknown or could not be matched, so no vulnerability database was asked about them. A clean result does not cover them.')</p>"
         if [ -n "${BOMLENS_CPE_INDEX_SKIPPED:-}" ] && echo "$UNCHECKED" | jq -e 'any(.[]; .Reason != "no-version")' >/dev/null 2>&1; then
             # English is UNCHECKED_NOTE as it is, passed as text and never as a
             # printf format; Korean comes from the catalog, with the BomLens

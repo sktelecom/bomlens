@@ -198,7 +198,7 @@ check "a snap package with no known distro is listed as not checked, with its ow
     "$(jq -r '[.UncheckedComponents.Components[] | select(.Reason == "snap-distro") | .Name] | sort | join(",")' "$J" 2>/dev/null)" "barepkg,evilpkg,linkpkg,rh"
 check "it is not a scan failure" "$(jq -r 'has("ScanError")' "$J" 2>/dev/null)" "false"
 check "the report reads as a normal result" "$(grep -c 'did not complete' "$SEC/out_security.md")" "0"
-check "the report names the reason" "$(grep -c 'base distro is unknown' "$SEC/out_security.md")" "4"
+check "the report names the reason" "$(grep -c 'package in a snap whose base distro is unknown' "$SEC/out_security.md")" "4"
 bash "$LIB/evaluate-gate.sh" "$SEC/bom.json" "$SEC/out" vulnerability=critical >/dev/null 2>&1
 check "the gate judges the scan" "$(cut -f1 "$SEC/out_gate.result" 2>/dev/null)" "ok"
 # A snap pass that fails lists its packages as not checked, and nothing else.
