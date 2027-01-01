@@ -23179,6 +23179,13 @@ MODE=SOURCE bash "$LIB/validate-sbom.sh" "$CNT/source.json" "$CNT/srcl" X >/dev/
   && [ "$(jq -c '.licenseCoverage | [.declared, .total, .pct]' "$CNT/srcl_conformance.json")" = "[4,4,100]" ]; } \
     && pass "the licence row and licenseCoverage both read 4/4 with three top-level files in the document" \
     || fail "licence row against licenseCoverage" "$(jq -c '[.licenseCoverage, ([.checks[] | select(.id == "license")][0].detail)]' "$CNT/srcl_conformance.json")"
+# A license of NOASSERTION or NONE is no license in the row, as in licenseCoverage.
+cnt_doc application "[$(cnt_lib n1 | jq -c '.licenses=[{license:{id:"NOASSERTION"}}]'), $(cnt_lib n2 | jq -c '.licenses=[{license:{name:"none"}}]'), $(cnt_lib n3)]" > "$CNT/noassert.json"
+MODE=SOURCE bash "$LIB/validate-sbom.sh" "$CNT/noassert.json" "$CNT/na" X >/dev/null 2>&1
+{ [ "$(jq -r '[.checks[] | select(.id == "license")][0].detail' "$CNT/na_conformance.json")" = "33% (1/3)" ] \
+  && [ "$(jq -c '.licenseCoverage | [.declared, .total, .pct]' "$CNT/na_conformance.json")" = "[1,3,33]" ]; } \
+    && pass "NOASSERTION and none are no license in the license row and in licenseCoverage alike" \
+    || fail "NOASSERTION in the license row" "$(jq -c '[.licenseCoverage, ([.checks[] | select(.id == "license")][0].detail)]' "$CNT/na_conformance.json")"
 # An AI SBOM: the licence coverage the gate cites is the one the licence row shows (components[] without the document root), and softwareComponentCount is the new count.
 MODE=ANALYZE bash "$LIB/validate-sbom.sh" "$FIX/notice-ai-licenses.json" "$CNT/ail" X >/dev/null 2>&1
 MODE=ANALYZE bash "$LIB/evaluate-gate.sh" "$FIX/notice-ai-licenses.json" "$CNT/ail" license-coverage=90 >/dev/null 2>&1

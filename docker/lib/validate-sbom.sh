@@ -721,10 +721,14 @@ cdx_checks() {
     | ((.specVersion // \"\") | tostring) as \$sv
     # The licence row reads the entries that can carry a licence: a file or an
     # operating-system entry does not, and is not counted (as licenseCoverage,
-    # the set the --fail-on license-coverage gate cites, leaves it out).
+    # the set the --fail-on license-coverage gate cites, leaves it out). A
+    # license of NOASSERTION or NONE is not a declaration, as there.
     | ([ \$c[] | select(.type != \"file\" and .type != \"operating-system\") ]) as \$lc
     | (\$lc | length) as \$ltot
-    | ((\$lc | map(select((.licenses // []) | length > 0)) | length)) as \$lic_ok
+    | ((\$lc | map(select([ (.licenses // [])[] | objects
+                            | (.license.id // .license.name // .expression // \"\")
+                            | select(type == \"string\" and . != \"\" and (ascii_upcase != \"NOASSERTION\") and (ascii_upcase != \"NONE\")) ]
+                          | length > 0)) | length)) as \$lic_ok
     | ((\$c | map(select(has_hash or bsi_files_all(has_hash))) | length)) as \$hash_ok
     | (if \$structEdges != null then \$structEdges
        else ([ .dependencies[]? | .dependsOn[]? ] | length) end) as \$dep_edges
