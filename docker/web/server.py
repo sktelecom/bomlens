@@ -6753,10 +6753,33 @@ def unsafe_prepared_entry(root, links_allowed):
                 # A file set to run as its owner or group (tar keeps the bit
                 # when it runs as root) keeps its content, not the bit.
                 if st.st_mode & (stat.S_ISUID | stat.S_ISGID):
+                    # Opened without following a link and changed through
+                    # that descriptor, so the file checked is the file changed.
                     try:
-                        os.chmod(path, stat.S_IMODE(st.st_mode) & ~(stat.S_ISUID | stat.S_ISGID))
+                        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_NONBLOCK", 0))
+                    except PermissionError:
+                        # A file its owner may not read (mode 4000): change it
+                        # by path after checking again that it is this file.
+                        try:
+                            again = os.lstat(path)
+                            if not stat.S_ISREG(again.st_mode) or \
+                                    (again.st_dev, again.st_ino) != (st.st_dev, st.st_ino):
+                                return os.path.relpath(path, root)
+                            os.chmod(path, stat.S_IMODE(again.st_mode) & ~(stat.S_ISUID | stat.S_ISGID))
+                        except OSError:
+                            return os.path.relpath(path, root)
+                        continue
                     except OSError:
                         return os.path.relpath(path, root)
+                    try:
+                        fst = os.fstat(fd)
+                        if not stat.S_ISREG(fst.st_mode) or (fst.st_dev, fst.st_ino) != (st.st_dev, st.st_ino):
+                            return os.path.relpath(path, root)
+                        os.fchmod(fd, stat.S_IMODE(fst.st_mode) & ~(stat.S_ISUID | stat.S_ISGID))
+                    except OSError:
+                        return os.path.relpath(path, root)
+                    finally:
+                        os.close(fd)
             elif not stat.S_ISDIR(st.st_mode):
                 return os.path.relpath(path, root)
     if unreadable:
