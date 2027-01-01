@@ -15,10 +15,14 @@ Usage:
       lines    the matched lines of the scanned file, as the engine writes them: `6-45` or `1-5,8-20`
   snippet-versions.py annotate index.sqlite3 raw.json source-root
       add `version_candidates` to the partial matches of a raw scan result, in place
+  snippet-versions.py components index.sqlite3 raw.json source-root
+      print, as one JSON object, the releases that hold the most of the whole-file matches of each component:
+      `{"lower-cased name": {"versions": [...], "files": n, "indexed": m}}`. A component the index holds
+      no matched file of is left out.
 
 The index holds a hash per source line, no source text.
 """
-import argparse, collections, hashlib, json, os, re, sqlite3, sys, tarfile, urllib.parse
+import argparse, collections, hashlib, json, os, posixpath, re, sqlite3, sys, tarfile, urllib.parse
 
 SRC_EXT = ('.c', '.h', '.cc', '.cpp', '.cxx', '.hpp', '.hh')
 MIN_LINE = 8          # shorter lines (braces, `else`) say nothing about a release
@@ -58,8 +62,9 @@ def build(args):
             con.execute('INSERT INTO release VALUES (?,?,?)', (component, idx, version))
             with tarfile.open(tarball) as tf:
                 for m in tf:
-                    name = m.name[2:] if m.name.startswith('./') else m.name
-                    if not m.isfile() or m.size > MAX_FILE or not name.lower().endswith(SRC_EXT) or '/' not in name:
+                    name = posixpath.normpath(m.name) if m.name.strip('/.') else ''
+                    if (not m.isfile() or m.size > MAX_FILE or m.name.startswith('/') or '..' in m.name.split('/')
+                            or not name.lower().endswith(SRC_EXT) or '/' not in name):
                         continue
                     data = tf.extractfile(m).read()
                     path = name.split('/', 1)[1]
@@ -67,6 +72,8 @@ def build(args):
                     old = con.execute('SELECT releases FROM variant WHERE component=? AND path=? AND digest=?',
                                       (component, path, digest)).fetchone()
                     if old:
+                        if old[0].split(',')[-1] == str(idx):      # the same path twice in one archive
+                            continue
                         con.execute('UPDATE variant SET releases=? WHERE component=? AND path=? AND digest=?',
                                     (f'{old[0]},{idx}', component, path, digest))
                     else:
@@ -90,15 +97,30 @@ class Index:
     def __init__(self, path):
         self.con = sqlite3.connect(f'file:{urllib.parse.quote(os.path.abspath(path))}?mode=ro', uri=True)
 
-    def variants(self, component, path):
-        """The files of that path. An engine may keep the archive's top folder (`name-1.2/lib/a.c`),
+    @staticmethod
+    def paths(path):
+        """The paths to look a file up by. An engine may keep the archive's top folder (`name-1.2/lib/a.c`),
         which the index leaves out."""
-        query = 'SELECT lines, releases FROM variant WHERE component=? AND path=?'
-        rows = self.con.execute(query, (component, path)).fetchall()
         top, _, rest = path.partition('/')
-        if not rows and rest and re.search(r'[-_]v?[0-9]', top):      # `lib-6/` is a release folder, `ipv6/` is not
-            rows = self.con.execute(query, (component, rest)).fetchall()
-        return rows
+        return [path, rest] if rest and re.search(r'[-_]v?[0-9]', top) else [path]      # `lib-6/` is a release folder, `ipv6/` is not
+
+    def variants(self, component, path):
+        """The files of that path."""
+        for p in self.paths(path):
+            rows = self.con.execute('SELECT lines, releases FROM variant WHERE component=? AND path=?', (component, p)).fetchall()
+            if rows:
+                return rows
+        return []
+
+    def holders(self, component, path, digest):
+        """The release indexes that hold exactly this file, [] when the index does not know it. The digest must
+        match too, so a top folder is left out whatever its name (`unrar/rar.cpp`)."""
+        for p in filter(None, (path, path.partition('/')[2])):
+            row = self.con.execute('SELECT releases FROM variant WHERE component=? AND path=? AND digest=?',
+                                   (component, p, digest)).fetchone()
+            if row:
+                return [int(r) for r in row[0].split(',')]
+        return []
 
     def resolve(self, data, component, path, lines):
         """{versions, share, lines} for the matched lines of `data`, or None when the index cannot tell."""
@@ -119,6 +141,18 @@ class Index:
                 'lines': len(region)}
 
 
+def read_source(base, rel):
+    """The bytes of a scanned file, None when it is not a regular file of the source tree or is too large."""
+    try:
+        path = os.path.realpath(os.path.join(base, rel.lstrip('/')))
+        if not path.startswith(base + os.sep) or not os.path.isfile(path) or os.path.getsize(path) > MAX_FILE:
+            return None
+        with open(path, 'rb') as fh:
+            return fh.read()
+    except (OSError, ValueError):
+        return None
+
+
 def annotate(index_path, raw_path, root):
     """Add version_candidates to the partial matches the index can tell about; returns how many."""
     index = Index(index_path)
@@ -127,11 +161,9 @@ def annotate(index_path, raw_path, root):
     base = os.path.realpath(root)
     done = 0
     for rel, matches in raw.items():
-        path = os.path.realpath(os.path.join(base, rel.lstrip('/')))
-        if not path.startswith(base + os.sep) or not os.path.isfile(path) or os.path.getsize(path) > MAX_FILE:
+        data = read_source(base, rel)
+        if data is None:
             continue
-        with open(path, 'rb') as fh:
-            data = fh.read()
         for m in matches if isinstance(matches, list) else []:
             if not isinstance(m, dict) or m.get('id') != 'snippet':
                 continue
@@ -141,6 +173,59 @@ def annotate(index_path, raw_path, root):
     with open(raw_path, 'w', encoding='utf-8') as fh:
         json.dump(raw, fh)
     return done
+
+
+def ascii_lower(text):
+    """The lower case `ascii_downcase` of jq gives."""
+    return ''.join(c.lower() if c < '\x80' else c for c in text)
+
+
+def component_releases(index_path, raw_path, root):
+    """{lower-cased component name: {versions, files, indexed}} for the whole-file matches of a raw scan
+    result. versions are the releases that hold the most of the component's files."""
+    index = Index(index_path)
+    with open(raw_path, encoding='utf-8-sig') as fh:
+        raw = json.load(fh)
+    base = os.path.realpath(root)
+    names = {}
+    found = collections.defaultdict(lambda: {'files': 0, 'indexed': 0, 'held': collections.Counter()})
+    for rel, matches in raw.items() if isinstance(raw, dict) else []:
+        holding = collections.defaultdict(set)         # group -> (component, release index) the file is in
+        data = None
+        for m in matches if isinstance(matches, list) else []:
+            if not isinstance(m, dict) or m.get('id') != 'file':
+                continue
+            purl = m.get('purl')
+            name = m.get('component')
+            if not name and isinstance(purl, list) and purl and isinstance(purl[0], str):
+                name = re.sub('^pkg:[^/]+/', '', purl[0])
+            if not isinstance(name, str) or not name or not isinstance(m.get('file'), str):
+                continue
+            group = ascii_lower(name)
+            holding[group]                             # a match counts as a file even when nothing is known of it
+            if data is None:
+                data = read_source(base, rel) or b''
+            if not data:
+                continue
+            for r in index.holders(name, m['file'], hashlib.sha256(data).digest()[:16]):
+                holding[group].add((name, r))
+        for group, held in holding.items():
+            found[group]['files'] += 1
+            if held:
+                found[group]['indexed'] += 1
+                found[group]['held'].update(held)
+    out = {}
+    for group, f in found.items():
+        top = max(f['held'].values(), default=0)
+        if not f['indexed'] or not top:
+            continue
+        versions = []
+        for name, r in sorted(k for k, n in f['held'].items() if n == top):
+            row = index.con.execute('SELECT version FROM release WHERE component=? AND idx=?', (name, r)).fetchone()
+            if row and row[0] not in versions:
+                versions.append(row[0])
+        out[group] = {'versions': versions, 'files': f['files'], 'indexed': f['indexed']}
+    return out
 
 
 def main():
@@ -155,11 +240,17 @@ def main():
     n = sub.add_parser('annotate')
     for name in ('index', 'raw', 'root'):
         n.add_argument(name)
+    c = sub.add_parser('components')
+    for name in ('index', 'raw', 'root'):
+        c.add_argument(name)
     args = ap.parse_args()
     if args.cmd == 'build':
         return build(args)
     if args.cmd == 'annotate':
         print(f'[snippet-versions] {annotate(args.index, args.raw, args.root)} partial match(es) given version candidates', file=sys.stderr)
+        return 0
+    if args.cmd == 'components':
+        print(json.dumps(component_releases(args.index, args.raw, args.root)))
         return 0
     with open(args.file, 'rb') as fh:
         print(json.dumps(Index(args.index).resolve(fh.read(), args.component, args.path, args.lines)))

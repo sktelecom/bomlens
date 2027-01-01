@@ -139,13 +139,15 @@ Partial copies only reach the SBOM through a decision: accepting one adds the co
 
 With your own knowledge base, a line index of the same releases narrows the version of a partial copy. The engine names one file and the releases that hold exactly that file; the index lists every release whose file of that path holds the most of the copied lines. It stores a hash per line and no source text.
 
+The index also corrects the version of files copied whole. The engine names an early release that holds each file, so the version it gives is usually too early. With `SCANOSS_VERSION_INDEX` set, the component takes the release that holds the most of its matched files, whether or not `SCANOSS_SNIPPETS` is set. When several releases tie, the component has no version and lists them in `bomlens:versionCandidates`, and its CPE is left out so no vulnerability is matched against a guessed release. A component the index holds none of the matched files of keeps the engine's version. The index holds C and C++ sources only.
+
 ```bash
 # kb.csv: component,version,tarball, in release order per component, with the engine's component names
 python3 docker/lib/snippet-versions.py build --kb kb.csv --out versions.sqlite3
 SCANOSS_SNIPPETS=true SCANOSS_VERSION_INDEX=versions.sqlite3 SCANOSS_RAW_OUT=raw.json bash docker/lib/identify-vendored.sh <source-dir> vendored.json 1.0
 ```
 
-When more than one release fits, a component accepted from review has no version and lists them in `bomlens:versionCandidates`. A file renamed or moved between releases is not followed.
+When more than one release fits, a component accepted from review (or a whole-file component, as above) has no version and lists them in `bomlens:versionCandidates`. A file renamed or moved between releases is not followed.
 
 ### What a real scan returns
 
@@ -205,4 +207,4 @@ The offline review page has no carry-over, because it cannot see other scans. To
 
 A scan made with an earlier version has no data for the screen. It opens the review page in a new tab; apply the downloaded decisions file on the overview, where a file you apply replaces the one applied before.
 
-To list the releases a partial match fits, start the web UI with a line index you built: `SCANOSS_VERSION_INDEX=./index.sqlite3 ./scripts/bomlens.sh --ui`. `bomlens-ui.bat` and the desktop app do not pass it.
+To correct the version of whole-file matches and list the releases a partial match fits, start the web UI with a line index you built: `SCANOSS_VERSION_INDEX=./index.sqlite3 ./scripts/bomlens.sh --ui`. `bomlens-ui.bat` and the desktop app do not pass it.

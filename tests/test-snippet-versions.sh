@@ -95,6 +95,102 @@ grep -q -- '--skip-snippets' "$TMP/args" && [ "$(jq '."middle.c"[0] | has("versi
 scan SCANOSS_SNIPPETS=true SCANOSS_VERSION_INDEX="$IDX"
 ! grep -q -- '--skip-snippets' "$TMP/args" && [ "$(jq -c '."middle.c"[0].version_candidates' "$TMP/kept.json")" = '["1.0","2.0"]' ] \
     && pass "with partial matching the kept result carries the candidates" || fail "snippet scan" "$(cat "$TMP/kept.json" 2>/dev/null)"
+# ---- whole-file matches: the release that holds the most files ---------------------------------
+# Three files in three releases of `lib`. `early` is what the engine names for every file.
+python3 - "$TMP" <<'PY'
+import io, os, sys, tarfile
+tmp = sys.argv[1]
+def src(tag, n):
+    return ('\n'.join(f'int {tag}_value_{i}_{n} = {i};' for i in range(12)) + '\n').encode()
+def archive(name, version, files, members=None):
+    with tarfile.open(f'{tmp}/{name}-{version}.tar.gz', 'w:gz') as tf:
+        for path, data in files.items():
+            ti = tarfile.TarInfo((members or {}).get(path, f'{name}-{version}/{path}')); ti.size = len(data); tf.addfile(ti, io.BytesIO(data))
+    return f'{name},{version},{tmp}/{name}-{version}.tar.gz\n'
+# unique: a in 1.0 2.0 3.0, b in 2.0 3.0, c in 2.0 only -> 2.0 holds all three
+# tie:    a in every release, b only in 3.0, c only in 2.0 -> 2.0 and 3.0 hold two each
+uniq = {'1.0': {'src/a.c': src('a', 0), 'src/b.c': src('b', 0), 'src/c.c': src('c', 0)},
+        '2.0': {'src/a.c': src('a', 0), 'src/b.c': src('b', 1), 'src/c.c': src('c', 1)},
+        '3.0': {'src/a.c': src('a', 0), 'src/b.c': src('b', 1), 'src/c.c': src('c', 2)}}
+tie = {'1.0': {'src/a.c': src('a', 0), 'src/b.c': src('b', 0), 'src/c.c': src('c', 0)},
+       '2.0': {'src/a.c': src('a', 0), 'src/b.c': src('b', 1), 'src/c.c': src('c', 1)},
+       '3.0': {'src/a.c': src('a', 0), 'src/b.c': src('b', 2), 'src/c.c': src('c', 2)}}
+for name, kb in (('uniq', uniq), ('tie', tie)):
+    with open(f'{tmp}/{name}.csv', 'w') as fh:
+        for v, files in kb.items():
+            fh.write(archive(name + 'lib', v, files))
+# the tree holds the files of 2.0 for `uniq`; for `tie` a and c of 2.0 and b of 3.0
+for name, kb, rel in (('uniq', uniq, {'src/a.c': '2.0', 'src/b.c': '2.0', 'src/c.c': '2.0'}),
+                      ('tie', tie, {'src/a.c': '2.0', 'src/b.c': '3.0', 'src/c.c': '2.0'})):
+    os.makedirs(f'{tmp}/{name}tree/src')
+    for path, v in rel.items():
+        open(f'{tmp}/{name}tree/{path}', 'wb').write(kb[v][path])
+# odd member names
+odd = {'src/a.c': src('a', 0), 'src/b.c': src('b', 0), 'src/c.c': src('c', 0), 'src/d.c': src('d', 0)}
+with open(f'{tmp}/odd.csv', 'w') as fh:
+    fh.write(archive('oddlib', '1.0', odd, {'src/a.c': 'oddlib-1.0//src/a.c', 'src/b.c': 'oddlib-1.0/./src/b.c',
+                                            'src/c.c': './oddlib-1.0/src/c.c', 'src/d.c': 'oddlib-1.0/x/../../d.c'}))
+PY
+for n in uniq tie odd; do python3 "$LIB/snippet-versions.py" build --kb "$TMP/$n.csv" --out "$TMP/$n.sqlite3" || fail "the $n index did not build"; done
+paths="$(python3 -c "import sqlite3,sys; print(','.join(sorted(r[0] for r in sqlite3.connect(sys.argv[1]).execute('select path from variant'))))" "$TMP/odd.sqlite3")"
+[ "$paths" = "src/a.c,src/b.c,src/c.c" ] && pass "a doubled slash and a ./ in a member name are not kept in the stored path, and a name that climbs is skipped" || fail "stored paths" "$paths"
+
+whole() {      # whole <component> <tree> <file...>: raw result with full-file matches that name release 1.0
+    local c="$1" t="$2"; shift 2
+    local f; printf '{' > "$TMP/whole.json"; local sep=""
+    for f in "$@"; do
+        printf '%s"%s":[{"id":"file","matched":"100%%","component":"%s","version":"1.0","file":"src/%s","purl":["pkg:github/acme/%s"],"cpe":["cpe:2.3:a:acme:%s:1.0:*:*:*:*:*:*:*"],"licenses":[{"name":"MIT"}]}]' "$sep" "src/$f" "$c" "$f" "$c" "$c" >> "$TMP/whole.json"; sep=","
+    done
+    printf '}' >> "$TMP/whole.json"
+    cp "$TMP/whole.json" "$TMP/whole-$c.json"
+}
+run() {        # run <tree> <raw fixture> [env...]: the SBOM the scan script writes, its log in $TMP/run.log
+    local t="$1" f="$2"; shift 2
+    env PATH="$TMP/bin:$PATH" ARGS_OUT="$TMP/args" RAW_FIXTURE="$f" "$@" bash "$VENDORED" "$t" "$TMP/whole-out.json" 1.0 >/dev/null 2>"$TMP/run.log"
+}
+cat > "$TMP/bin/scanoss-mock" <<'MOCK'
+#!/bin/bash
+printf '%s\n' "$*" > "$ARGS_OUT"
+out=""; prev=""
+for a in "$@"; do [ "$prev" = "--output" ] && out="$a"; prev="$a"; done
+cp "$RAW_FIXTURE" "$out"
+MOCK
+# the file entries are named `src/x.c` in the tree, so that the scanned path and the knowledge base path are the same
+whole uniqlib "$TMP/uniqtree" a.c b.c c.c
+whole tielib "$TMP/tietree" a.c b.c c.c
+run "$TMP/uniqtree" "$TMP/whole-uniqlib.json"
+[ "$(jq -r '.components[0].version' "$TMP/whole-out.json")" = "1.0" ] && pass "without an index a whole-file component keeps the engine's version" || fail "no index" "$(cat "$TMP/whole-out.json")"
+cp "$TMP/whole-out.json" "$TMP/plain-out.json"
+same() { [ "$(jq -S 'del(.metadata.timestamp)' "$TMP/whole-out.json")" = "$(jq -S 'del(.metadata.timestamp)' "$TMP/plain-out.json")" ]; }
+run "$TMP/uniqtree" "$TMP/whole-uniqlib.json" SCANOSS_VERSION_INDEX="$TMP/uniq.sqlite3"
+c="$(jq -c '.components[0] | [.version, .purl, .cpe, ([.properties[] | select(.name == "bomlens:versionCandidates")] | length)]' "$TMP/whole-out.json")"
+[ "$c" = '["2.0","pkg:github/acme/uniqlib","cpe:2.3:a:acme:uniqlib:2.0:*:*:*:*:*:*:*",0]' ] \
+    && pass "the one release that holds all files is the version, with no snippet matching asked for, over an early majority" || fail "unique release" "$c"
+# an engine that keeps a top folder without a version in its name
+jq 'map_values(map(.file |= "uniqlib/" + .))' "$TMP/whole-uniqlib.json" > "$TMP/whole-top.json"
+run "$TMP/uniqtree" "$TMP/whole-top.json" SCANOSS_VERSION_INDEX="$TMP/uniq.sqlite3"
+[ "$(jq -r '.components[0].version' "$TMP/whole-out.json")" = "2.0" ] && pass "a top folder the engine kept is left out, whatever its name" || fail "top folder" "$(cat "$TMP/whole-out.json")"
+# the same index cannot name a component it does not know
+run "$TMP/uniqtree" "$TMP/whole-uniqlib.json" SCANOSS_VERSION_INDEX="$TMP/tie.sqlite3"
+same && pass "an index that does not hold the component leaves the output as it was" || fail "unknown component changed the output"
+run "$TMP/tietree" "$TMP/whole-tielib.json" SCANOSS_VERSION_INDEX="$TMP/tie.sqlite3"
+c="$(jq -c '.components[0] | [has("version"), has("cpe"), (.properties[] | select(.name == "bomlens:versionCandidates") | .value)]' "$TMP/whole-out.json")"
+[ "$c" = '[false,false,"2.0,3.0"]' ] && pass "a tie gives no version, no cpe and the releases as candidates in release order" || fail "tie" "$c"
+# a file the index has but that the engine matched twice counts once; odd entries are skipped
+jq '.["src/a.c"] += .["src/a.c"] | .["src/x.c"] = "x" | .["src/y.c"] = [{"id": "file", "component": "uniqlib"}, {"id": "none"}]' "$TMP/whole-uniqlib.json" > "$TMP/whole-odd.json"
+run "$TMP/uniqtree" "$TMP/whole-odd.json" SCANOSS_VERSION_INDEX="$TMP/uniq.sqlite3"
+[ "$(jq -r '.components[0].version' "$TMP/whole-out.json")" = "2.0" ] && pass "a repeated match counts its file once and malformed records are skipped" || fail "odd records" "$(cat "$TMP/run.log" "$TMP/whole-out.json")"
+# a file outside the tree is not read (a missing file gives no answer)
+jq 'with_entries(.key |= "../" + .)' "$TMP/whole-uniqlib.json" > "$TMP/whole-out-of-tree.json"
+run "$TMP/uniqtree" "$TMP/whole-out-of-tree.json" SCANOSS_VERSION_INDEX="$TMP/uniq.sqlite3"
+[ "$(jq -r '.components[0].version' "$TMP/whole-out.json")" = "1.0" ] && pass "files outside the source tree are not read for the version" || fail "outside the tree" "$(cat "$TMP/whole-out.json")"
+# an unreadable index: a warning, the output as it was
+echo 'not a database' > "$TMP/broken.sqlite3"
+run "$TMP/uniqtree" "$TMP/whole-uniqlib.json" SCANOSS_VERSION_INDEX="$TMP/broken.sqlite3"
+if grep -q 'WARN: could not read .*broken.sqlite3' "$TMP/run.log" && same; then
+    pass "an unreadable index gives a warning and the engine's versions"
+else fail "broken index" "$(cat "$TMP/run.log")"; fi
+
 # The error names the key, and only when the client has it.
 cat > "$TMP/bin/scanoss-mock" <<'MOCK'
 #!/bin/bash
