@@ -245,23 +245,28 @@ fi
 # it is a package: a hosted model has no version or licence to carry, and an
 # instruction file is not delivered. Counting them would fail an otherwise
 # complete SBOM, and a model the project only calls would pull in every G7
-# check for a card nobody here can read. The checks run on a copy without them.
-if jq -e '[(.components // [])[], (.services // [])[]]
-          | any(type == "object" and any(.properties[]?; .name == "bomlens:ai:usage"))' "$SBOM" >/dev/null 2>&1; then
+# check for a card nobody here can read. The checks run on a copy without them,
+# at every depth of components[] and services[] (an item nested in another
+# component is set aside too, and what it holds takes its place).
+# shellcheck disable=SC2016  # a jq program; $k is a jq variable.
+AI_USAGE_DEF='def aiu: type == "object" and any(.properties[]?; .name == "bomlens:ai:usage");
+  def aiu_all: (.components, .services) | arrays | .[] | objects | recurse((.components, .services) | arrays | .[] | objects);
+  def aiu_strip($k): if type == "array" then [ .[] | if aiu then ((.[$k] | arrays | aiu_strip($k))[]) elif type == "object" and (.[$k] | type) == "array" then .[$k] |= aiu_strip($k) else . end ] else . end;'
+if jq -e "$AI_USAGE_DEF"'any(aiu_all; aiu)' "$SBOM" >/dev/null 2>&1; then
     AI_USAGE_FREE=$(mktemp)
     trap 'rm -f "${SHAPE_FREE:-}" "$AI_USAGE_FREE"' EXIT
-    if jq 'def aiu: type == "object" and any(.properties[]?; .name == "bomlens:ai:usage");
-           ([(.components // [])[], (.services // [])[] | select(aiu) | .["bom-ref"] // empty]) as $gone
-           | def kept: type != "string" or ((. as $x | $gone | index($x)) | not);
-           if (.components | type) == "array" then .components |= map(select(aiu | not)) else . end
-           | if (.services | type) == "array" then .services |= map(select(aiu | not)) else . end
+    if jq "$AI_USAGE_DEF"'
+           ([aiu_all | select(aiu) | .["bom-ref"] | strings] | map({key: ., value: true}) | from_entries) as $gone
+           | def kept: type != "string" or ($gone[.] | not);
+           if (.components | type) == "array" then .components |= aiu_strip("components") else . end
+           | if (.services | type) == "array" then .services |= aiu_strip("services") else . end
            | if (.dependencies | type) == "array" then
                .dependencies |= map(if type == "object" then
                                       select(.ref | kept)
                                       | if (.dependsOn | type) == "array" then .dependsOn |= map(select(kept)) else . end
                                     else . end)
              else . end' "$SBOM" > "$AI_USAGE_FREE" 2>/dev/null; then
-        echo "[validate] AI usage items ($(jq '[(.components // [])[], (.services // [])[]] | map(select(type == "object" and any(.properties[]?; .name == "bomlens:ai:usage"))) | length' "$SBOM")) are listed, not measured"
+        echo "[validate] AI usage items ($(jq "$AI_USAGE_DEF"'[aiu_all | select(aiu)] | length' "$SBOM")) are listed, not measured"
         SBOM="$AI_USAGE_FREE"
     else
         echo "[validate] WARN: could not set the AI usage items aside; they are measured with the rest" >&2
@@ -289,11 +294,17 @@ printf '%s' "$STRUCTURE_TARGET_REFS" | jq -e 'type == "object"' >/dev/null 2>&1 
 # and what is nested in them moves up too. The input roots of a merge
 # (bomlens:layerRoot) and the scanned artifacts are measured as they are, with
 # the rows written for them; what is nested in one is listed beside it
-# (sp_measured_view), so it is measured as well.
+# (sp_measured_view), so it is measured as well. So is a component nested in
+# any other component (a firmware holding its packages, as CycloneDX allows):
+# it is listed beside the one it is nested in, once by bom-ref. The nested
+# files of a component stay under it as its delivered files, and so does
+# nested data no dataset collector marked (sp_is_nested_listed).
 if jq -e 'any(.components[]? | recurse(.components[]?); type == "object"
               and (any(.properties[]?; .name == "bomlens:source-project" and .value == "true")
                    or (any(.properties[]?; (.name == "bomlens:layerRoot" or .name == "bomlens:scan-target") and .value == "true")
-                       and ((.components // []) | length) > 0)))' "$SBOM" >/dev/null 2>&1; then
+                       and ((.components // []) | length) > 0)
+                   or any(.components | arrays | .[]; type == "object" and (.type // "") != "file"
+                          and ((.type // "") != "data" or any(.properties[]?; .name == "bomlens:dataset:collectedBy")))))' "$SBOM" >/dev/null 2>&1; then
     SOURCE_PROJECT_FREE=$(mktemp)
     trap 'rm -f "${SHAPE_FREE:-}" "${AI_USAGE_FREE:-}" "${SCAN_TARGET_FREE:-}" "${SOURCE_PROJECT_FREE:-}"' EXIT
     # The newline keeps the call apart from a comment on the file's last line.
@@ -305,7 +316,7 @@ sp_measured_view' "$SBOM" > "$SOURCE_PROJECT_FREE" 2>/dev/null; then
         fi
         SBOM="$SOURCE_PROJECT_FREE"
     else
-        echo "[validate] WARN: could not set the projects of the scanned tree aside; they are measured as components" >&2
+        echo "[validate] WARN: could not set the projects of the scanned tree aside or list the nested components; the SBOM is measured as received" >&2
     fi
 fi
 

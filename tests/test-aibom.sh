@@ -851,7 +851,7 @@ case "$nest_out" in *"(ok=4)"*) pass "the log counts every model object, the dup
 printf '{"project":"n","result":"pass","checks":[{"id":"g7-x","label":"x","cluster":"models","source":"auto","status":"pass"}]}' > "$WORK/nest_conformance.json"
 REPORT_LANG=en bash "$LIB/generate-ai-profile.sh" "$WORK/nest" n >/dev/null 2>&1
 nm=$(jq -r '[.riskAssessment.models[].name] | sort | join(",")' "$WORK/nest_ai-profile.json")
-[ "$nm" = "nested-one,nested-two,top-model,top-model" ] && pass "the AI profile lists every model object, nested ones included" || fail "profile models='$nm'"
+[ "$nm" = "nested-one,nested-two,top-model" ] && pass "the AI profile lists every model, nested ones included, once by bom-ref" || fail "profile models='$nm'"
 
 echo "== nested datasets, odd values and the document root =="
 ov() { jq -r --arg n "$2" '[.. | objects | select(.name==$n and .type=="machine-learning-model")][0] | .properties[]? | select(.name=="bomlens:assessment:overall") | .value' "$1"; }
@@ -918,8 +918,60 @@ REPORT_LANG=en bash "$LIB/generate-ai-profile.sh" "$WORK/nest" n >/dev/null 2>&1
 profile_ok=$(jq -r '.riskAssessment.counts.ok' "$WORK/nest_ai-profile.json")
 REPORT_LANG=en bash "$LIB/generate-risk-report.sh" "$WORK/nest" n >/dev/null 2>&1
 report_row=$(grep -m1 -E '^\| [0-9]+ \| [0-9]+ \| [0-9]+ \| [0-9]+ \|$' "$WORK/nest_risk-report.md" 2>/dev/null)
-[ "$report_row" = "| $profile_ok | 0 | 0 | 0 |" ] && [ "$profile_ok" = "4" ] \
-    && pass "the risk report rollup and the AI profile both count 4 models" || fail "report row='$report_row', profile ok=$profile_ok"
+[ "$report_row" = "| $profile_ok | 0 | 0 | 0 |" ] && [ "$profile_ok" = "3" ] \
+    && pass "the risk report rollup and the AI profile both count 3 models (the copy under the same bom-ref once)" || fail "report row='$report_row', profile ok=$profile_ok"
+# A nested model that repeats a listed bom-ref with another verdict: the listed
+# one's verdict counts, in the profile and the risk report, as in the web UI.
+cat > "$WORK/aimd_bom.json" <<'JSON'
+{"bomFormat":"CycloneDX","metadata":{"component":{"name":"app","version":"9","type":"application"}},
+ "components":[
+   {"bom-ref":"m","name":"top-m","version":"1","type":"machine-learning-model","properties":[{"name":"bomlens:assessment:overall","value":"ok"}]},
+   {"bom-ref":"p","name":"pkg","version":"1","type":"library"},
+   {"name":"holder","version":"1","type":"library","components":[
+     {"bom-ref":"m","name":"nested-m","version":"1","type":"machine-learning-model","properties":[{"name":"bomlens:assessment:overall","value":"review"}]},
+     {"bom-ref":"p","name":"pkg","version":"1","type":"library"}]}]}
+JSON
+printf '{"project":"a","result":"pass","checks":[{"id":"g7-x","label":"x","cluster":"models","source":"auto","status":"pass"}]}' > "$WORK/aimd_conformance.json"
+REPORT_LANG=en bash "$LIB/generate-ai-profile.sh" "$WORK/aimd" a >/dev/null 2>&1
+REPORT_LANG=en bash "$LIB/generate-risk-report.sh" "$WORK/aimd" a >/dev/null 2>&1
+aimd_counts=$(jq -c '.riskAssessment.counts | [.ok, .review]' "$WORK/aimd_ai-profile.json" 2>/dev/null)
+aimd_row=$(grep -m1 -E '^\| [0-9]+ \| [0-9]+ \| [0-9]+ \| [0-9]+ \|$' "$WORK/aimd_risk-report.md" 2>/dev/null)
+[ "$aimd_counts" = "[1,0]" ] && [ "$aimd_row" = "| 1 | 0 | 0 | 0 |" ] \
+    && pass "a model repeated under one bom-ref counts once with the listed verdict (profile and risk report)" \
+    || fail "repeated model counts" "profile=$aimd_counts report='$aimd_row'"
+
+# An AI usage root is not counted, so the top-level copy under its bom-ref
+# is; a model root's nested copy of a bom-ref wins over a top-level one, but a
+# file it holds does not (as the web UI lists them).
+for rr in au rx rf; do
+    case $rr in
+        au) jq -n '{bomFormat:"CycloneDX",
+              metadata:{component:{"bom-ref":"U",name:"gpt",type:"machine-learning-model",properties:[{name:"bomlens:ai:usage",value:"model"}]}},
+              components:[{"bom-ref":"U",name:"gpt",version:"1",type:"machine-learning-model",properties:[{name:"bomlens:assessment:overall",value:"ok"}]},
+                          {"bom-ref":"x",name:"x",version:"1",type:"library"}]}' > "$WORK/rr${rr}_bom.json"
+            want='[1,0]'; want_row='| 1 | 0 | 0 | 0 |' ;;
+        rx) jq -n '{bomFormat:"CycloneDX",
+              metadata:{component:{"bom-ref":"R",name:"root-m",version:"1",type:"machine-learning-model",components:[
+                {"bom-ref":"X",name:"x-in-root",version:"1",type:"machine-learning-model",properties:[{name:"bomlens:assessment:overall",value:"review"}]}]}},
+              components:[{"bom-ref":"X",name:"x-top",version:"1",type:"machine-learning-model",properties:[{name:"bomlens:assessment:overall",value:"ok"}]}]}' > "$WORK/rr${rr}_bom.json"
+            want='[0,1]'; want_row='| 0 | 0 | 0 | 1 |' ;;
+        # A file the root holds is not listed on its own, so it does not hide
+        # a top-level model under its bom-ref.
+        rf) jq -n '{bomFormat:"CycloneDX",
+              metadata:{component:{"bom-ref":"R",name:"root-m",version:"1",type:"machine-learning-model",components:[
+                {"bom-ref":"X",name:"weights.bin",type:"file"}]}},
+              components:[{"bom-ref":"X",name:"x-top",version:"1",type:"machine-learning-model",properties:[{name:"bomlens:assessment:overall",value:"ok"}]}]}' > "$WORK/rr${rr}_bom.json"
+            want='[1,0]'; want_row='| 1 | 0 | 0 | 0 |' ;;
+    esac
+    printf '{"project":"r","result":"pass","checks":[{"id":"g7-x","label":"x","cluster":"models","source":"auto","status":"pass"}]}' > "$WORK/rr${rr}_conformance.json"
+    REPORT_LANG=en bash "$LIB/generate-ai-profile.sh" "$WORK/rr$rr" r >/dev/null 2>&1
+    REPORT_LANG=en bash "$LIB/generate-risk-report.sh" "$WORK/rr$rr" r >/dev/null 2>&1
+    rr_counts=$(jq -c '.riskAssessment.counts | [.ok, .review]' "$WORK/rr${rr}_ai-profile.json" 2>/dev/null)
+    rr_row=$(grep -m1 -E '^\| [0-9]+ \| [0-9]+ \| [0-9]+ \| [0-9]+ \|$' "$WORK/rr${rr}_risk-report.md" 2>/dev/null)
+    [ "$rr_counts" = "$want" ] && [ "$rr_row" = "$want_row" ] \
+        && pass "document root ($rr): the profile and the risk report count the copy the web UI lists" \
+        || fail "document root ($rr) counts" "profile=$rr_counts report='$rr_row'"
+done
 
 echo "== malformed model and dataset objects, top-level and nested =="
 # Each shape sits next to a valid Apache-2.0 model, once at the top level and
@@ -1739,9 +1791,9 @@ if [ -f "$PROF" ]; then
         && grep -q "1 proprietary)" "$WORK/conf_ai-profile.md" \
         && pass "proprietary flag counted and labelled in the profile" || fail "proprietary flag not surfaced (proprietary=$lp)"
     # The profile reads components as the NOTICE does (sp_listed): what is nested
-    # in a scanned project or a scan target counts, an ordinary nested component
-    # does not, and a malformed property list or license list does not reset the
-    # other counts.
+    # in a scanned project or a scan target counts, and so does what is nested in
+    # an ordinary component, and a malformed property list or license list does
+    # not reset the other counts.
     for nm in project target; do
         if [ "$nm" = project ]; then
             holder='{type:"application",name:"proj",version:"1",properties:[{name:"bomlens:source-project",value:"true"}],components:['
@@ -1764,7 +1816,7 @@ if [ -f "$PROF" ]; then
         cp "$WORK/conf_conformance.json" "$WORK/nest${nm}_conformance.json"
         MODE=$nmode bash "$LIB/generate-ai-profile.sh" "$WORK/nest${nm}" "demo" >/dev/null 2>&1
         nt=$(jq -r '[.licenseReview.total, .licenseReview.nonCommercial, .licenseReview.proprietary] | join(",")' "$WORK/nest${nm}_ai-profile.json" 2>/dev/null)
-        [ "$nt" = "$((lf + 2)),1,$((lp + 1))" ] && pass "scan $nm: child flag counted, plain nested not, bad properties tolerated ($nt)" || fail "scan $nm: '$nt', expected $((lf + 2)),1,$((lp + 1))"
+        [ "$nt" = "$((lf + 3)),2,$((lp + 1))" ] && pass "scan $nm: child and plain nested flags counted, bad properties tolerated ($nt)" || fail "scan $nm: '$nt', expected $((lf + 3)),2,$((lp + 1))"
     done
     # The NOTICE's review section and the profile give the same count on this SBOM.
     # The NOTICE counts per license group and merges duplicates, the profile counts
@@ -1785,7 +1837,7 @@ JSON
     MODE=SOURCE bash "$LIB/generate-notice.sh" "$WORK/agree_bom.json" "$WORK/agree_notice" "demo" >/dev/null 2>&1
     nn=$(cat "$WORK/agree_notice_NOTICE.txt" 2>/dev/null | sed -n 's/^\[\(behavioral-use\|non-commercial\|no-derivatives\|proprietary\)\] .*(\([0-9]*\) component(s)):$/\2/p' | awk '{s+=$1} END{print s+0}')
     npt=$(jq -r '.licenseReview.total' "$WORK/agree_ai-profile.json" 2>/dev/null)
-    [ "$nn" = "2" ] && [ "$npt" = "2" ] && pass "NOTICE review count equals the profile total on the same SBOM ($nn)" || fail "NOTICE review $nn, profile total $npt, expected 2 and 2"
+    [ "$nn" = "3" ] && [ "$npt" = "3" ] && pass "NOTICE review count equals the profile total on the same SBOM ($nn)" || fail "NOTICE review $nn, profile total $npt, expected 3 and 3"
     # A DATASET scan: the scanned dataset is metadata.component (never stamped by
     # normalize-sbom.sh) and a source dataset is a component. Both count.
     cat > "$WORK/ds_bom.json" <<'JSON'

@@ -257,7 +257,7 @@ if report_completeness_incomplete; then INCOMPLETE=true; fi
 # What is nested in a project or one of its modules is classified where the
 # part was, and what is nested in an input root or a scan target beside it
 # (sp_listed, source-project.jq), as the conformance check reads it.
-SP_DEF='def sp_listed: [ (.components | arrays | .[]) | objects ];'
+SP_DEF='def sp_listed: [ (.components | arrays | .[]) | objects ]; def sp_every_component: .components[]? | objects | recurse(.components | arrays | .[] | objects); def sp_every_with_root: ([.metadata | objects | .component | objects] + [.components[]? | objects]) as $r | ($r[], ($r[] | (.components | arrays | .[] | objects) | recurse(.components | arrays | .[] | objects)));'
 if [ -f "$LIB_DIR/source-project.jq" ]; then
     SP_DEF="$(cat "$LIB_DIR/source-project.jq")"
 else
@@ -298,13 +298,15 @@ fi
 # declaration no property exists and this whole block stays absent from the
 # report — an omitted section means "not assessed", never "no conflicts".
 # Components nested in another one are counted and listed too, at any depth, as
-# normalize-sbom.sh stamps them and evaluate-gate.sh counts them.
+# normalize-sbom.sh stamps them and evaluate-gate.sh counts them, once by
+# bom-ref (sp_every_component, source-project.jq).
 OUTBOUND_LIC=""; LC_INCOMPAT=0; LC_COND=0; LC_UNKNOWN=0; LC_TOP='[]'; LC_ROWS='[]'
 if [ -f "$BOM" ] && jq empty "$BOM" >/dev/null 2>&1; then
     OUTBOUND_LIC=$(jq -r '[ ((.metadata | objects | .component | objects | .licenses) // [])[]
         | (.license.id // .license.name // .expression // "") | select(. != "") ] | first // ""' "$BOM" 2>/dev/null || echo "")
     if [ -n "$OUTBOUND_LIC" ]; then
-        LC_COUNTS=$(jq -c '[ .components[]? | objects | recurse(.components | arrays | .[] | objects)
+        LC_COUNTS=$(jq -c "$SP_DEF
+"'[ sp_every_component
             | { v: (((.properties // [])[] | select(.name=="bomlens:licenseConflict") | .value) // ""),
                 label: ((.name // "?") + "@" + (.version // "?")) } | select(.v != "") ] as $rows
           | { i: ([$rows[] | select(.v=="incompatible")] | length),
@@ -328,7 +330,8 @@ fi
 # bundled — no section rather than a reassuring zero.
 MAL_COUNT=0; MAL_SNAP=""; MAL_TOP='[]'
 if [ -f "$BOM" ] && jq empty "$BOM" >/dev/null 2>&1; then
-    MAL_ROWS=$(jq -c '[ .components[]? | objects | recurse(.components | arrays | .[] | objects)
+    MAL_ROWS=$(jq -c "$SP_DEF
+"'[ sp_every_component
         | select((.properties // []) | any(.name=="bomlens:malicious" and .value=="true"))
         | { label: ((.name // "?") + "@" + (.version // "?")),
             id: (((.properties // [])[] | select(.name=="bomlens:malicious:id") | .value) // ""),
@@ -344,10 +347,11 @@ fi
 # software SBOM, in which case the section is skipped entirely.
 AS_MODELS=0; AS_OK=0; AS_COND=0; AS_CAU=0; AS_REV=0
 if [ -f "$BOM" ] && jq empty "$BOM" >/dev/null 2>&1; then
-    # Models nested inside other components count too, each object once, the
-    # same set assess-ai-risk.sh stamps and generate-ai-profile.sh lists.
-    AS_COUNTS=$(jq -c 'def deep: (.components | arrays | .[] | objects) | ., deep;
-        def objs: if type == "array" then map(select(type == "object")) else [] end;
+    # Models nested inside other components count too, once by bom-ref, the
+    # document's own component first (sp_every_with_root, source-project.jq),
+    # as the web UI lists them and generate-ai-profile.sh counts them.
+    AS_COUNTS=$(jq -c "$SP_DEF
+"'def objs: if type == "array" then map(select(type == "object")) else [] end;
         def sstr: if type == "string" then . else null end;
         def props_view: objs | map(select((.name | type) == "string")
                                    | .value |= (if type == "null" or type == "string" then . else tojson end));
@@ -358,8 +362,7 @@ if [ -f "$BOM" ] && jq empty "$BOM" >/dev/null 2>&1; then
                                                  else null end),
                                        expression: (.expression | sstr)})))
           | (.name |= sstr) | (.version |= sstr) | (.["bom-ref"] |= sstr);
-        ([.metadata | objects | .component | objects] + [.components[]? | objects]) as $r
-        | [ ($r[], ($r[] | deep)) | view
+        [ sp_every_with_root | view
         | select(.type=="machine-learning-model")
         | ((.properties // [])[] | select(.name=="bomlens:assessment:overall") | .value)
         | select(. == "ok" or . == "conditional" or . == "caution" or . == "review") ]

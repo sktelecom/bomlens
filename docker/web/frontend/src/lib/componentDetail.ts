@@ -81,8 +81,31 @@ export function indexSbom(sbom: RawSbom): SbomIndex {
   const byPurl = new Map<string, RawComponent>();
   const byName = new Map<string, RawComponent>();
   const root = sbom.metadata?.component;
-  // An AI SBOM's root model is listed as a row too.
-  for (const c of [...(Array.isArray(sbom.components) ? sbom.components : []), ...(root ? [root] : [])]) {
+  // An AI SBOM's root model is listed as a row too, and so is a component
+  // nested in another one (the server lists it after the one it is nested in,
+  // unless its bom-ref is listed already): the top level is indexed first, then
+  // every nested depth, the first one written under a key winning.
+  const top: RawComponent[] = Array.isArray(sbom.components) ? sbom.components : [];
+  const all: RawComponent[] = [...top];
+  const stack: unknown[] = [];
+  for (let i = top.length - 1; i >= 0; i--) stack.push(top[i]);
+  while (stack.length) {
+    const c = stack.pop() as RawComponent;
+    if (!c || typeof c !== "object" || !Array.isArray(c.components)) continue;
+    for (const k of c.components) if (k && typeof k === "object") all.push(k);
+    for (let k = c.components.length - 1; k >= 0; k--) stack.push(c.components[k]);
+  }
+  // A root the server lists as a row (a model, or a dataset a collector
+  // marked) comes first, as the server lists it: its row is its own, not a
+  // top-level copy's under the same bom-ref.
+  const rootRow =
+    !!root && typeof root === "object" &&
+    (root.type === "machine-learning-model" ||
+      (root.type === "data" &&
+        Array.isArray(root.properties) &&
+        root.properties.some((p) => p && p.name === "bomlens:dataset:collectedBy")));
+  const order = root ? (rootRow ? [root, ...all] : [...all, root]) : all;
+  for (const c of order) {
     if (!c || typeof c !== "object") continue;
     if (c["bom-ref"] && !byRef.has(c["bom-ref"])) byRef.set(c["bom-ref"], c);
     if (c.purl && !byPurl.has(c.purl)) byPurl.set(c.purl, c);

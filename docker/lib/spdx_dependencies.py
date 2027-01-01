@@ -11,6 +11,9 @@ the others: those of a container image or a firmware image, and those of its
 files. This adds each missing edge whose two ends are in the SPDX file, as
 DEPENDENCY_OF (dependency first), the way syft writes the ones it keeps.
 
+It adds which component holds which (CycloneDX nested components) as
+CONTAINS, holder first, since syft has the document root CONTAIN them all.
+
 It also corrects the files. For a file component without a hash syft writes a
 SHA-1 of zeros, which is removed. SPDX 2.3 requires a SHA-1 on every file, so
 a file without one becomes a package with primaryPackagePurpose FILE under the
@@ -128,6 +131,26 @@ def edges(cdx, ids):
     return pairs, lost
 
 
+def nesting(cdx, ids):
+    """The CycloneDX nesting (components[].components[]) as (holder, nested)
+    identifier pairs, for the two ends the SPDX file holds. `syft convert`
+    writes every nested component as a package that the document root
+    CONTAINS, and drops which component held it."""
+    pairs, seen = [], set()
+    stack = [c for c in cdx.get("components") or [] if isinstance(c, dict)]
+    while stack:
+        holder = stack.pop()
+        for nested in holder.get("components") or []:
+            if not isinstance(nested, dict):
+                continue
+            stack.append(nested)
+            pair = (ids.get(holder.get("bom-ref")), ids.get(nested.get("bom-ref")))
+            if None not in pair and pair[0] != pair[1] and pair not in seen:
+                seen.add(pair)
+                pairs.append(pair)
+    return pairs
+
+
 def is_zero(algorithm, value):
     return algorithm.upper() == "SHA1" and bool(value) and not value.strip("0")
 
@@ -186,6 +209,12 @@ def complete_spdx2(cdx, spdx):
     relationships.extend({"spdxElementId": dependency, "relatedSpdxElement": dependent,
                           "relationshipType": "DEPENDENCY_OF"}
                          for dependent, dependency in pairs if (dependent, dependency) not in have)
+    # Which component holds which, as CONTAINS (the holder first).
+    held = {(r.get("spdxElementId"), r.get("relatedSpdxElement")) for r in relationships
+            if r.get("relationshipType") == "CONTAINS"}
+    relationships.extend({"spdxElementId": holder, "relatedSpdxElement": nested,
+                          "relationshipType": "CONTAINS"}
+                         for holder, nested in nesting(cdx, ids) if (holder, nested) not in held)
     spdx["relationships"] = relationships
 
     unhashed = {f["SPDXID"]: f for f in files

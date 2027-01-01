@@ -794,6 +794,27 @@ rc=$?
   && jq -e '.declaration.reasons | any(test("license"))' "$CHK" >/dev/null; } \
     && pass "the document is written without it, exit 2, and the check keeps the reasons" || fail "fallback rc=$rc $(jq -c .declaration "$CHK" 2>/dev/null)"
 
+echo "== a model and a collected dataset nested in other components =="
+# A model nested in a library is the document's model; a dataset a collector
+# marked, nested in it, is a dataset; uncollected nested data is not.
+cat > "$WORK/nested.json" <<'JSON'
+{"bomFormat":"CycloneDX","specVersion":"1.6","version":1,
+ "metadata":{"component":{"bom-ref":"app","name":"app","version":"1","type":"application"}},
+ "components":[{"bom-ref":"lib","name":"lib","version":"1","type":"library","components":[
+   {"bom-ref":"pkg:huggingface/acme/m@abc","name":"acme/m","version":"abc","type":"machine-learning-model",
+    "purl":"pkg:huggingface/acme/m@abc","components":[
+     {"bom-ref":"dataset:huggingface/acme/ds","name":"acme/ds","type":"data",
+      "properties":[{"name":"bomlens:dataset:collectedBy","value":"hf"}]},
+     {"bom-ref":"cfg","name":"cfg","type":"data"}]}]}]}
+JSON
+rm -f "$OUT"/*
+python3 -I "$CONV" convert --bom "$WORK/nested.json" --out-dir "$OUT" --prefix "$P" --stable 2>/dev/null
+rc=$?
+[ "$rc" -eq 0 ] && [ "$(jq -c '[.["@graph"][] | select(.type == "ai_AIPackage" or .type == "dataset_DatasetPackage") | [.type, .name]]' "$DOC" 2>/dev/null)" \
+    = '[["ai_AIPackage","acme/m"],["dataset_DatasetPackage","acme/ds"]]' ] \
+    && pass "a nested model and a nested collected dataset are written, uncollected nested data is not" \
+    || fail "nested model and dataset rc=$rc $(jq -c '[.["@graph"][]? | .type]' "$DOC" 2>/dev/null)"
+
 echo ""
 echo "Results: ${PASS} passed, ${FAIL} failed"
 [ "$FAIL" -eq 0 ]

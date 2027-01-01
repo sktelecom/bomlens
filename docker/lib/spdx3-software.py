@@ -374,7 +374,8 @@ def drop_zero_hashes(doc):
 
 
 def add_dependencies(doc, cdx):
-    """The dependency edges syft leaves out (spdx_dependencies.py)."""
+    """The dependency edges syft leaves out, and which component holds which
+    (spdx_dependencies.py)."""
     described = next(iter(root_ids(doc)), None)
     ids = spdx_dependencies.match_packages(cdx, [
         (p["spdxId"], p.get("software_packageUrl"), p.get("name"), p.get("software_packageVersion"))
@@ -400,6 +401,15 @@ def add_dependencies(doc, cdx):
             existing["to"] = existing["to"] + dependencies
         else:
             doc.relate(dependent, "dependsOn", dependencies)
+    # Which component holds which (spdx_dependencies.nesting), as `contains`.
+    held = {(e.get("from"), t) for e in doc.of_type("Relationship")
+            if e.get("relationshipType") == "contains" for t in e.get("to", [])}
+    by_holder = {}
+    for holder, nested in spdx_dependencies.nesting(cdx, ids):
+        if (holder, nested) not in held:
+            by_holder.setdefault(holder, []).append(nested)
+    for holder, nested in by_holder.items():
+        doc.relate(holder, "contains", nested)
     if lost:
         print("[spdx3] WARN: %d dependency edge(s) name a component the SPDX file does not hold." % lost,
               file=sys.stderr)
