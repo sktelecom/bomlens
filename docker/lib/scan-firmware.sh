@@ -116,30 +116,53 @@ _tmo() { if command -v timeout >/dev/null 2>&1; then timeout "$FW_UNPACK_TIMEOUT
 # (/bin/sh -> /bin/busybox) would resolve to the scanner's own files. A tool that
 # follows it would then report this image's busybox as the firmware's. So each
 # link is pointed back into the copy: an absolute target is read from the tree
-# root, as it would be on the device, and a link that still leads outside the
-# tree is removed. The original target of each absolute link rewritten is kept
-# in FW_LINK_ORIG (by the link's path inside the tree), for the container
-# store search (②.2, container_store_link_target).
+# root, as it would be on the device, and written as a relative target, so the
+# link still works when the rootfs is moved (FW_KEEP_ROOTFS) and package_lists.py
+# resolves it inside the root. A relative target that climbs past the root
+# stops there, as at / on the device, and is rewritten the same way. A link that
+# still leads outside the tree, through other links, is removed. The original
+# target of each link rewritten is kept in FW_LINK_ORIG (by
+# the link's path inside the extraction), for the container store search (②.2,
+# container_store_link_target), and in FW_LINK_TARGETS, for the file snapshot.
+#
+# contain_symlinks <tree> [<what>]: <tree> is the folder copy, or a filesystem
+# the unpack opened (the unsquashfs fallback, each image the carve pass opens),
+# and each such tree is its own root: an absolute link in a carved filesystem
+# is read from that filesystem, never from the extraction around it. The work is
+# contain-links.py's, one run per tree.
 declare -A FW_LINK_ORIG=()
-FW_LINK_TREE=""
+FW_LINK_TREE="$(realpath -s "$EXTRACT")"
+FW_LINK_TARGETS="$WORK/link-targets.jsonl"
+FW_LINKS_FAILED=""
 contain_symlinks() {
-    local tree="$1" link target dest removed=0
-    FW_LINK_TREE="$tree"
-    while IFS= read -r -d '' link; do
-        # Read whole, as container-stores.sh reads a link.
-        target="$(readlink "$link" && printf x)" || continue
-        target="${target%x}"; target="${target%$'\n'}"
-        case "$target" in /*) FW_LINK_ORIG["${link#"$tree"/}"]="$target" ;; esac
-        case "$target" in
-            /*) dest=$(realpath -m -s "$tree$target") ;;
-            *)  dest=$(realpath -m -s "$(dirname "$link")/$target") ;;
-        esac
-        case "$dest" in
-            "$tree"|"$tree"/*) [ "${target#/}" = "$target" ] || ln -sfn "$dest" "$link" ;;
-            *) rm -f "$link"; removed=$((removed + 1)) ;;
-        esac
-    done < <(find "$tree" -type l -print0 2>/dev/null)
-    [ "$removed" -eq 0 ] || echo "[firmware] removed ${removed} symbolic link(s) that point outside the folder."
+    local tree="$1" what="${2:-the folder}" key target
+    case "$tree" in "$FW_LINK_TREE"|"$FW_LINK_TREE"/?*) ;; *) return 0 ;; esac
+    [ -d "$tree" ] && [ ! -L "$tree" ] || return 0
+    # Without the helper, or when it fails, no link is left that could lead out.
+    # Either, and a link the helper could not change (exit 3), is recorded in
+    # the SBOM as the step firmware-links.
+    local rc=0
+    if command -v python3 >/dev/null 2>&1; then
+        python3 "$SCRIPT_DIR/contain-links.py" "$tree" "$FW_LINK_TREE" "$what" "$FW_LINK_TARGETS" \
+            > "$WORK/link-keys" || rc=$?
+    else
+        rc=127
+    fi
+    case "$rc" in
+        0) ;;
+        3) FW_LINKS_FAILED=1 ;;
+        *)
+            echo "[firmware] WARN: the symbolic links in ${what} could not be pointed inside it, so they are removed." >&2
+            FW_LINKS_FAILED=1
+            find "$tree" -type l -delete 2>/dev/null || true
+            rm -f "$WORK/link-keys"
+            return 0 ;;
+    esac
+    while IFS= read -r -d '' key && IFS= read -r -d '' target; do
+        FW_LINK_ORIG["$key"]="$target"
+    done < "$WORK/link-keys"
+    rm -f "$WORK/link-keys"
+    return 0
 }
 if [ -d "$FW" ]; then
     echo "[firmware] reading an unpacked folder; copying it for identification..."
@@ -168,6 +191,7 @@ if [ "$unpacked" = 0 ] && [ -f "$FW" ] && command -v unsquashfs >/dev/null 2>&1 
     echo "[firmware] falling back to unsquashfs..."
     note_tried unsquashfs
     _tmo unsquashfs -no-xattrs -f -d "$EXTRACT/squashfs-root" "$FW" >/dev/null 2>&1 || true
+    contain_symlinks "$FW_LINK_TREE/squashfs-root" "the filesystem squashfs-root"
     has_extracted && unpacked=1
 fi
 # 7z reads the container formats Windows deliveries arrive in — NSIS and Inno
@@ -262,6 +286,7 @@ extract_carved_filesystems() {
         # report when both fail.
         if opened_squashfs "$img" "$out" "$err"; then
             echo "[firmware] opened a carved squashfs image: ${img#"$EXTRACT"/}"
+            contain_symlinks "$(realpath -s "$out")" "the filesystem ${out#"$EXTRACT"/}"
             found=1
         else
             rm -rf "$out"
@@ -433,6 +458,16 @@ language_package_roots() {
         \( -name '*.dist-info' -o -name '*.egg-info' \))
 }
 
+# fw_root_name <path>: a root's path inside the extraction, "." for the
+# extraction itself.
+fw_root_name() {
+    case "$1" in
+        "$EXTRACT") printf '.' ;;
+        "$EXTRACT"/*) printf '%s' "${1#"$EXTRACT"/}" ;;
+        *) printf '%s' "$1" ;;
+    esac
+}
+
 # rootfs_twin: unblob's own unpacking of the image the carve pass opened as the
 # rootfs (<image>.extracted): <image>_extract/, or the chunk unblob carved at
 # offset 0 (<image>_extract/0-<end>.<handler>_extract/). Printed only when it
@@ -442,10 +477,25 @@ language_package_roots() {
 # unblob did unpack an archive in it (OpenWrt 25.12 keeps its apk scripts in a
 # scripts.tar.gz), it is still read, for what that archive holds.
 rootfs_twin() {
-    local img d n_root n
+    local img d n_root n real_extract real_d
     case "$ROOTFS" in *.extracted) img="${ROOTFS%.extracted}" ;; *) return 0 ;; esac
+    real_extract="$(realpath -e "$EXTRACT" 2>/dev/null)" || return 0
     n_root=$(find "$ROOTFS" -printf . 2>/dev/null | wc -c)
     for d in "$img"_extract/0-*_extract "$img"_extract; do
+        [ -e "$d" ] || [ -L "$d" ] || continue
+        # Only a folder of this extraction, reached without a link on the way,
+        # is a candidate: a link, or a path that leads elsewhere, would have the
+        # passes after this one read what it points at.
+        if [ -L "$d" ]; then
+            echo "[firmware] WARN: $(fw_root_name "$d") is a symbolic link, so it is not read as a copy of the rootfs." >&2
+            continue
+        fi
+        real_d="$(realpath -e "$d" 2>/dev/null)" || continue
+        case "$d" in "$EXTRACT"/?*) ;; *) real_d="" ;; esac
+        if [ -z "$real_d" ] || [ "$real_d" != "$real_extract/${d#"$EXTRACT"/}" ]; then
+            echo "[firmware] WARN: $(fw_root_name "$d") lies outside the unpacked image or is reached through a symbolic link, so it is not read as a copy of the rootfs." >&2
+            continue
+        fi
         [ -d "$d" ] || continue
         [ -z "$(find "$d" -mindepth 1 -type d -name '*_extract' -print -quit 2>/dev/null)" ] || continue
         n=$(find "$d" -printf . 2>/dev/null | wc -c)
@@ -498,15 +548,6 @@ container_store_link_target() {
     case "$p" in "$FW_LINK_TREE"/?*) p="${p#"$FW_LINK_TREE"/}" ;; *) return 1 ;; esac
     [ -n "${FW_LINK_ORIG[$p]+x}" ] || return 1
     printf '%s' "${FW_LINK_ORIG[$p]}"
-}
-# fw_root_name <path>: a root's path inside the extraction, "." for the
-# extraction itself.
-fw_root_name() {
-    case "$1" in
-        "$EXTRACT") printf '.' ;;
-        "$EXTRACT"/*) printf '%s' "${1#"$EXTRACT"/}" ;;
-        *) printf '%s' "$1" ;;
-    esac
 }
 # leave_out_container_stores <root> <prefix> [<where>]: the stores under
 # <root> moved out of the extraction, each recorded as <prefix><path>. A
@@ -644,7 +685,7 @@ if [ -n "$OUT_PREFIX" ]; then
         bash "$LIB/source-file-tree.sh" "$ROOTFS" "${OUT_PREFIX}_files.json" || true
     fi
     if [ -f "$LIB/source-snapshot.py" ] && [ -f "${OUT_PREFIX}_files.json" ]; then
-        python3 "$LIB/source-snapshot.py" \
+        BOMLENS_LINK_TARGETS="$FW_LINK_TARGETS" python3 "$LIB/source-snapshot.py" \
             "$ROOTFS" "${OUT_PREFIX}_files.json" "${OUT_PREFIX}_source.json" || true
     fi
 fi
@@ -1601,6 +1642,11 @@ for _failed in $SYFT_FAILED; do
 done
 if [ "$CBT_SETTLED" != true ] && command -v cve-bin-tool >/dev/null 2>&1; then
     mark_pipeline_warning "$OUTPUT" firmware-binaries
+fi
+# And when symbolic links of the unpacked image had to be removed wholesale or
+# could not be changed (contain_symlinks).
+if [ -n "$FW_LINKS_FAILED" ]; then
+    mark_pipeline_warning "$OUTPUT" firmware-links
 fi
 
 echo "[firmware] SBOM written: $OUTPUT (components=${NTOTAL}: packages=${NPKG}, binaries=${NBIN})"

@@ -1574,6 +1574,7 @@
     "firmwarePackages": "firmware package extraction",
     "firmwareExtraRoots": "additional firmware root filesystem extraction",
     "firmwareBinaries": "firmware binary identification",
+    "firmwareLinks": "firmware symbolic link handling",
     "cargoLockfile": "Cargo lock-file resolution",
     "goModTidy": "Go module resolution",
     "bundleLock": "Ruby Bundler lock resolution",

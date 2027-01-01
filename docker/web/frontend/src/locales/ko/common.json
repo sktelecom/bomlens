@@ -1574,6 +1574,7 @@
     "firmwarePackages": "펌웨어 패키지 추출",
     "firmwareExtraRoots": "추가 펌웨어 루트 파일시스템 추출",
     "firmwareBinaries": "펌웨어 바이너리 식별",
+    "firmwareLinks": "펌웨어 심볼릭 링크 처리",
     "cargoLockfile": "Cargo lock 파일 해석",
     "goModTidy": "Go 모듈 해석",
     "bundleLock": "Ruby Bundler lock 해석",

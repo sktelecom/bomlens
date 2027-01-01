@@ -851,11 +851,10 @@ D="$WORK/run-fw-lf-etc"; run_fw "$D" "$FW11"
     && pass "firmware: a folder name with a line break does not make a rootfs outside the extraction" \
     || fail "firmware line break etc: [$(pkgs "$D")] outside=$(outside_dirs "$D")" "$(grep -E 'rootfs candidate|container store' "$D.log")"
 
-# A carved squashfs keeps its absolute links (contain_symlinks runs on the
-# copied folder, before the carve pass), so a nested image can put
-# inner.sqfs_extract -> <victim> beside inner.sqfs. rootfs_twin then names
-# that link as the rootfs twin; its stores are not touched, since its real
-# path is not inside the unpacked image.
+# A nested image can put inner.sqfs_extract -> <victim> beside inner.sqfs.
+# The carve pass points that absolute link into the carved tree it sits in,
+# and rootfs_twin does not take a link as the rootfs twin, so the victim's
+# stores are never reached.
 if command -v mksquashfs >/dev/null 2>&1 && command -v unsquashfs >/dev/null 2>&1; then
     V="$WORK/victim-twin"; mkdir -p "$V/var/lib/docker/overlay2/abc/diff"
     : > "$V/var/lib/docker/overlay2/abc/diff/precious"
@@ -872,8 +871,8 @@ if command -v mksquashfs >/dev/null 2>&1 && command -v unsquashfs >/dev/null 2>&
     D="$WORK/run-fw-carved-link"; run_fw "$D" "$FW12"
     [ -f "$V/var/lib/docker/overlay2/abc/diff/precious" ] && [ "$(pkgs "$D")" = device-alpha ] \
         && ! prop "$D" | grep -qF -- "$V" && [ -z "$(prop "$D")" ] \
-        && grep -q 'are not left out: it is not inside the unpacked image' "$D.log" \
-        && pass "firmware: a rootfs twin that is a link out of the extraction has none of its stores moved" \
+        && grep -q 'inner.sqfs_extract is a symbolic link, so it is not read as a copy of the rootfs' "$D.log" \
+        && pass "firmware: a rootfs twin that is a link is not read, and none of the victim's stores are moved" \
         || fail "firmware carved link twin: [$(pkgs "$D")] [$(prop "$D")]" \
                 "$(find "$V" | head -3; grep -E 'rootfs candidate|carved|container store' "$D.log")"
 else
