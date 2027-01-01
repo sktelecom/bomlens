@@ -1481,6 +1481,55 @@ JSON
 [ "$npl_more" = '[["h",[["f",["f2"]],["cfg",[]]]],["lib",[]],["ds",[]]]' ] \
     && pass "nested components: a package inside a file is listed, uncollected nested data stays under its holder" \
     || fail "nested components in files and data" "$npl_more"
+# An AI usage item nested in a component or in a service is set aside by the
+# conformance check as a top-level one is, with its edges.
+cat > "$WORK/npl-aiu.json" <<'JSON'
+{"bomFormat":"CycloneDX","specVersion":"1.6","version":1,
+ "metadata":{"component":{"type":"firmware","name":"prod","version":"1","bom-ref":"root","purl":"pkg:generic/prod@1"}},
+ "dependencies":[{"ref":"root","dependsOn":["app"]},{"ref":"app","dependsOn":["aiu"]}],
+ "components":[{"type":"library","name":"app","version":"1.0","bom-ref":"app","purl":"pkg:npm/app@1.0",
+   "licenses":[{"license":{"id":"MIT"}}],"components":[
+   {"type":"application","name":"openai-call","bom-ref":"aiu","properties":[{"name":"bomlens:ai:usage","value":"hosted-model"}]}]}],
+ "services":[{"name":"gw","bom-ref":"gw","services":[
+   {"name":"chat","bom-ref":"svc","properties":[{"name":"bomlens:ai:usage","value":"ai-service"}]}]}]}
+JSON
+npl_aiu_log=$(MODE=ANALYZE bash "$LIB/validate-sbom.sh" "$WORK/npl-aiu.json" "$WORK/npl-aiu-val" "prod" 2>&1)
+{ [ "$(jq -r '.softwareComponentCount' "$WORK/npl-aiu-val_conformance.json")" = 1 ] \
+  && printf '%s\n' "$npl_aiu_log" | grep -q 'AI usage items (2) are listed, not measured' \
+  && [ "$(jq -r '[.checks[]? | select(.id == "name-version" or .id == "purl") | .status] | unique | join(",")' "$WORK/npl-aiu-val_conformance.json")" = pass ]; } \
+    && pass "nested components: a nested AI usage item, in a component or a service, is set aside by the conformance check" \
+    || fail "nested AI usage item measured" "$(jq -c '{softwareComponentCount, c: [.checks[]? | select(.id == "name-version" or .id == "purl") | {id, status}]}' "$WORK/npl-aiu-val_conformance.json" 2>&1) $npl_aiu_log"
+# A component written twice under one bom-ref, at the top and nested, a file
+# child too, is counted once by the risk report and the gate (as the web UI
+# counts it).
+cat > "$WORK/npl-dup.json" <<'JSON'
+{"bomFormat":"CycloneDX","components":[
+ {"bom-ref":"a","name":"a","version":"1","properties":[{"name":"bomlens:malicious","value":"true"}]},
+ {"bom-ref":"h","name":"h","version":"1","components":[
+   {"bom-ref":"a","name":"a","version":"1","properties":[{"name":"bomlens:malicious","value":"true"}]},
+   {"bom-ref":"h#f","name":"f","type":"file","properties":[{"name":"bomlens:malicious","value":"true"}]},
+   {"bom-ref":"h#f","name":"f","type":"file","properties":[{"name":"bomlens:malicious","value":"true"}]},
+   {"name":"x","version":"2","properties":[{"name":"bomlens:malicious","value":"true"}]}]}]}
+JSON
+mkdir -p "$WORK/npl-dup-risk" && cp "$WORK/npl-dup.json" "$WORK/npl-dup-risk/p_bom.json"
+npl_dup_risk=$( cd "$WORK/npl-dup-risk" && bash "$LIB/generate-risk-report.sh" p p 2>&1 )
+bash "$LIB/evaluate-gate.sh" "$WORK/npl-dup.json" "$WORK/npl-dup" malicious-package >/dev/null 2>&1
+{ printf '%s\n' "$npl_dup_risk" | grep -q "malicious=3)" \
+  && grep -q "3 component(s) flagged malicious: a@1, f@?, x@2" "$WORK/npl-dup_gate.result"; } \
+    && pass "nested components: the risk report and the gate count a bom-ref written twice once" \
+    || fail "duplicate bom-refs counted twice" "$npl_dup_risk $(cat "$WORK/npl-dup_gate.result" 2>&1)"
+# A scan-target mark this run did not write, nested in a plain component: the
+# marked component is read as any holder, its file stays under it.
+npl_nt=$(MODE=ANALYZE jq -c "$(cat "$LIB/source-project.jq")"'
+sp_listed | map([.name, ((.components // []) | map(.name))])' <<'JSON' 2>&1
+{"components":[{"type":"application","name":"h","bom-ref":"h","components":[
+  {"type":"firmware","name":"T","bom-ref":"T","properties":[{"name":"bomlens:scan-target","value":"true"}],
+   "components":[{"type":"file","name":"tf","bom-ref":"tf"},{"type":"library","name":"p","bom-ref":"p"}]}]}]}
+JSON
+)
+[ "$npl_nt" = '[["h",[]],["T",["tf"]],["p",[]]]' ] \
+    && pass "nested components: an unhonoured mark is read as any holder, its file staying under it" \
+    || fail "unhonoured nested mark" "$npl_nt"
 # A firmware holding 20000 packages, each holding one more: one walk, not a
 # search per component.
 jq -nc '{bomFormat:"CycloneDX",specVersion:"1.6",components:[{type:"firmware",name:"fw","bom-ref":"fw",components:[range(0;20000) as $i | {type:"library",name:"p\($i)",version:"1","bom-ref":"p\($i)",components:[{type:"library",name:"q\($i)",version:"1","bom-ref":"q\($i)"}]}]}]}' > "$WORK/npl-wide.json"

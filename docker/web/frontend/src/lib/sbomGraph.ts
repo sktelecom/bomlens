@@ -274,7 +274,9 @@ function collectPackages(
 ): void {
   if (!Array.isArray(components)) return;
   for (const c of components as RawComponent[]) {
-    if (c && typeof c === "object" && isPart(c, inPart, layers)) {
+    // An entry that is not an object is not a component (the server's _dicts).
+    if (!c || typeof c !== "object") continue;
+    if (isPart(c, inPart, layers)) {
       collectPackages(c.components, isModuleParent(c, inPart), out, nested, under, layers);
     } else if (c && typeof c === "object" && isScanTarget(c) && Array.isArray(c.components)) {
       // Outside a merge the scanned artifact keeps its place, and what is nested
@@ -440,10 +442,15 @@ export function setAsideUntrustedMarks(
       }
       const nested = c.components;
       if (marked(c) && Array.isArray(nested)) {
+        // Read as any component holding others: its files and uncollected
+        // data stay under it, the rest is listed after it (sp_hoist).
         unmark(c);
-        delete c.components;
+        const lifted = listedBelow(c);
+        const own = nested.filter((k) => !isNestedListed(k)).map(fileKeep);
+        if (own.length) c.components = own;
+        else delete c.components;
         out.push(c);
-        for (let k = nested.length - 1; k >= 0; k--) pending.push(nested[k]);
+        for (let k = lifted.length - 1; k >= 0; k--) pending.push(lifted[k]);
         continue;
       }
       unmark(c);

@@ -184,10 +184,15 @@ def _sp_nested_tag: "\u0000bomlens:nested";
 
 def _sp_hoist($inpart):
   [ .[]? | if sp_is_part($inpart; false) then sp_is_module_parent($inpart) as $m | ((.components // []) | _sp_hoist($m))[]
-           elif (sp_is_layer_root or sp_is_scan_target or sp_is_unhonoured_project or sp_is_unhonoured_layer_root
-                or sp_is_unhonoured_scan_target)
-                and (.components | type) == "array"
+           elif (sp_is_layer_root or sp_is_scan_target) and (.components | type) == "array"
            then (del(.components)), (.components | _sp_hoist(false))[]
+           # A mark this run does not honour: read as any component holding
+           # others (below), its files staying under it, without the tag.
+           elif (sp_is_unhonoured_project or sp_is_unhonoured_layer_root or sp_is_unhonoured_scan_target)
+                and (.components | type) == "array"
+           then ([ .components[] | select(sp_is_nested_listed | not) | _sp_file_keep ]) as $own
+                | (if $own == [] then del(.components) else .components = $own end),
+                  ([ _sp_listed_below ] | _sp_hoist(false))[]
            elif type == "object" and (.components | type) == "array" and any(_sp_listed_below; true)
            then ([ .components[] | select(sp_is_nested_listed | not) | _sp_file_keep ]) as $own
                 | (if $own == [] then del(.components) else .components = $own end),
@@ -355,3 +360,20 @@ def sp_measured_view: sp_view(false) | .components = ((.components // []) | sp_h
 def sp_product_part_refs: sp_part_refs(sp_has_layers);
 def sp_product_view: sp_view(sp_has_layers);
 def sp_product_flat: sp_has_layers as $l | (.components // []) | sp_flat(false; $l);
+
+# Every component of a document at any depth, each one before what is nested
+# in it, once by bom-ref: a nested one whose bom-ref a component at the top of
+# components[] or an earlier nested one already carries is left out, and what
+# it holds is still read. The same set as the web server's _every_component,
+# read by the risk report's and the gate's counts over every depth.
+def sp_every_component:
+  [ .components | arrays | .[] | objects ] as $top
+  | ([ $top[] | .["bom-ref"] | strings ] | map({key: ., value: true}) | from_entries) as $t
+  | foreach ($top[] | ([., false], ((.components | arrays | .[] | objects)
+                                    | recurse(.components | arrays | .[] | objects) | [., true]))) as [$c, $n]
+      ({s: $t, e: null};
+       ($c["bom-ref"]) as $r
+       | if $n and ($r | type) == "string"
+         then (if .s[$r] then .e = null else .s[$r] = true | .e = $c end)
+         else .e = $c end;
+       .e | select(. != null));

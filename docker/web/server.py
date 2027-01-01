@@ -1967,12 +1967,25 @@ def _nested_ai_components(roots):
 def _packages_with_nested_ai(data, comps):
     """_source_packages(comps) plus the nested models and datasets of the
     document that it does not already list (compared on the document's own
-    objects, so a listed copy of a component still counts as listing it)."""
+    objects, so a listed copy of a component still counts as listing it, and
+    by bom-ref)."""
     origins = set()
     out = _source_packages(comps, origins=origins)
     root = _as_dict(_as_dict(data.get("metadata")).get("component"))
     nested = _nested_ai_components([root] + _dicts(data.get("components")))
-    return out + [n for n in nested if id(n) not in origins]
+    # Once by bom-ref, as _source_packages lists components.
+    refs = {c.get("bom-ref") for c in out if isinstance(c.get("bom-ref"), str)}
+    added = []
+    for n in nested:
+        if id(n) in origins:
+            continue
+        ref = n.get("bom-ref")
+        if isinstance(ref, str):
+            if ref in refs:
+                continue
+            refs.add(ref)
+        added.append(n)
+    return out + added
 
 
 def _sound_components(data):
@@ -3151,10 +3164,18 @@ def _set_aside_untrusted_marks(data, names):
                 continue
             nested = c.get("components")
             if marked(c) and isinstance(nested, list):
+                # Read as any component holding others (_source_packages): its
+                # files and uncollected data stay under it, the rest is
+                # listed after it (sp_hoist).
                 unmark(c)
-                del c["components"]
+                lifted = _listed_below(c)
+                own = [_file_keep(k) for k in nested if not _is_nested_listed(k)]
+                if own:
+                    c["components"] = own
+                else:
+                    del c["components"]
                 out.append(c)
-                pending.extendleft(reversed(nested))
+                pending.extendleft(reversed(lifted))
                 continue
             unmark(c)
             out.append(c)
@@ -3317,13 +3338,13 @@ def _is_nested_listed(c):
         and (c.get("type") != "data" or _is_collected_dataset(c))
 
 
-def _every_component(comps):
+def _every_component(comps, key="components"):
     """Every component object of a list, at any depth, in document order (each
     one before what is nested in it). A nested one whose bom-ref is already
     taken by a component of the top level or by an earlier nested one is left
     out, as _source_packages leaves it out of the rows; what it holds is still
-    read. A stack, not recursion,
-    so a deep document cannot exhaust it."""
+    read. A stack, not recursion, so a deep document cannot exhaust it. With
+    key="services", the same over services[] and the services nested in them."""
     top = _dicts(comps)
     seen = {c["bom-ref"] for c in top if isinstance(c.get("bom-ref"), str)}
     out = []
@@ -3336,7 +3357,7 @@ def _every_component(comps):
                 seen.add(ref)
             out.append(c)
         # What a left-out copy holds is still read.
-        stack.extend((k, True) for k in reversed(_dicts(c.get("components"))))
+        stack.extend((k, True) for k in reversed(_dicts(c.get(key))))
     return out
 
 
@@ -3391,10 +3412,9 @@ def _source_packages(comps, in_part=False, layers=None, origins=None):
     if all(n is None for n in nested):
         return out
     # Once by bom-ref (sp_dedupe_nested): a component listed from inside
-    # another one is left out when the same bom-ref is already listed. Its
-    # object is then not counted as listed in origins, so a caller that lists
-    # nested models and datasets apart (_packages_with_nested_ai) still lists
-    # each of those objects once, as assess-ai-risk.sh judges each one.
+    # another one is left out when the same bom-ref is already listed, a model
+    # or a dataset too (the row, and its assessment, is the listed one's). Its
+    # object stays in origins, so _packages_with_nested_ai does not add it back.
     seen = {c.get("bom-ref") for c, n in zip(out, nested)
             if n is None and isinstance(c.get("bom-ref"), str)}
     kept = []
@@ -3402,8 +3422,6 @@ def _source_packages(comps, in_part=False, layers=None, origins=None):
         ref = c.get("bom-ref") if n is not None else None
         if isinstance(ref, str):
             if ref in seen:
-                if origins is not None:
-                    origins.discard(id(n))
                 continue
             seen.add(ref)
         kept.append(c)
@@ -3549,7 +3567,7 @@ def _ai_usage_list(data):
     # Every depth: an item nested in another component is listed too, once by
     # bom-ref, as the component rows read nested components.
     comps = _every_component(data.get("components"))
-    services = _dicts(data.get("services"))
+    services = _every_component(data.get("services"), "services")
     model_names = {
         c.get("bom-ref"): c.get("name")
         for c in comps
@@ -4391,11 +4409,8 @@ def sbom_summary(run_id, max_rows=MAX_COMPONENT_ROWS):
         summary["outboundLicense"] = outbound
         conflict_counts = {"incompatible": 0, "conditional": 0, "unknown": 0, "compatible": 0}
         # Nested components count too, as normalize-sbom.sh stamps them and
-        # evaluate-gate.sh counts them.
-        stack = list(reversed(_dicts(comps)))
-        while stack:
-            c = stack.pop()
-            stack.extend(reversed(_dicts(c.get("components"))))
+        # evaluate-gate.sh counts them, once by bom-ref (_every_component).
+        for c in _every_component(comps):
             v = next(
                 (
                     p.get("value")
@@ -4411,14 +4426,9 @@ def sbom_summary(run_id, max_rows=MAX_COMPONENT_ROWS):
     # large SBOM too. Omitted when zero: the tile appears only when there is
     # something to act on, and its absence never claims the scan was clean —
     # the snapshot may simply not have been bundled.
-    # Nested components count too, as evaluate-gate.sh counts them.
-    malicious_count = 0
-    for c in comps:
-        if not isinstance(c, dict):
-            continue
-        if _is_malicious(c):
-            malicious_count += 1
-        malicious_count += len(_nested_malicious(c))
+    # Nested components count too, as evaluate-gate.sh counts them, once by
+    # bom-ref (_every_component).
+    malicious_count = sum(1 for c in _every_component(comps) if _is_malicious(c))
     if malicious_count:
         summary["maliciousCount"] = malicious_count
     if assessed_models:

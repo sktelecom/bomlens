@@ -245,23 +245,28 @@ fi
 # it is a package: a hosted model has no version or licence to carry, and an
 # instruction file is not delivered. Counting them would fail an otherwise
 # complete SBOM, and a model the project only calls would pull in every G7
-# check for a card nobody here can read. The checks run on a copy without them.
-if jq -e '[(.components // [])[], (.services // [])[]]
-          | any(type == "object" and any(.properties[]?; .name == "bomlens:ai:usage"))' "$SBOM" >/dev/null 2>&1; then
+# check for a card nobody here can read. The checks run on a copy without them,
+# at every depth of components[] and services[] (an item nested in another
+# component is set aside too, and what it holds takes its place).
+# shellcheck disable=SC2016  # a jq program; $k is a jq variable.
+AI_USAGE_DEF='def aiu: type == "object" and any(.properties[]?; .name == "bomlens:ai:usage");
+  def aiu_all: (.components, .services) | arrays | .[] | objects | recurse((.components, .services) | arrays | .[] | objects);
+  def aiu_strip($k): if type == "array" then [ .[] | if aiu then ((.[$k] | arrays | aiu_strip($k))[]) elif type == "object" and (.[$k] | type) == "array" then .[$k] |= aiu_strip($k) else . end ] else . end;'
+if jq -e "$AI_USAGE_DEF"'any(aiu_all; aiu)' "$SBOM" >/dev/null 2>&1; then
     AI_USAGE_FREE=$(mktemp)
     trap 'rm -f "${SHAPE_FREE:-}" "$AI_USAGE_FREE"' EXIT
-    if jq 'def aiu: type == "object" and any(.properties[]?; .name == "bomlens:ai:usage");
-           ([(.components // [])[], (.services // [])[] | select(aiu) | .["bom-ref"] // empty]) as $gone
-           | def kept: type != "string" or ((. as $x | $gone | index($x)) | not);
-           if (.components | type) == "array" then .components |= map(select(aiu | not)) else . end
-           | if (.services | type) == "array" then .services |= map(select(aiu | not)) else . end
+    if jq "$AI_USAGE_DEF"'
+           ([aiu_all | select(aiu) | .["bom-ref"] | strings] | map({key: ., value: true}) | from_entries) as $gone
+           | def kept: type != "string" or ($gone[.] | not);
+           if (.components | type) == "array" then .components |= aiu_strip("components") else . end
+           | if (.services | type) == "array" then .services |= aiu_strip("services") else . end
            | if (.dependencies | type) == "array" then
                .dependencies |= map(if type == "object" then
                                       select(.ref | kept)
                                       | if (.dependsOn | type) == "array" then .dependsOn |= map(select(kept)) else . end
                                     else . end)
              else . end' "$SBOM" > "$AI_USAGE_FREE" 2>/dev/null; then
-        echo "[validate] AI usage items ($(jq '[(.components // [])[], (.services // [])[]] | map(select(type == "object" and any(.properties[]?; .name == "bomlens:ai:usage"))) | length' "$SBOM")) are listed, not measured"
+        echo "[validate] AI usage items ($(jq "$AI_USAGE_DEF"'[aiu_all | select(aiu)] | length' "$SBOM")) are listed, not measured"
         SBOM="$AI_USAGE_FREE"
     else
         echo "[validate] WARN: could not set the AI usage items aside; they are measured with the rest" >&2

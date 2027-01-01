@@ -581,6 +581,27 @@ describe("the projects of a source tree", () => {
     expect(sbom.components![0].components).toHaveLength(3);
   });
 
+  it("reads an unhonoured mark nested in a component as any holder, its file staying under it", () => {
+    const sbom: RawSbom = {
+      components: [
+        { "bom-ref": "h", name: "h", type: "application",
+          components: [
+            { "bom-ref": "T", name: "T", type: "firmware", properties: TARGET_PROPS.slice(),
+              components: [
+                { "bom-ref": "tf", name: "tf", type: "file" },
+                { "bom-ref": "p", name: "p", version: "1", type: "library" },
+              ] },
+          ] },
+      ],
+    };
+    setAsideUntrustedMarks(sbom, ["bomlens:scan-target"]);
+    const held = sbom.components![0].components!;
+    expect(held.map((c) => c.name)).toEqual(["T", "p"]);
+    expect(held[0].components!.map((c) => c.name)).toEqual(["tf"]);
+    // h, T and p, as validate-sbom.sh and the server list them.
+    expect(parseSbomGraph(sbom).componentCount).toBe(3);
+  });
+
   it("lists a package inside a nested file, and keeps uncollected nested data under its holder", () => {
     const sbom: RawSbom = {
       metadata: { component: { "bom-ref": "root", name: "N", version: "1" } },

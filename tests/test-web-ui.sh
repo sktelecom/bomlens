@@ -4729,6 +4729,41 @@ ai = {"components": [{"name": "lib", "type": "library", "components": [
         {"name": "again", "bom-ref": "u1", "properties": [{"name": "bomlens:ai:usage", "value": "model"}]}]}]}
 rows, _ = server._ai_usage_list(ai)
 assert [r["name"] for r in rows] == ["gpt"], rows
+svc = {"services": [{"name": "gw", "services": [
+    {"name": "chat", "bom-ref": "s1", "properties": [{"name": "bomlens:ai:usage", "value": "ai-service"}]},
+    {"name": "chat-again", "bom-ref": "s1", "properties": [{"name": "bomlens:ai:usage", "value": "ai-service"}]}]}]}
+rows, _ = server._ai_usage_list(svc)
+assert [r["name"] for r in rows] == ["chat"], rows
+# Malicious and license-conflict totals count each bom-ref once at any depth,
+# a file child included, as the risk report and the gate count them.
+dup = {"bomFormat": "CycloneDX",
+       "metadata": {"component": {"name": "app", "version": "1", "licenses": [{"license": {"id": "Apache-2.0"}}]}},
+       "components": [
+           {"bom-ref": "a", "name": "a", "version": "1", "type": "library",
+            "properties": [{"name": "bomlens:malicious", "value": "true"},
+                           {"name": "bomlens:licenseConflict", "value": "incompatible"}]},
+           {"bom-ref": "h", "name": "h", "version": "1", "type": "library", "components": [
+               {"bom-ref": "a", "name": "a", "version": "1", "type": "library",
+                "properties": [{"name": "bomlens:malicious", "value": "true"},
+                               {"name": "bomlens:licenseConflict", "value": "incompatible"}]},
+               {"bom-ref": "h#f", "name": "f", "type": "file",
+                "properties": [{"name": "bomlens:malicious", "value": "true"}]},
+               {"bom-ref": "h#f", "name": "f", "type": "file",
+                "properties": [{"name": "bomlens:malicious", "value": "true"}]}]}]}
+json.dump(dup, open(os.path.join(os.environ["SBOM_OUTPUT_DIR"], "nestdup_1.0_bom.json"), "w"))
+d = server.sbom_summary("nestdup_1.0")
+assert d["maliciousCount"] == 2, d.get("maliciousCount")
+assert d["conflictCounts"]["incompatible"] == 1, d["conflictCounts"]
+os.remove(os.path.join(os.environ["SBOM_OUTPUT_DIR"], "nestdup_1.0_bom.json"))
+# A scan-target mark this run did not write, nested in a plain component: the
+# marked component is read as any holder, its file stays under it, its
+# package is listed (the same in validate-sbom.sh and the web UI).
+nt = {"components": [{"type": "application", "name": "h", "bom-ref": "h", "components": [
+    {"type": "firmware", "name": "T", "bom-ref": "T", "properties": [{"name": "bomlens:scan-target", "value": "true"}],
+     "components": [{"type": "file", "name": "tf", "bom-ref": "tf"}, {"type": "library", "name": "p", "bom-ref": "p"}]}]}]}
+server._set_aside_untrusted_marks(nt, ("bomlens:scan-target",))
+got = server._source_packages(nt["components"])
+assert [(c["name"], [k["name"] for k in c.get("components", [])]) for c in got] == [("h", []), ("T", ["tf"]), ("p", [])], got
 bt = os.path.join(os.environ["SBOM_OUTPUT_DIR"], "nestbt_1.0")
 os.makedirs(bt, exist_ok=True)
 json.dump({"components": [{"name": "app", "type": "library", "components": [
@@ -4799,9 +4834,9 @@ else
     fail "nested AI listing in list_scans/sbom_summary is wrong (see assertion above)"
 fi
 rm -f "$OUT"/aimo_1.0_* "$OUT"/aimp_1.0_* "$OUT"/aimq_1.0_*
-# A nested model that shares its bom-ref with a top-level one is still listed
-# and counted as a model of its own, as assess-ai-risk.sh judges each object;
-# a plain package written twice under one bom-ref is listed once.
+# One row per bom-ref: a nested model that shares its bom-ref with a top-level
+# one is not listed again, and the row's assessment is the listed one's; a
+# plain package written twice under one bom-ref is listed once.
 cat > "$OUT/aimd_1.0_bom.json" <<'JSON'
 {"bomFormat":"CycloneDX","metadata":{"component":{"name":"app","version":"9","type":"application"}},
  "components":[
@@ -4820,13 +4855,16 @@ sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
 import server
 s = server.sbom_summary("aimd_1.0")
 names = [r["name"] for r in s["componentList"]]
-assert sorted(names) == ["holder", "nested-m", "pkg", "top-m"], names
-assert s["assessCounts"] == {"ok": 1, "conditional": 0, "caution": 0, "review": 1}, s
+assert names == ["top-m", "pkg", "holder"], names
+assert s["components"] == 3, s["components"]
+assert s["assessCounts"] == {"ok": 1, "conditional": 0, "caution": 0, "review": 0}, s
+row = next(r for r in server.list_scans() if r["id"] == "aimd_1.0")
+assert row["components"] == 3 and server._diag_sbom_facts("aimd_1.0")[0] == 3, row
 PY
 then
-    pass "a nested model sharing a bom-ref is still listed and assessed; a plain duplicate is listed once"
+    pass "one row per bom-ref: a nested model sharing a bom-ref is not listed again, its assessment is the listed one's"
 else
-    fail "nested model with a shared bom-ref dropped, or a plain duplicate listed twice"
+    fail "a component written twice under one bom-ref is listed or counted twice"
 fi
 rm -f "$OUT"/aimd_1.0_*
 
