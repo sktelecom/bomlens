@@ -719,7 +719,12 @@ cdx_checks() {
          | select((\$knowntypes | index(\$ty)) == null) | \$pu ]) as \$unk_type
     | (\$okvers | split(\" \")) as \$vers
     | ((.specVersion // \"\") | tostring) as \$sv
-    | ((\$c | map(select((.licenses // []) | length > 0)) | length)) as \$lic_ok
+    # The licence row reads the entries that can carry a licence: a file or an
+    # operating-system entry does not, and is not counted (as licenseCoverage,
+    # the set the --fail-on license-coverage gate cites, leaves it out).
+    | ([ \$c[] | select(.type != \"file\" and .type != \"operating-system\") ]) as \$lc
+    | (\$lc | length) as \$ltot
+    | ((\$lc | map(select((.licenses // []) | length > 0)) | length)) as \$lic_ok
     | ((\$c | map(select(has_hash or bsi_files_all(has_hash))) | length)) as \$hash_ok
     | (if \$structEdges != null then \$structEdges
        else ([ .dependencies[]? | .dependsOn[]? ] | length) end) as \$dep_edges
@@ -882,11 +887,11 @@ cdx_checks() {
                    elif \$agg==\"unknown\" then \", graph completeness unknown (no positive evidence found, not a defect)\"
                    else \", declared \(\$agg)\" end)), missing:[]},
        {id:\"license\", label:\"License coverage (>= \(\$licmin)%, recommended)\", required:false,
-        source:(if \$tot==0 then \"na\" else \"auto\" end),
-        naKind:(if \$tot==0 then \"not-applicable\" else \"\" end),
-        status:(if \$tot>0 and pct(\$lic_ok;\$tot) >= \$licmin then \"pass\" else \"warn\" end),
-        detail:(if \$tot==0 then \"nothing to measure\"
-                else \"\(pct(\$lic_ok;\$tot))% (\(\$lic_ok)/\(\$tot))\" end), missing:[]},
+        source:(if \$ltot==0 then \"na\" else \"auto\" end),
+        naKind:(if \$ltot==0 then \"not-applicable\" else \"\" end),
+        status:(if \$ltot>0 and pct(\$lic_ok;\$ltot) >= \$licmin then \"pass\" else \"warn\" end),
+        detail:(if \$ltot==0 then \"nothing to measure\"
+                else \"\(pct(\$lic_ok;\$ltot))% (\(\$lic_ok)/\(\$ltot))\" end), missing:[]},
        {id:\"hash\", label:\"Hash coverage (>= \(\$hashmin)%, recommended)\", required:false,
         source:(if \$tot==0 then \"na\" else \"auto\" end),
         naKind:(if \$tot==0 then \"not-applicable\" else \"\" end),

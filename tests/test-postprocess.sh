@@ -1626,8 +1626,7 @@ flt_sp=$(MODE=SOURCE jq -c "$(cat "$LIB/source-project.jq")"'[ (sp_listed | map(
     && pass "source projects: what two projects hold is listed and counted once by bom-ref, the counts, the gate and the risk report agreeing" \
     || fail "source project children listed or counted twice" "$flt_sp $(jq -r '.softwareComponentCount' "$WORK/flt-sp-val_conformance.json" 2>&1) $(sed -n 1p "$WORK/flt-sp_summary.result") $(cat "$WORK/flt-sp_gate.result" 2>&1)"
 # An image scan's artifact holding a file without a hash or a license: the file
-# is measured once the artifact is set aside, so the license and hash rows
-# count it (2 of 3), and the closing summary counts the two packages.
+# is measured once the artifact is set aside: the hash row counts it (2 of 3) and the license row does not (a file carries no license, 2 of 2), and the closing summary counts the two packages.
 jq -n '{bomFormat:"CycloneDX",specVersion:"1.6",version:1,
   metadata:{component:{"bom-ref":"root",name:"prod",version:"1",type:"application",licenses:[{license:{id:"MIT"}}]}},
   components:[{"bom-ref":"img",name:"img",version:"1",type:"container",purl:"pkg:oci/img@sha256%3Aab",
@@ -1642,7 +1641,7 @@ MODE=IMAGE bash "$LIB/validate-sbom.sh" "$WORK/flt-img.json" "$WORK/flt-img-val"
 printf 'components\t0\nlicensed\t0\n' > "$WORK/flt-img_summary.result"
 (export MODE=IMAGE; . "$LIB/pipeline-step.sh"; refresh_summary_counts "$WORK/flt-img.json" "$WORK/flt-img_summary.result")
 flt_img=$(jq -c '[.softwareComponentCount, ([.checks[] | select(.id == "license" or .id == "hash" or .id == "file-identifier") | [.id, .status, .detail]])]' "$WORK/flt-img-val_conformance.json" 2>&1)
-[ "$flt_img" = '[2,[["file-identifier","warn","0% (0/1)"],["license","warn","66% (2/3)"],["hash","pass","66% (2/3)"]]]' ] \
+[ "$flt_img" = '[2,[["file-identifier","warn","0% (0/1)"],["license","pass","100% (2/2)"],["hash","pass","66% (2/3)"]]]' ] \
   && [ "$(sed -n 1p "$WORK/flt-img_summary.result")" = "$(printf 'components\t2')" ] \
     && pass "nested components: the files of an image scan's artifact are measured when the artifact is set aside" \
     || fail "scan target files left out of the conformance measurement" "$flt_img $(sed -n 1p "$WORK/flt-img_summary.result")"
@@ -23174,6 +23173,12 @@ MODE=MERGE bash "$LIB/generate-notice.sh" "$CNT/lrdata.json" "$CNT/lrdata-n" X >
 grep -q '^Counted: ' "$CNT/lrdata-n_NOTICE.txt" && grep '^Counted:' "$CNT/lrdata-n_NOTICE.txt" | grep -q '1 input root of the merge' \
     && pass "NOTICE (merge): the Counted line is there and names the input root" || fail "NOTICE counted line (merge)" "$(grep '^Total\|^Counted' "$CNT/lrdata-n_NOTICE.txt")"
 # The report heads give the same number (a document with files, the scan target and a layer root in a merge).
+# The licence row and licenseCoverage read the same entries (files and operating-system entries are in neither).
+MODE=SOURCE bash "$LIB/validate-sbom.sh" "$CNT/source.json" "$CNT/srcl" X >/dev/null 2>&1
+{ [ "$(jq -r '[.checks[] | select(.id == "license")][0].detail' "$CNT/srcl_conformance.json")" = "100% (4/4)" ] \
+  && [ "$(jq -c '.licenseCoverage | [.declared, .total, .pct]' "$CNT/srcl_conformance.json")" = "[4,4,100]" ]; } \
+    && pass "the licence row and licenseCoverage both read 4/4 with three top-level files in the document" \
+    || fail "licence row against licenseCoverage" "$(jq -c '[.licenseCoverage, ([.checks[] | select(.id == "license")][0].detail)]' "$CNT/srcl_conformance.json")"
 # An AI SBOM: the licence coverage the gate cites is the one the licence row shows (components[] without the document root), and softwareComponentCount is the new count.
 MODE=ANALYZE bash "$LIB/validate-sbom.sh" "$FIX/notice-ai-licenses.json" "$CNT/ail" X >/dev/null 2>&1
 MODE=ANALYZE bash "$LIB/evaluate-gate.sh" "$FIX/notice-ai-licenses.json" "$CNT/ail" license-coverage=90 >/dev/null 2>&1
