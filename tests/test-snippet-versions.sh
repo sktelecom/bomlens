@@ -170,6 +170,18 @@ c="$(jq -c '.components[0] | [.version, .purl, .cpe, ([.properties[] | select(.n
 jq 'map_values(map(.file |= "uniqlib/" + .))' "$TMP/whole-uniqlib.json" > "$TMP/whole-top.json"
 run "$TMP/uniqtree" "$TMP/whole-top.json" SCANOSS_VERSION_INDEX="$TMP/uniq.sqlite3"
 [ "$(jq -r '.components[0].version' "$TMP/whole-out.json")" = "2.0" ] && pass "a top folder the engine kept is left out, whatever its name" || fail "top folder" "$(cat "$TMP/whole-out.json")"
+jq 'map_values(map(.file |= "other/" + .))' "$TMP/whole-uniqlib.json" > "$TMP/whole-top.json"
+run "$TMP/uniqtree" "$TMP/whole-top.json" SCANOSS_VERSION_INDEX="$TMP/uniq.sqlite3"
+[ "$(jq -r '.components[0].version' "$TMP/whole-out.json")" = "1.0" ] && pass "another top folder is part of the path" || fail "other folder" "$(cat "$TMP/whole-out.json")"
+# the purl: only the version before the qualifiers changes, and one that is not text does not empty the result
+purl_of() { jq --argjson p "$1" 'map_values(map(.purl = [$p]))' "$TMP/whole-uniqlib.json" > "$TMP/whole-purl.json"
+    run "$TMP/uniqtree" "$TMP/whole-purl.json" SCANOSS_VERSION_INDEX="$TMP/uniq.sqlite3"; jq -c '.components[0] | [.version, .purl]' "$TMP/whole-out.json"; }
+c="$(purl_of '"pkg:generic/x?ref=a@old"')$(purl_of '"pkg:npm/%40a/x@1.0?ref=a@old"')$(purl_of 42)"
+[ "$c" = '["2.0","pkg:generic/x?ref=a@old"]["2.0","pkg:npm/%40a/x@2.0?ref=a@old"]["2.0",42]' ] && pass "the purl version follows the chosen version, its qualifiers stay" || fail "purl" "$c"
+# releases that are one version once the prefix is gone are one release
+cp "$TMP/tie.sqlite3" "$TMP/same.sqlite3"; python3 -c 'import sqlite3, sys; c = sqlite3.connect(sys.argv[1]); c.execute("UPDATE release SET version = ? WHERE version = ?", ("v2.0", "3.0")); c.commit()' "$TMP/same.sqlite3"
+run "$TMP/tietree" "$TMP/whole-tielib.json" SCANOSS_VERSION_INDEX="$TMP/same.sqlite3"
+[ "$(jq -r '.components[0].version' "$TMP/whole-out.json")" = "2.0" ] && pass "versions equal after normalisation are one candidate" || fail "same version" "$(cat "$TMP/whole-out.json")"
 # the same index cannot name a component it does not know
 run "$TMP/uniqtree" "$TMP/whole-uniqlib.json" SCANOSS_VERSION_INDEX="$TMP/tie.sqlite3"
 same && pass "an index that does not hold the component leaves the output as it was" || fail "unknown component changed the output"

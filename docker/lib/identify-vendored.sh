@@ -289,16 +289,16 @@ jq -c --argjson minfiles "$MIN_FILES" --slurpfile fileversions "$FILE_VERSIONS" 
         # as candidates with no version (and no cpe or purl version), as in the source match review.
         | ($g[0].name) as $cname
         | ( ($fileversions[0][($cname | ascii_downcase)].versions // [])
-            | map(if type == "string" then (ltrimstr($cname + "-") | ltrimstr($cname + "_") | sub("^[vV](?=[0-9])"; "")) else "" end) ) as $held
+            | map(if type == "string" then (ltrimstr($cname + "-") | ltrimstr($cname + "_") | sub("^[vV](?=[0-9])"; "")) else "" end)
+            | reduce .[] as $v ([]; if index([$v]) then . else . + [$v] end) ) as $held
         | (if ($held | length) > 0 and all($held[]; . != "" and (contains(",") | not)) then $held else null end) as $fix
         | (if $fix != null and ($fix | length) == 1 then $fix[0] else null end) as $only
         | (if $fix != null and ($fix | length) > 1 then ($fix | join(",")) else null end) as $cands
-        | (if $fix == null then $purl
-           elif $purl == null then null
-           else $purl | sub("@[^@/?#]*(?<rest>[?#].*)?$"; (if $only != null then "@" + ($only | @uri | gsub("%2B"; "+")) else "" end) + (.rest // ""))
+        | (if $fix == null or ($purl | type) != "string" then $purl
+           else $purl | sub("^(?<head>[^?#]*)@[^@/?#]*(?<rest>[?#].*)?$"; .head + (if $only != null then "@" + ($only | @uri | gsub("%2B"; "+")) else "" end) + (.rest // ""))
            end) as $outpurl
         | ($g | map(.cpe) | map(select(. != null)) | (.[0] // null)) as $cpe
-        | (if $fix == null or $cpe == null then $cpe
+        | (if $fix == null or ($cpe | type) != "string" then $cpe
            elif $only != null and ($cpe | test("^cpe:2\\.3:[^:]*:(?:\\\\.|[^:\\\\])*:(?:\\\\.|[^:\\\\])*:"))
            then ($cpe | sub("^(?<head>cpe:2\\.3:[^:]*:(?:\\\\.|[^:\\\\])*:(?:\\\\.|[^:\\\\])*:)(?:\\\\.|[^:\\\\])*";
                             .head + ($only | gsub("(?<c>[^A-Za-z0-9._-])"; "\\" + .c))))

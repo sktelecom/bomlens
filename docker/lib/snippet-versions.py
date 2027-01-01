@@ -113,9 +113,10 @@ class Index:
         return []
 
     def holders(self, component, path, digest):
-        """The release indexes that hold exactly this file, [] when the index does not know it. The digest must
-        match too, so a top folder is left out whatever its name (`unrar/rar.cpp`)."""
-        for p in filter(None, (path, path.partition('/')[2])):
+        """The release indexes that hold exactly this file, [] when the index does not know it. A top
+        folder named as the component (`unrar/rar.cpp`) is left out too."""
+        top, _, rest = path.partition('/')
+        for p in [path, rest] if rest and ascii_lower(top) == ascii_lower(component) else self.paths(path):
             row = self.con.execute('SELECT releases FROM variant WHERE component=? AND path=? AND digest=?',
                                    (component, p, digest)).fetchone()
             if row:
@@ -191,7 +192,7 @@ def component_releases(index_path, raw_path, root):
     found = collections.defaultdict(lambda: {'files': 0, 'indexed': 0, 'held': collections.Counter()})
     for rel, matches in raw.items() if isinstance(raw, dict) else []:
         holding = collections.defaultdict(set)         # group -> (component, release index) the file is in
-        data = None
+        digest = None                                  # of the scanned file, b'' when it cannot be read
         for m in matches if isinstance(matches, list) else []:
             if not isinstance(m, dict) or m.get('id') != 'file':
                 continue
@@ -203,11 +204,12 @@ def component_releases(index_path, raw_path, root):
                 continue
             group = ascii_lower(name)
             holding[group]                             # a match counts as a file even when nothing is known of it
-            if data is None:
-                data = read_source(base, rel) or b''
-            if not data:
+            if digest is None:
+                data = read_source(base, rel)
+                digest = hashlib.sha256(data).digest()[:16] if data else b''
+            if not digest:
                 continue
-            for r in index.holders(name, m['file'], hashlib.sha256(data).digest()[:16]):
+            for r in index.holders(name, m['file'], digest):
                 holding[group].add((name, r))
         for group, held in holding.items():
             found[group]['files'] += 1
