@@ -4814,6 +4814,18 @@ assert d["assessCounts"] == {"ok": 1, "conditional": 0, "caution": 0, "review": 
 row = next(r for r in server.list_scans() if r["id"] == "nestrd_1.0")
 assert row["components"] == 2 and server._diag_sbom_facts("nestrd_1.0")[0] == 2, row
 os.remove(os.path.join(os.environ["SBOM_OUTPUT_DIR"], "nestrd_1.0_bom.json"))
+# A model root holding a library: the root and what it holds, then the
+# dataset, the same three in the summary, the Recent list and the diagnostics.
+rn = {"bomFormat": "CycloneDX",
+      "metadata": {"component": {"bom-ref": "m", "name": "acme/m", "version": "1", "type": "machine-learning-model",
+                                 "components": [{"bom-ref": "lib", "name": "lib", "version": "1", "type": "library"}]}},
+      "components": [{"bom-ref": "d", "name": "ds", "type": "data", "properties": [{"name": "bomlens:dataset:collectedBy", "value": "hf"}]}]}
+json.dump(rn, open(os.path.join(os.environ["SBOM_OUTPUT_DIR"], "nestrn_1.0_bom.json"), "w"))
+d = server.sbom_summary("nestrn_1.0")
+row = next(r for r in server.list_scans() if r["id"] == "nestrn_1.0")
+assert d["components"] == 3 and row["components"] == 3 and server._diag_sbom_facts("nestrn_1.0")[0] == 3, (d["components"], row)
+assert row["project"] == "acme/m" and row["isAiScan"] is True, row
+os.remove(os.path.join(os.environ["SBOM_OUTPUT_DIR"], "nestrn_1.0_bom.json"))
 ld["components"][0]["components"] = [dict(ld["components"][1])]
 ld["components"][0]["properties"] = [{"name": "bomlens:layerRoot", "value": "true"}]
 json.dump(ld, open(os.path.join(os.environ["SBOM_OUTPUT_DIR"], "nestld_1.0_bom.json"), "w"))

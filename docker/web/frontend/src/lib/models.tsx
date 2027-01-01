@@ -400,21 +400,68 @@ export function datasetTreeRows(datasets: DatasetRef[]): DatasetRow[] {
   return rows;
 }
 
+const isCollected = (c: Obj) => propReader(c).one("bomlens:dataset:collectedBy") !== undefined;
+
+/** What the given components hold, at any depth, in document order (each
+ *  holder's nested components depth first), the holders themselves left out.
+ *  Without recursion, so a deep document is safe. */
+function nestedOf(holders: Obj[]): Obj[] {
+  const objs = (v: unknown) => arr(v).filter((k) => k && typeof k === "object") as Obj[];
+  const stack: Obj[] = [];
+  for (let i = holders.length - 1; i >= 0; i--) {
+    const kids = objs(holders[i].components);
+    for (let k = kids.length - 1; k >= 0; k--) stack.push(kids[k]);
+  }
+  const found: Obj[] = [];
+  while (stack.length) {
+    const c = stack.pop() as Obj;
+    found.push(c);
+    const kids = objs(c.components);
+    for (let k = kids.length - 1; k >= 0; k--) stack.push(kids[k]);
+  }
+  return found;
+}
+
+/** The document's components as the server's rows read them
+ *  (`_packages_with_nested_ai`): a model root, or a dataset root a collector
+ *  marked, first; then the top level; then what is nested at any depth, in
+ *  document order, a nested `data` component only when a collector marked it.
+ *  Once by bom-ref, the first one listed winning. */
+function rowComponents(sbom: unknown): Obj[] {
+  const doc = obj(sbom);
+  const root = obj(obj(doc.metadata).component);
+  const top = arr(doc.components).filter((c) => c && typeof c === "object") as Obj[];
+  const rootRow = root.type === "machine-learning-model" || (root.type === "data" && isCollected(root));
+  const out: Obj[] = [];
+  const seen = new Set<string>();
+  const take = (c: Obj) => {
+    const ref = str(c["bom-ref"]);
+    if (ref) {
+      if (seen.has(ref)) return;
+      seen.add(ref);
+    }
+    out.push(c);
+  };
+  const nestedOk = (c: Obj) => c.type !== "data" || isCollected(c);
+  if (rootRow) {
+    take(root);
+    for (const c of nestedOf([root])) if (nestedOk(c)) take(c);
+  }
+  for (const c of top) take(c);
+  for (const c of nestedOf(top)) if (nestedOk(c)) take(c);
+  return out;
+}
+
 /** Extract model cards and the datasets they reference from a raw SBOM. */
 export function parseModelCards(sbom: unknown): AiModelData {
-  const components = arr(obj(sbom).components).map((c) => obj(c));
   // A spec-shaped AI SBOM names the model as the document's own component and
-  // lists only its datasets under components[], so reading that array alone
-  // leaves this view empty on exactly the scans it exists for. Fold a
-  // machine-learning-model root in, by the rule the server summary applies:
-  // every other root is the scanned project itself, which is not one of its own
-  // components and stays out.
-  const root = obj(obj(sbom).metadata).component;
-  const cards =
-    obj(root).type === "machine-learning-model"
-      ? [obj(root), ...components]
-      : components;
-  const models = cards
+  // lists only its datasets under components[], so the root is folded in by
+  // the rule the server summary applies (a model root, or a dataset root a
+  // collector marked; every other root is the scanned project itself). Models
+  // and datasets nested in other components are read at any depth, once by
+  // bom-ref, as the server lists and counts them.
+  const rows = rowComponents(sbom);
+  const models = rows
     .filter((c) => c.type === "machine-learning-model")
     .map(parseModel);
 
@@ -426,10 +473,7 @@ export function parseModelCards(sbom: unknown): AiModelData {
   for (const m of models) {
     for (const d of m.datasets) if (!byName.has(d.name)) byName.set(d.name, d);
   }
-  // A dataset scan describes one item and has no components[] at all, so the
-  // root is folded in here for the same reason a model root is folded in above.
-  const dataComponents = obj(root).type === "data" ? [obj(root), ...components] : components;
-  for (const c of dataComponents) {
+  for (const c of rows) {
     if (c.type !== "data") continue;
     const ds = readDataComponent(c);
     if (!ds) continue;
@@ -496,11 +540,14 @@ export function parseDeclaredServices(sbom: unknown): DeclaredService[] {
   // Names of the SBOM's parts by bom-ref, the root included, so a dependency
   // reads as the model it points at.
   const names = new Map<string, string>();
+  // At any depth, the first one written under a bom-ref winning: the root and
+  // what it holds, the top level, then what is nested (as the server lists).
   const root = obj(obj(doc.metadata).component);
-  for (const c of [root, ...arr(doc.components).map((x) => obj(x))]) {
+  const top = arr(doc.components).filter((c) => c && typeof c === "object") as Obj[];
+  for (const c of [root, ...nestedOf([root]), ...top, ...nestedOf(top)]) {
     const ref = str(c["bom-ref"]);
     const name = str(c.name);
-    if (ref && name) names.set(ref, c.group ? `${String(c.group)}/${name}` : name);
+    if (ref && name && !names.has(ref)) names.set(ref, c.group ? `${String(c.group)}/${name}` : name);
   }
   const extByRef = new Map<string, Obj>();
   for (const e of externals) {

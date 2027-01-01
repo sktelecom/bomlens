@@ -5478,15 +5478,7 @@ def list_scans(limit=RECENT_SCANS_CAP):
         # A project of a source tree is not a package: what it holds is.
         if isinstance(data, dict):
             _set_aside_untrusted_marks(data, _untrusted_marks(run_id))
-        # Nested models and datasets are counted as sbom_summary counts them.
-        comps = _packages_with_nested_ai(data, _sound_components(data))
-        # AI usage items are not packages and do not make this an AI model
-        # scan; leave them out exactly as sbom_summary does.
-        comps = [c for c in comps if not _is_ai_usage(c)]
-        # Nor is the scanned image, binary or firmware one of its own packages.
-        scan_target = _scan_target(data)
-        comps = [c for c in comps if not _is_scan_target(c)]
-        comp_count = sum(1 for c in comps if not _is_structure_target(c))
+        comps = _sound_components(data)
         meta = _as_dict(_as_dict(data.get("metadata")).get("component"))
         # A spec-shaped AI SBOM names the model as the document's own component
         # and lists only its datasets under components[]. Reading that array
@@ -5494,14 +5486,20 @@ def list_scans(limit=RECENT_SCANS_CAP):
         # count the model, and would disagree with the count sbom_summary shows
         # on the scan's own page. Fold a machine-learning-model root in, by the
         # same rule as sbom_summary: every other root is the scanned project
-        # itself, which is not one of its own components and stays out.
+        # itself, which is not one of its own components and stays out. The
+        # root comes first, once by bom-ref, and what it holds is listed after
+        # it, as sbom_summary lists them.
         if meta.get("type") == "machine-learning-model" and not _is_ai_usage(meta):
-            # Root first, once by bom-ref, as sbom_summary lists it.
-            kept = _without_ref(comps, meta.get("bom-ref"))
-            comp_count -= sum(1 for c in comps if not _is_structure_target(c)) \
-                - sum(1 for c in kept if not _is_structure_target(c))
-            comps = [meta] + kept
-            comp_count += 1
+            comps = [meta] + _without_ref(comps, meta.get("bom-ref"))
+        # Nested models and datasets are counted as sbom_summary counts them.
+        comps = _packages_with_nested_ai(data, comps)
+        # AI usage items are not packages and do not make this an AI model
+        # scan; leave them out exactly as sbom_summary does.
+        comps = [c for c in comps if not _is_ai_usage(c)]
+        # Nor is the scanned image, binary or firmware one of its own packages.
+        scan_target = _scan_target(data)
+        comps = [c for c in comps if not _is_scan_target(c)]
+        comp_count = sum(1 for c in comps if not _is_structure_target(c))
         # The OWASP AIBOM generator names the root metadata.component after its
         # job id (job-<timestamp>), which is meaningless in the Recent list. For
         # AI scans, label by the model component instead.
