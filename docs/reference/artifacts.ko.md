@@ -257,7 +257,7 @@ Go 표준 라이브러리는 스캐너가 쓰는 `pkg:golang/stdlib@<버전>` �
 
 100MB가 넘는 SBOM은 `metadata.properties`에 `bomlens:sbom-oversized`와 그 크기(바이트)를 기록하고, 스캔은 경고를 출력합니다. 파일 자체는 온전하지만 웹 UI는 그만큼 큰 결과를 전제로 만들어지지 않았습니다.
 
-루트 파일시스템 스캔은 스냅(`/snap/<이름>/<리비전>` 또는 `/var/lib/snapd/snap/<이름>/<리비전>`) 안에서 찾은 패키지에 호스트가 아니라 그 스냅의 기반 시스템 배포판을 붙입니다. purl의 `distro` 한정자를 스냅 자체의 `os-release`에서 읽으므로, Ubuntu 24.04 호스트의 `core22` 패키지는 `ubuntu-22.04`로 기록됩니다. 이 컴포넌트에는 `bomlens:snap`(스냅 이름), `bomlens:snap-revision`, `bomlens:snap-base-distro` 속성도 붙습니다. 읽을 수 있는 `os-release`가 없는 스냅은 `distro` 한정자를 붙이지 않습니다. 디스크에 남은 리비전은 각각 별도 컴포넌트이므로 같은 패키지가 리비전마다 한 번씩 나올 수 있습니다.
+루트 파일시스템 스캔은 스냅(`/snap/<이름>/<리비전>` 또는 `/var/lib/snapd/snap/<이름>/<리비전>`) 안에서 찾은 패키지에 호스트가 아니라 그 스냅의 기반 시스템을 붙입니다. purl의 `distro` 한정자에 그 Ubuntu 릴리스가 들어가므로, Ubuntu 24.04 호스트의 `core22` 패키지는 `ubuntu-22.04`로 기록됩니다. 베이스 스냅의 릴리스는 자체 `os-release`에서 읽고(Ubuntu Core 22는 Ubuntu 22.04), 앱 스냅은 `meta/snap.yaml`에 적힌 베이스의 릴리스를 따릅니다. 베이스가 `bare`이거나 베이스가 없는 스냅(`snapd`)에는 `distro` 한정자를 붙이지 않습니다. 이 컴포넌트에는 `bomlens:snap`(스냅 이름), `bomlens:snap-revision`, 릴리스를 알면 `bomlens:snap-base-distro` 속성도 붙습니다. 보안 스캔은 이 패키지를 그 스냅의 릴리스로 대조하고, 릴리스를 모르는 스냅 패키지는 검사하지 못한 것으로 보고합니다. 디스크에 남은 리비전은 각각 별도 컴포넌트이므로 같은 패키지가 리비전마다 한 번씩 나올 수 있습니다.
 
 ## 클래스 지문으로 찾은 라이브러리
 

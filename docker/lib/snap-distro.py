@@ -7,16 +7,25 @@
 A snap is a squashfs mounted under /snap/<name>/<revision> (or
 /var/lib/snapd/snap/<name>/<revision>) with its own root filesystem, often from
 a different Ubuntu release than the host: the packages of a core22 snap are
-Ubuntu 22.04 packages on a 24.04 host. syft labels every package with the
-distro of the scanned root, so those packages carried the host's distro in
-their purl, and Trivy matched them against the wrong advisories.
+Ubuntu 22.04 packages on a 24.04 host. syft reads a snap's package list (the
+snap cataloger reads usr/share/snappy/dpkg.yaml of a base snap and
+snap/manifest.yaml of an app snap) and writes purls with no distro, or with the
+host's. This sets the distro of the purl from the snap's own base system, and
+adds bomlens:snap, bomlens:snap-revision and, when the distro is known,
+bomlens:snap-base-distro.
 
-For each component found under a snap, this sets the distro of the purl from
-the snap's own os-release (etc/os-release, then usr/lib/os-release, read inside
-the snap only) and adds bomlens:snap, bomlens:snap-revision and
-bomlens:snap-base-distro. A snap with no readable os-release keeps no distro
-qualifier, since the host's would be wrong. Every revision is kept: a revision
-left on disk after a refresh is installed software with its own versions.
+The distro of a snap is, in this order:
+  - its own os-release (etc/os-release, then usr/lib/os-release), which a base
+    snap has. Ubuntu Core (ID=ubuntu-core, VERSION_ID=N) is Ubuntu N.04;
+  - for an app snap, the base named in meta/snap.yaml: the os-release of an
+    installed revision of that base snap, else the name (core22 is Ubuntu 22.04).
+A snap on base "bare" or with no base (snapd) has no distro: its purls lose the
+distro qualifier. Files are read only inside the snap's own folder, which must
+lie inside the scanned root. Every revision is kept: a revision left on disk
+after a refresh is installed software with its own versions.
+
+The security scan (scan-security.sh) reads bomlens:snap-base-distro to match
+these packages against their own distro.
 """
 import json
 import os
@@ -24,10 +33,23 @@ import re
 import sys
 from urllib.parse import quote
 
-LOC = re.compile(r"^syft:location:\d+:path$")
+LOC = re.compile(r"^syft:location:0:path$")
 SNAP = re.compile(r"^/?(?:var/lib/snapd/)?snap/([^/]+)/([^/]+)(?:/|$)")
 PURL = re.compile(r"^pkg:(deb|rpm|apk)/([^/@?#]*)/([^?#]*)(?:\?([^#]*))?(#.*)?$")
 SAFE = re.compile(r"^[A-Za-z0-9._-]+$")
+CORE_BASE = re.compile(r"^core(\d\d)?$")
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def known_ids():
+    try:
+        with open(os.path.join(HERE, "os-distros.json"), encoding="utf-8") as f:
+            return set(json.load(f).get("ids", []))
+    except (OSError, ValueError):
+        return set()
+
+
+IDS = known_ids()
 
 
 def snap_of(comp):
@@ -39,8 +61,29 @@ def snap_of(comp):
     return None
 
 
-def read_os_release(root, snap_dir):
-    base = os.path.realpath(os.path.join(root, snap_dir.lstrip("/")))
+def inside(root, rel):
+    """Real path of rel under root, or None when it leaves root."""
+    rr = os.path.realpath(root)
+    path = os.path.realpath(os.path.join(rr, rel.lstrip("/")))
+    return path if path == rr or path.startswith(rr + os.sep) else None
+
+
+def normalize(ident, version):
+    """(namespace, version) for a purl distro, or None when not usable."""
+    ident = (ident or "").lower()
+    if not SAFE.match(ident) or not SAFE.match(version or ""):
+        return None
+    if ident == "ubuntu-core":
+        # Ubuntu Core N is Ubuntu N.04 (core16, 18, 20, 22, 24).
+        return ("ubuntu", version + ".04") if re.fullmatch(r"\d\d", version) else None
+    ident = {"rhel": "redhat"}.get(ident, ident)
+    return (ident, version) if (not IDS or ident in IDS) else None
+
+
+def os_release(root, snap_dir):
+    base = inside(root, snap_dir)
+    if not base:
+        return None
     for rel in ("etc/os-release", "usr/lib/os-release"):
         path = os.path.realpath(os.path.join(base, rel))
         if not path.startswith(base + os.sep) or not os.path.isfile(path):
@@ -54,8 +97,45 @@ def read_os_release(root, snap_dir):
                         vals[k] = v.strip().strip("\"'")
         except OSError:
             continue
-        if SAFE.match(vals.get("ID", "")) and SAFE.match(vals.get("VERSION_ID", "")):
-            return vals["ID"].lower(), vals["VERSION_ID"]
+        got = normalize(vals.get("ID"), vals.get("VERSION_ID"))
+        if got:
+            return got
+    return None
+
+
+def base_of(root, snap_dir):
+    base = inside(root, snap_dir)
+    path = os.path.realpath(os.path.join(base, "meta/snap.yaml")) if base else ""
+    if not base or not path.startswith(base + os.sep) or not os.path.isfile(path):
+        return None
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            for line in f:
+                m = re.match(r"^base:\s*['\"]?([A-Za-z0-9._-]+)['\"]?\s*$", line)
+                if m:
+                    return m.group(1)
+    except OSError:
+        pass
+    return None
+
+
+def snap_distro(root, snap_dir, prefix):
+    own = os_release(root, snap_dir)
+    if own:
+        return own
+    base = base_of(root, snap_dir)
+    if not base or base == "bare":
+        return None
+    folder = inside(root, prefix + "/" + base)
+    if folder and os.path.isdir(folder):
+        for rev in sorted(os.listdir(folder)):
+            if SAFE.match(rev) and rev != "current":
+                got = os_release(root, prefix + "/" + base + "/" + rev)
+                if got:
+                    return got
+    m = CORE_BASE.match(base)
+    if m:
+        return ("ubuntu", (m.group(1) or "16") + ".04")
     return None
 
 
@@ -83,7 +163,8 @@ def main():
             continue
         name, rev, snap_dir = hit
         if snap_dir not in cache:
-            cache[snap_dir] = read_os_release(root, snap_dir)
+            prefix = snap_dir.rsplit("/", 2)[0]
+            cache[snap_dir] = snap_distro(root, snap_dir, prefix)
         distro = cache[snap_dir]
         comp["purl"] = restamp(comp.get("purl"), distro) if comp.get("purl") else comp.get("purl")
         props = [p for p in comp.get("properties") or []

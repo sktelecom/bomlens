@@ -279,6 +279,28 @@ if command -v jq >/dev/null 2>&1 \
         stdlib_purls='[]'
     fi
 fi
+# Packages inside a snap (snap-distro.py) belong to the snap's own base system,
+# not to the operating system of the scanned root. Trivy's SBOM decoder puts every
+# OS package on the one operating-system component and ignores the purl's distro
+# qualifier, so the main pass reads the SBOM without them, and each distro they
+# name gets a pass of its own below (its packages and an operating-system
+# component for that distro). Snap packages with no known distro are not matched.
+SNAP_PASS_GROUPS=""; SNAP_UNCHECKED=0; SNAP_FULL=""
+SNAP_SEL='(((.purl // "") | test("^pkg:(rpm|deb|apk)/")) and any((.properties // [])[]?; .name == "bomlens:snap"))'
+if command -v jq >/dev/null 2>&1 && jq -e "any(.components[]?; $SNAP_SEL)" "$SBOM_TRIVY" >/dev/null 2>&1; then
+    SNAP_FULL="$SBOM_TRIVY"
+    SNAP_PASS_GROUPS="$(jq -r "[.components[]? | select($SNAP_SEL)
+        | ((.properties // [])[] | select(.name == \"bomlens:snap-base-distro\") | .value)] | unique | .[]" "$SNAP_FULL" 2>/dev/null)"
+    SNAP_UNCHECKED="$(jq "[.components[]? | select($SNAP_SEL)
+        | select(any((.properties // [])[]?; .name == \"bomlens:snap-base-distro\") | not)] | length" "$SNAP_FULL" 2>/dev/null || echo 0)"
+    trivy_nosnap="$(mktemp)"
+    if jq ".components |= map(select($SNAP_SEL | not))" "$SNAP_FULL" > "$trivy_nosnap" 2>/dev/null; then
+        SBOM_TRIVY="$trivy_nosnap"
+        echo "[security] left the packages inside snaps out of the pass against the root's distro; each snap base distro is matched on its own (delivered SBOM unchanged)."
+    else
+        rm -f "$trivy_nosnap"; SNAP_FULL=""
+    fi
+fi
 # --exit-code 0: report-only (never fail the scan pipeline on findings).
 trivy_ok=""
 trivy_in="$SBOM_TRIVY"
@@ -421,6 +443,52 @@ if [ -z "$trivy_ok" ]; then
     ERR_MSG=$(tr -d '\000\r' < "$TRIVY_ERR" | grep -v '^[[:space:]]*$' | tail -n 1 | cut -c1-400)
     jq -n --arg msg "${ERR_MSG:-trivy sbom exited with an error}" \
         '{Results: [], ScanError: {Engine: "Trivy", Message: $msg}}' > "$JSON"
+fi
+
+# One pass per snap base distro (see above): the packages of those snaps and an
+# operating-system component for that distro, appended to the result. Findings
+# keep their package purl, which names the snap's package in the SBOM.
+if [ -n "$trivy_ok" ] && [ -n "$SNAP_FULL" ]; then
+    snap_outs=()
+    for g in $SNAP_PASS_GROUPS; do
+        snap_in="$(mktemp)"; snap_out="$(mktemp)"
+        if jq --arg g "$g" "
+            ((\$g | capture(\"^(?<id>.+)-(?<v>[0-9][^-]*)\$\")) ) as \$d
+            | .components = ([.components[]? | select($SNAP_SEL
+                and any((.properties // [])[]?; .name == \"bomlens:snap-base-distro\" and .value == \$g))]
+              + [{type: \"operating-system\", \"bom-ref\": (\"os:\" + \$d.id + \"@\" + \$d.v), name: \$d.id, version: \$d.v}])
+            | .dependencies = []
+        " "$SNAP_FULL" > "$snap_in" 2>/dev/null \
+           && match_allowed "$snap_in" \
+           && trivy sbom --quiet --format json --output "$snap_out" --exit-code 0 "$snap_in" 2>>"$TRIVY_ERR"; then
+            snap_outs+=("$snap_out")
+        else
+            SNAP_UNCHECKED=$((SNAP_UNCHECKED + $(jq "[.components[]? | select($SNAP_SEL)
+                | select(any((.properties // [])[]?; .name == \"bomlens:snap-base-distro\" and .value == \"$g\"))] | length" "$SNAP_FULL" 2>/dev/null || echo 0)))
+            rm -f "$snap_out"
+            echo "[security] WARN: Trivy could not match the snap packages of $g; they were not checked." >&2
+        fi
+        rm -f "$snap_in"
+    done
+    if [ "${#snap_outs[@]}" -gt 0 ]; then
+        tmp_sn="$(mktemp)"
+        if jq -s '.[0] as $m | $m + {Results: ((($m.Results // []) + ([.[1:][] | .Results[]?])))}' "$JSON" "${snap_outs[@]}" > "$tmp_sn" 2>/dev/null; then
+            mv "$tmp_sn" "$JSON"
+        else
+            rm -f "$tmp_sn"
+            echo "[security] WARN: could not add the snap pass results." >&2
+        fi
+        rm -f "${snap_outs[@]}"
+    fi
+    if [ "${SNAP_UNCHECKED:-0}" -gt 0 ]; then
+        tmp_sn="$(mktemp)"
+        if jq --argjson n "$SNAP_UNCHECKED" '
+            if .ScanError then . else . + {ScanError: {Engine: "Trivy", Scope: "snap-packages", NotChecked: $n,
+                Message: ("Packages inside snaps (" + ($n | tostring) + ") were not checked for vulnerabilities: the snap has no known base distro, or its distro could not be matched. The other components were.")}} end' \
+            "$JSON" > "$tmp_sn" 2>/dev/null; then mv "$tmp_sn" "$JSON"; else rm -f "$tmp_sn"; fi
+        echo "[security] WARN: ${SNAP_UNCHECKED} snap package(s) were NOT checked for vulnerabilities (no known base distro)." >&2
+    fi
+    rm -f "${trivy_nosnap:-}"
 fi
 
 # Ensure .Results exists even when Trivy omits it (e.g. SBOM with no components).
