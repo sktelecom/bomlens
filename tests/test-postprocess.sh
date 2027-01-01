@@ -23205,7 +23205,7 @@ cnt_h1=$(BOMLENS_NCOMP_CACHE_DIR="$CNT/cache" bash -c '. "$1/report-common.sh"; 
 cnt_key=$( { cat "$CNT/source.json" "$LIB/source-project.jq"; printf '%s%s' "" "
             sp_software | length"; } | sha256sum | cut -d' ' -f1)
 echo 999 > "$CNT/cache/planted"
-cnt_h2=$(MODE= BOMLENS_NCOMP_CACHE_DIR="$CNT/cache" bash -c '. "$1/report-common.sh"; report_bom_facts "$2"; printf %s "$RB_NCOMP"' _ "$LIB" "$CNT/source.json")
+cnt_h2=$(MODE="" BOMLENS_NCOMP_CACHE_DIR="$CNT/cache" bash -c '. "$1/report-common.sh"; report_bom_facts "$2"; printf %s "$RB_NCOMP"' _ "$LIB" "$CNT/source.json")
 { [ "$cnt_h1" = 4 ] && [ "$cnt_h2" = 4 ] && [ "$(cat "$CNT/cache/$cnt_key" 2>/dev/null)" = 4 ] && [ "$(ls "$CNT/cache" | wc -l)" = 2 ]; } \
     && pass "the report head count is cached by the SHA-256 of the document in the run's folder, and another file there is not read" \
     || fail "head count cache" "$cnt_h1 $cnt_h2 $(ls "$CNT/cache")"
@@ -23221,8 +23221,9 @@ cnt_head() {  # <name> <mode> <expected>: the head of the conformance report
 cnt_head source SOURCE 4
 cnt_head merge MERGE 3
 # The whole fixture set: no run may disagree, and the rows and the files are reported beside the count.
+mapfile -t cnt_fixtures < <(find "$ROOT_DIR/tests/fixtures" -name '*.json' | sort)
 cnt_all="$(COUNT_AGREE_CONFORMANCE=0 COUNT_AGREE_MODES="SOURCE IMAGE MERGE" python3 "$ROOT_DIR/tests/lib/count-agree.py" \
-    $(find "$ROOT_DIR/tests/fixtures" -name '*.json' | sort) 2>&1 >/dev/null | tail -n 1)"
+    "${cnt_fixtures[@]}" 2>&1 >/dev/null | tail -n 1)"
 case "$cnt_all" in
     runs\ *,\ disagree\ 0) pass "component count over the fixtures: $cnt_all" ;;
     *) fail "component count over the fixtures" "$cnt_all" ;;

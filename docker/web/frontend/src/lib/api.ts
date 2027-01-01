@@ -2645,7 +2645,7 @@ export async function loadScan(id: string, signal?: AbortSignal): Promise<DoneEv
 
 /** The rows the component list can show (files included), which `truncated` and
  * "shown of total" are about; `components` is the software count. */
-export function componentRows(sbom: Pick<SbomSummary, "components" | "componentRows"> | undefined): number {
+export function componentRows(sbom: Pick<SbomSummary, "components" | "componentRows"> | null | undefined): number {
   return sbom?.componentRows ?? sbom?.components ?? 0;
 }
 
