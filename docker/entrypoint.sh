@@ -1142,6 +1142,7 @@ generate_sbom_cdxgen() {
     local label_args=()
     [ -n "${BOMLENS_OWNER:-}" ] && label_args+=(--label "bomlens.owner=$BOMLENS_OWNER")
     [ -n "${BOMLENS_RUN_ID:-}" ] && label_args+=(--label "bomlens.run=$BOMLENS_RUN_ID")
+    [[ "${BOMLENS_SCAN_ID:-}" =~ ^[0-9a-f]{32}$ ]] && label_args+=(--label "bomlens.scan=$BOMLENS_SCAN_ID")
     # The sibling's /bomlens-state is a run folder of its own (make_run_dir)
     # and, with a record, that record's snap/ (sibling_state_mounts).
     local state_src="" run_dir="" state_mounts=()

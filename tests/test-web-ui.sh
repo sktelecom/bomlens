@@ -21,6 +21,14 @@ FAIL=0
 
 pass() { echo "  PASS: $1"; PASS=$((PASS + 1)); }
 fail() { echo "  FAIL: $1"; [ -n "${2:-}" ] && echo "        $2"; FAIL=$((FAIL + 1)); }
+# pass_lines <file>: shows what a Python block printed and counts each
+# "PASS-LINE: <text>" line in it as a pass of its own.
+pass_lines() {
+    local line
+    while IFS= read -r line; do
+        case "$line" in "PASS-LINE: "*) pass "${line#PASS-LINE: }" ;; *) printf '%s\n' "$line" ;; esac
+    done < "$1"
+}
 
 command -v python3 >/dev/null 2>&1 || { echo "[ERROR] python3 required"; exit 1; }
 command -v curl >/dev/null 2>&1 || { echo "[ERROR] curl required"; exit 1; }
@@ -1254,8 +1262,8 @@ echo "== scans of handed-in input run in a sibling without the socket (isolated_
 # sibling: from this container's own image (never pulled, works offline) unless
 # the mode needs the firmware or AIBOM image, with /dev/null over the socket
 # path and Trivy's database kept in one place across siblings.
-if SBOM_OUTPUT_DIR="$OUT" python3 - "$ROOT_DIR" "$WORK" <<'PY'
-import os, stat, sys, tempfile
+if SBOM_OUTPUT_DIR="$OUT" python3 - "$ROOT_DIR" "$WORK" > "$WORK/isolated-routing.out" <<'PY'
+import json, os, stat, sys, tempfile
 sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
 import server
 work = sys.argv[2]
@@ -1667,8 +1675,8 @@ assert not os.path.exists(os.path.join(server.image_save_root(), "run_11"))
 for bad in ("..", ".", "a/b", ""):
     info, why = server.save_engine_image("alpine", bad, lambda ln: None)
     assert info is None and "cannot be saved" in why, (bad, why)
-# The free space asked for: the image's size on the classic store, a quarter
-# of it on the containerd store (which saves compressed layers); a save that
+# The free space asked for: the image's size on the classic store, half of
+# it on the containerd store (which saves compressed layers); a save that
 # runs out of space anyway is the failing save above.
 real_disk_usage, real_store = server.shutil.disk_usage, server.engine_uses_containerd_store
 server.shutil.disk_usage = lambda path: shutil._ntuple_diskusage(10 ** 12, 0, 400 * 1024 * 1024)
@@ -1689,35 +1697,56 @@ for out, rc, want in (('[["driver-type","io.containerd.snapshotter.v1"]]', "0", 
                       ("not json", "0", False), ('[["driver-type","io.containerd.snapshotter.v1"]]', "1", False)):
     os.environ["FAKE_IMAGE_OUT"], os.environ["FAKE_IMAGE_RC"] = out, rc
     assert server.engine_uses_containerd_store() is want, (out, rc)
-# Each folder names the web UI container that saved it; at the start a
-# folder whose container is this one (restarted) or no longer runs goes, one
-# of a web UI that still runs stays, and one with no owner is left to the age
-# sweep.
-real_self, real_running = server._self_container_id, server._container_running
+print("PASS-LINE: the image save asks for the image's size of free space on the classic store and half on the containerd store, read from docker info")
+# Each folder names the web UI container that saved it and the engine it
+# runs on; at the start a folder of this engine whose container is this one
+# (restarted) or no longer runs goes, one of a web UI that still runs stays,
+# one saved on another engine stays, and one with no owner is left to the
+# age sweep.
+real_self, real_running, real_engine = server._self_container_id, server._container_running, server.engine_identity
 server._self_container_id = lambda: "c" * 64
+server.engine_identity = lambda: "ENG1:AAAA"
 server.inspect_engine_image = lambda ref: {"id": "sha256:" + "f" * 64, "repo_tags": [], "repo_digests": [],
                                            "size": 1, "platform": ""}
 info, why = server.save_engine_image("alpine", "run_owned", lambda ln: None)
-assert open(os.path.join(info["dir"], "owner")).read() == "c" * 64 + "\n", why
+assert json.load(open(os.path.join(info["dir"], "owner"))) == {"container": "c" * 64, "engine": "ENG1:AAAA"}, why
 folders = {}
-for name, owner in (("run_gone", "a" * 64), ("run_live", "b" * 64), ("run_noowner", None), ("run_bad", "x y")):
+for name, owner in (("run_gone", {"container": "a" * 64, "engine": "ENG1:AAAA"}),
+                    ("run_live", {"container": "b" * 64, "engine": "ENG1:AAAA"}),
+                    ("run_other_engine", {"container": "d" * 64, "engine": "ENG2:BBBB"}),
+                    ("run_no_engine", {"container": "a" * 64}),
+                    ("run_noowner", None), ("run_bad", {"container": "x y", "engine": "ENG1:AAAA"}),
+                    ("run_text", "a" * 64)):
     folders[name] = os.path.join(server.image_save_root(), name)
     os.makedirs(folders[name])
     if owner:
-        open(os.path.join(folders[name], "owner"), "w").write(owner + "\n")
+        open(os.path.join(folders[name], "owner"), "w").write(
+            owner if isinstance(owner, str) else json.dumps(owner))
 asked = []
 server._container_running = lambda cid: (asked.append(cid), cid == "b" * 64)[1]
 server.sweep_orphaned_image_saves()
+kept = ("run_live", "run_other_engine", "run_no_engine", "run_noowner", "run_bad", "run_text")
 assert not os.path.exists(info["dir"]) and not os.path.exists(folders["run_gone"]), os.listdir(server.image_save_root())
-assert all(os.path.isdir(folders[n]) for n in ("run_live", "run_noowner", "run_bad"))
+assert all(os.path.isdir(folders[n]) for n in kept), os.listdir(server.image_save_root())
 assert sorted(asked) == ["a" * 64, "b" * 64], asked
-for n in ("run_live", "run_noowner", "run_bad"):
+# With the engine's id unreadable nothing is removed.
+server.engine_identity = lambda: ""
+asked.clear()
+server.sweep_orphaned_image_saves()
+assert asked == [] and all(os.path.isdir(folders[n]) for n in kept)
+for n in kept:
     shutil.rmtree(folders[n])
-server._self_container_id, server._container_running = real_self, real_running
+server._self_container_id, server._container_running, server.engine_identity = real_self, real_running, real_engine
 # _container_running: only the engine's "false" or "no such container" is gone.
 for out, rc, want in (("true", "0", True), ("false", "0", False), ("", "1", True)):
     os.environ["FAKE_IMAGE_OUT"], os.environ["FAKE_IMAGE_RC"] = out, rc
     assert server._container_running("a" * 12) is want, (out, rc)
+# engine_identity: docker info's ID, in a checked shape.
+for out, rc, want in (("ENG1:AAAA:BBBB", "0", "ENG1:AAAA:BBBB"), ("5b8c-uuid", "0", "5b8c-uuid"),
+                      ("bad id", "0", ""), ("ENG1", "1", "")):
+    os.environ["FAKE_IMAGE_OUT"], os.environ["FAKE_IMAGE_RC"] = out, rc
+    assert server.engine_identity() == want, (out, rc)
+print("PASS-LINE: at start the saves of a stopped or restarted web UI on the same engine go; a live web UI's, another engine's and an unowned folder stay")
 old, new = (os.path.join(server.image_save_root(), n) for n in ("run_old", "run_new"))
 os.makedirs(old)
 os.makedirs(new)
@@ -1728,6 +1757,17 @@ server.inspect_engine_image, server._pull_image = real_inspect, real_pull
 server._pull_image = lambda image, *a, **k: pulls.append(image)
 server._stream_cmd = fake_stream
 os.environ.pop("BOMLENS_STATE_DIR")
+# The sibling and the containers it starts carry this scan's own id.
+for sid, want in (("c" * 32, True), ("C" * 32, False), ("c" * 31, False), (None, False)):
+    captured.clear()
+    rc = server.run_sibling_scan(own, "BINARY", run_out, lambda ln: None, upload_file=upfile, own_image=True,
+                                 container_name="bomlens-sib-demo_1.0", scan_id=sid)
+    a = captured["args"]
+    has_label = any(a[i] == "--label" and a[i + 1] == "bomlens.scan=" + "c" * 32 for i in range(len(a) - 1))
+    has_env = "BOMLENS_SCAN_ID=" + "c" * 32 in a
+    assert rc == 0 and has_label is want and has_env is want, (sid, a)
+    assert not any(str(x).startswith(("bomlens.scan=", "BOMLENS_SCAN_ID=")) for x in a) or want, (sid, a)
+print("PASS-LINE: the scan container gets the scan's own id as a label and for the containers it starts, only in its checked shape")
 # No sibling starts while the engine is reached over plain TCP.
 os.environ["DOCKER_HOST"] = "tcp://10.0.0.5:2375"
 logs = []
@@ -1927,8 +1967,10 @@ server.run_sibling_scan(own, "BINARY", run_out, lambda ln: None, upload_file=upf
 assert vol in captured["args"] and "TRIVY_CACHE_DIR=/trivy-cache" in captured["args"], captured["args"]
 PY
 then
+    pass_lines "$WORK/isolated-routing.out"
     pass "handed-in input scans route to a socketless sibling of the UI's own image (no pull, shared Trivy cache, Yocto manifests); an image saved from the engine reaches it alone, with what the engine lists, and its folder goes on failure, cancel and age"
 else
+    pass_lines "$WORK/isolated-routing.out"
     fail "isolated scan routing failed (see assertion above)"
 fi
 
@@ -12352,18 +12394,36 @@ cat > "$FAKEDOCKER3/docker" <<'STUB'
 echo "docker $*" >> "$FAKE_DOCKER_LOG3"
 case "${1:-}" in
   ps)
-    # FAKE_PS_SEQ: one line of it per call (an id, or empty for none).
-    if [ -n "${FAKE_PS_SEQ:-}" ]; then
+    # FAKE_PS_TABLE: lines "<id> <bomlens.run> <bomlens.scan>", filtered by
+    # the label filters asked for. FAKE_PS_SEQ: one line of it per call (an
+    # id, or empty for none).
+    if [ -n "${FAKE_PS_TABLE:-}" ]; then
+        _run=""; _scan=""
+        for _a in "$@"; do
+            case "$_a" in label=bomlens.run=*) _run="${_a#label=bomlens.run=}" ;;
+                          label=bomlens.scan=*) _scan="${_a#label=bomlens.scan=}" ;; esac
+        done
+        while read -r _id _r _s; do
+            [ -z "$_run" ] || [ "$_r" = "$_run" ] || continue
+            [ -z "$_scan" ] || [ "$_s" = "$_scan" ] || continue
+            echo "$_id"
+        done < "$FAKE_PS_TABLE"
+    elif [ -n "${FAKE_PS_SEQ:-}" ]; then
         _l="$(head -n 1 "$FAKE_PS_SEQ")"; sed -i 1d "$FAKE_PS_SEQ"; [ -z "$_l" ] || echo "$_l"
     else
         [ -n "${FAKE_PS_EMPTY:-}" ] || { echo abc123def456; echo 0123456789ab; }
+    fi ;;
+  rm)
+    if [ -n "${FAKE_PS_TABLE:-}" ]; then
+        shift 2
+        for _id in "$@"; do grep -v "^$_id " "$FAKE_PS_TABLE" > "$FAKE_PS_TABLE.new"; mv "$FAKE_PS_TABLE.new" "$FAKE_PS_TABLE"; done
     fi ;;
 esac
 exit 0
 STUB
 chmod +x "$FAKEDOCKER3/docker"
 if SBOM_OUTPUT_DIR="$OUT" PATH="$FAKEDOCKER3:$PATH" FAKE_DOCKER_LOG3="$FAKE_DOCKER_LOG3" \
-   python3 - "$ROOT_DIR" <<'PY'
+   python3 - "$ROOT_DIR" > "$WORK/cancel-cleanup.out" <<'PY'
 import os, sys, time, tempfile, shutil
 sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
 import server
@@ -12388,13 +12448,43 @@ os.environ["FAKE_PS_SEQ"] = seq
 open(seq, "w").write("\n1a7e00000001\n" + "\n" * 20)
 now = [0.0]
 tick = lambda sec: now.__setitem__(0, now[0] + sec)
-server.remove_run_containers_after_cancel("demo_1.0", quiet=3, limit=20, sleep=tick, clock=lambda: now[0])
+SCAN_A, SCAN_B = "a" * 32, "b" * 32
+server.remove_run_containers_after_cancel("demo_1.0", SCAN_A, quiet=3, limit=20, sleep=tick, clock=lambda: now[0])
 assert "docker rm -f 1a7e00000001" in log() and now[0] == 4, (now, log())
+assert "--filter label=bomlens.scan=%s" % SCAN_A in log(), log()
 open(seq, "w").write("1a7e00000002\n" * 40)
 now[0] = 0.0
-server.remove_run_containers_after_cancel("demo_1.0", quiet=3, limit=20, sleep=tick, clock=lambda: now[0])
+server.remove_run_containers_after_cancel("demo_1.0", SCAN_A, quiet=3, limit=20, sleep=tick, clock=lambda: now[0])
 assert now[0] == 20, now
 del os.environ["FAKE_PS_SEQ"]
+# A scan id that is not this server's shape never reaches docker.
+open(os.environ["FAKE_DOCKER_LOG3"], "w").close()
+for bad in (None, "", "A" * 32, "a" * 31, "a" * 32 + ";"):
+    server.remove_run_containers_after_cancel("demo_1.0", bad, sleep=tick, clock=lambda: now[0])
+    assert server.remove_labeled_containers("demo_1.0", scan_id=bad or "x") == 0
+assert log() == "", log()
+print("PASS-LINE: after a cancel the run's containers are removed as they turn up, until none has for the quiet time, at most the limit")
+# A new scan of the same project and version started while the removal goes
+# on gets the same run label but its own scan id: its container survives,
+# and the cancelled scan's late one goes.
+table = os.path.join(tempfile.mkdtemp(), "table")
+open(table, "w").write("1a7e00000003 demo_1.0 %s\nbeef00000004 demo_1.0 %s\n" % (SCAN_A, SCAN_B))
+os.environ["FAKE_PS_TABLE"] = table
+now[0] = 0.0
+server.remove_run_containers_after_cancel("demo_1.0", SCAN_A, quiet=3, limit=20, sleep=tick, clock=lambda: now[0])
+assert open(table).read() == "beef00000004 demo_1.0 %s\n" % SCAN_B, open(table).read()
+assert "beef00000004" not in log() and "docker rm -f 1a7e00000003" in log(), log()
+del os.environ["FAKE_PS_TABLE"]
+# The run id stays claimed until that removal ends, so a new scan of the
+# same name cannot even start meanwhile: in the scan handler's cleanup the
+# release comes after it, in a finally of its own.
+src = open(server.__file__, encoding="utf-8").read()
+retry = src.index("remove_run_containers_after_cancel(run_id, scan_id)")
+finish = src.rindex("broadcast.finish(run_id)", 0, retry)
+assert "_scan_active.discard(scan_claimed)" not in src[finish:retry], "released before the removal ends"
+after = src[retry:retry + 400]
+assert after.index("finally:") < after.index("_scan_active.discard(scan_claimed)"), after
+print("PASS-LINE: a new scan of the same name is never removed by the removal after a cancel (own scan id, run id held until it ends)")
 open(os.environ["FAKE_DOCKER_LOG3"], "w").close()
 
 # silent command: cancel turns true after ~1.5 s, nothing is printed; the
@@ -12459,8 +12549,10 @@ assert _cs and _cs["reasons"][0]["detail"] == "a b c d e", _cs
 shutil.rmtree(cdir)
 PY
 then
+    pass_lines "$WORK/cancel-cleanup.out"
     pass "cancel cleanup removes labelled containers, stops silent commands, discards only the run's files"
 else
+    pass_lines "$WORK/cancel-cleanup.out"
     fail "cancel cleanup contract"
 fi
 

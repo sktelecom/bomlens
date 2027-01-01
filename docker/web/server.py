@@ -7235,9 +7235,10 @@ _IMAGE_OTHER_SCHEMES = ("podman:", "containerd:", "docker-archive:", "oci-archiv
                         "singularity:", "dir:", "file:", "registry:")
 # The folder, in the guard-state folder (guard_state_dir), that holds each
 # run's saved image in a folder named after the run, with the id of the web
-# UI container that saved it in IMAGE_SAVE_OWNER_FILE. Without a guard-state
-# folder it is in the uploads folder. When the web UI starts, a folder whose
-# web UI container no longer runs (or is this one, restarted) is removed
+# UI container that saved it, and of the Docker engine it runs on, in
+# IMAGE_SAVE_OWNER_FILE. Without a guard-state folder it is in the uploads
+# folder. When the web UI starts, a folder saved on the same engine whose web
+# UI container no longer runs (or is this one, restarted) is removed
 # (sweep_orphaned_image_saves); a folder older than
 # IMAGE_SAVE_MAX_AGE_SECONDS, with or without an owner, is removed before
 # the next save and when the web UI starts.
@@ -7245,6 +7246,7 @@ IMAGE_SAVE_DIRNAME = "image-save"
 IMAGE_SAVE_FILENAME = "image.tar"
 IMAGE_SAVE_OWNER_FILE = "owner"
 _OWNER_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")
+_ENGINE_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9:_.-]{0,127}")
 IMAGE_SAVE_MAX_AGE_SECONDS = 24 * 3600
 # Free space asked for on top of the image's size before it is saved.
 IMAGE_SAVE_HEADROOM_BYTES = 256 * 1024 * 1024
@@ -7309,22 +7311,51 @@ def _container_running(cid):
     return not re.search(r"no such (object|container)", res.stderr or "", re.I)
 
 
+def engine_identity():
+    """The Docker engine's own id (docker info's ID), or "" when it cannot be
+    read."""
+    try:
+        res = subprocess.run(["docker", "info", "--format", "{{.ID}}"],
+                             capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    out = res.stdout.strip() if res.returncode == 0 else ""
+    return out if _ENGINE_ID_RE.fullmatch(out) else ""
+
+
+def _read_image_save_owner(path):
+    """(container id, engine id) from a saved-image folder's owner file, or
+    None when it is missing or not in that shape."""
+    try:
+        with open(os.path.join(path, IMAGE_SAVE_OWNER_FILE), encoding="utf-8") as fh:
+            data = json.loads(fh.read(1000))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    cid, engine = data.get("container"), data.get("engine")
+    if not (isinstance(cid, str) and _OWNER_ID_RE.fullmatch(cid)
+            and isinstance(engine, str) and _ENGINE_ID_RE.fullmatch(engine)):
+        return None
+    return cid, engine
+
+
 def sweep_orphaned_image_saves():
-    """At the web UI's start: remove each saved-image folder whose owner (the
-    web UI container that saved it) is this container, restarted, or a
-    container that no longer runs. A folder with no readable owner is left
-    to sweep_image_saves. Another web UI that shares the state folder and
-    still runs keeps its folders."""
+    """At the web UI's start: remove each saved-image folder saved on this
+    Docker engine whose owner (the web UI container that saved it) is this
+    container, restarted, or a container that no longer runs. A folder with
+    no readable owner, or saved on another engine (whose containers this
+    engine cannot see), is left to sweep_image_saves. Another web UI that
+    shares the state folder and still runs keeps its folders."""
     own = _self_container_id()
+    engine = engine_identity()
+    if not engine:
+        return
     for _name, path in _image_save_folders():
-        try:
-            with open(os.path.join(path, IMAGE_SAVE_OWNER_FILE), encoding="utf-8") as fh:
-                owner = fh.read(200).strip()
-        except OSError:
+        owner = _read_image_save_owner(path)
+        if owner is None or owner[1] != engine:
             continue
-        if not _OWNER_ID_RE.fullmatch(owner):
-            continue
-        if owner == own or not _container_running(owner):
+        if owner[0] == own or not _container_running(owner[0]):
             shutil.rmtree(path, ignore_errors=True)
 
 
@@ -7378,8 +7409,9 @@ def _mib(n):
 
 
 # On the containerd image store docker save writes compressed layers: the
-# free space asked for is the image's size divided by this.
-IMAGE_SAVE_COMPRESSED_FACTOR = 4
+# free space asked for is the image's size divided by this (measured ratios
+# of size to saved file run from about 1.9 to 4.3).
+IMAGE_SAVE_COMPRESSED_FACTOR = 2
 
 
 def engine_uses_containerd_store():
@@ -7442,11 +7474,11 @@ def save_engine_image(target_image, run_id, on_log, on_progress=None, cancel=Non
         return None, "Could not make a folder to save the image %s in (%s): %s" % (
             ref, root, exc.strerror or exc)
     archive = os.path.join(folder, IMAGE_SAVE_FILENAME)
-    _owner = _self_container_id()
-    if _OWNER_ID_RE.fullmatch(_owner or ""):
+    _owner, _engine = _self_container_id(), engine_identity()
+    if _OWNER_ID_RE.fullmatch(_owner or "") and _engine:
         try:
             with open(os.path.join(folder, IMAGE_SAVE_OWNER_FILE), "w", encoding="utf-8") as fh:
-                fh.write(_owner + "\n")
+                json.dump({"container": _owner, "engine": _engine}, fh)
         except OSError:
             pass
 
@@ -7458,8 +7490,8 @@ def save_engine_image(target_image, run_id, on_log, on_progress=None, cancel=Non
     # layers as the engine keeps them, compressed, which is often a third or
     # less of the size and cannot be read from the docker command. So the
     # classic store is checked against the size, and the containerd store
-    # only against a quarter of it (a save that still runs out of space
-    # stops with that reason and leaves nothing behind, below).
+    # only against half of it (a save that still runs out of space stops
+    # with that reason and leaves nothing behind, below).
     containerd_store = engine_uses_containerd_store()
     need = (info["size"] // IMAGE_SAVE_COMPRESSED_FACTOR if containerd_store else info["size"]) \
         + IMAGE_SAVE_HEADROOM_BYTES
@@ -8409,7 +8441,7 @@ def run_sibling_scan(image, mode, out_dir, on_log, *, upload_file=None, model_id
                      yocto_build_dir=None, own_image=False, dataset_ref=None,
                      extra_env=None, on_progress=None, on_deepcve_progress=None,
                      cancel=None, container_name=None, image_archive=None,
-                     image_repo_digests=(), image_repo_tags=()):
+                     image_repo_digests=(), image_repo_tags=(), scan_id=None):
     """Run a firmware/aibom SBOM scan in a SIBLING container.
 
     The desktop app's base UI image is permissive-only (no GPL firmware tools,
@@ -8710,6 +8742,8 @@ def run_sibling_scan(image, mode, out_dir, on_log, *, upload_file=None, model_id
     if container_name:
         _nm = _CONTAINER_RE.fullmatch(container_name)
         safe_name = _nm.group(0) if _nm else None
+    _sm = _SCAN_ID_RE.fullmatch(scan_id) if isinstance(scan_id, str) else None
+    safe_scan_id = _sm.group(0) if _sm else None
 
     # Trivy's cache: the one this container was given (TRIVY_CACHE_DIR, whose
     # mount comes with the others), by name; otherwise the TRIVY_CACHE_VOLUME
@@ -8735,6 +8769,7 @@ def run_sibling_scan(image, mode, out_dir, on_log, *, upload_file=None, model_id
         *(["--label", "%s=%s" % (SIBLING_LABEL_OWNER, sibling_owner())] if sibling_owner() else []),
         *(["--label", "%s=%s" % (SIBLING_LABEL_RUN, safe_name[len("bomlens-sib-"):])]
           if safe_name and safe_name.startswith("bomlens-sib-") and sibling_owner() else []),
+        *(["--label", "%s=%s" % (SIBLING_LABEL_SCAN, safe_scan_id)] if safe_scan_id and sibling_owner() else []),
         # This container's mounts, with the user's folders narrowed to the run
         # folder and the input (_sibling_scan_mounts). Each host folder is the
         # one docker inspect names, given as a quoted --mount field, so a
@@ -8764,6 +8799,7 @@ def run_sibling_scan(image, mode, out_dir, on_log, *, upload_file=None, model_id
         *(["-e", "BOMLENS_OWNER=%s" % sibling_owner()] if sibling_owner() else []),
         *(["-e", "BOMLENS_RUN_ID=%s" % safe_name[len("bomlens-sib-"):]]
           if safe_name and safe_name.startswith("bomlens-sib-") else []),
+        *(["-e", "BOMLENS_SCAN_ID=%s" % safe_scan_id] if safe_scan_id else []),
         "-e", "PROJECT_NAME=%s" % _env_flag_value(env.get("PROJECT_NAME", "")),
         "-e", "PROJECT_VERSION=%s" % _env_flag_value(env.get("PROJECT_VERSION", "")),
         # Outbound license (SPDX id) for the license-conflict check. Sanitized the
@@ -10010,12 +10046,17 @@ def _sibling_image_version(image):
     return ""
 
 
-# Containers this web UI starts for a scan carry two labels, so a cancel (and
+# Containers this web UI starts for a scan carry these labels, so a cancel (and
 # the cleanup at server start and scan end) removes exactly its own and never
 # another run's or another UI container's: bomlens.owner (this container's
-# hostname, unique per UI container) and bomlens.run (the run id).
+# hostname, unique per UI container), bomlens.run (the run id, which a later
+# scan of the same project and version reuses) and bomlens.scan (a random id
+# of the one scan, so the removal that goes on after a cancel never reaches
+# the next scan of that name).
 SIBLING_LABEL_OWNER = "bomlens.owner"
 SIBLING_LABEL_RUN = "bomlens.run"
+SIBLING_LABEL_SCAN = "bomlens.scan"
+_SCAN_ID_RE = re.compile(r"[0-9a-f]{32}")
 # After a cancel signal, how long the scan script gets to stop its own sibling
 # before the server removes the labelled containers itself. It is past
 # BOMLENS_CANCEL_GRACE on purpose: build-prep.sh restores the user's source
@@ -10034,16 +10075,20 @@ def sibling_owner():
     return re.sub(r"[^A-Za-z0-9_.-]", "", name)[:64]
 
 
-def remove_run_containers_after_cancel(run_id, quiet=3.0, limit=20.0, sleep=time.sleep,
+def remove_run_containers_after_cancel(run_id, scan_id, quiet=3.0, limit=20.0, sleep=time.sleep,
                                       clock=time.monotonic):
-    """After a cancel: remove the containers labelled with run `run_id` until
-    none has turned up for `quiet` seconds, or for `limit` seconds at most.
-    A cancel that stops a docker run client while the engine creates its
-    container leaves that container created after the client is gone, never
-    started, so --rm does not remove it either."""
+    """After a cancel: remove the containers labelled with run `run_id` and
+    scan `scan_id` until none has turned up for `quiet` seconds, or for
+    `limit` seconds at most. A cancel that stops a docker run client while
+    the engine creates its container leaves that container created after the
+    client is gone, never started, so --rm does not remove it either. Only
+    this scan's containers are matched: a new scan of the same name has its
+    own scan id."""
+    if not (isinstance(scan_id, str) and _SCAN_ID_RE.fullmatch(scan_id)):
+        return
     start = last = clock()
     while True:
-        if remove_labeled_containers(run_id):
+        if remove_labeled_containers(run_id, scan_id=scan_id):
             last = clock()
         now = clock()
         if now - last >= quiet or now - start >= limit:
@@ -10051,19 +10096,23 @@ def remove_run_containers_after_cancel(run_id, quiet=3.0, limit=20.0, sleep=time
         sleep(1)
 
 
-def remove_labeled_containers(run_id=None, timeout=60):
+def remove_labeled_containers(run_id=None, timeout=60, scan_id=None):
     """`docker rm -f` every container labelled as started by this UI container
-    (and, with run_id, by that one run). Best-effort: returns the number of ids
-    removed, 0 when docker is absent or nothing matched. Only label matches are
-    removed."""
+    (and, with run_id, by that one run; with scan_id, by that one scan).
+    Best-effort: returns the number of ids removed, 0 when docker is absent or
+    nothing matched. Only label matches are removed."""
     owner = sibling_owner()
     if not owner or shutil.which("docker") is None:
         return 0
     if run_id is not None and not scan_id_ok(run_id):
         return 0
+    if scan_id is not None and not (isinstance(scan_id, str) and _SCAN_ID_RE.fullmatch(scan_id)):
+        return 0
     cmd = ["docker", "ps", "-aq", "--filter", "label=%s=%s" % (SIBLING_LABEL_OWNER, owner)]
     if run_id is not None:
         cmd += ["--filter", "label=%s=%s" % (SIBLING_LABEL_RUN, run_id)]
+    if scan_id is not None:
+        cmd += ["--filter", "label=%s=%s" % (SIBLING_LABEL_SCAN, scan_id)]
     try:
         r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=timeout)
         ids = [i for i in r.stdout.decode("utf-8", "replace").split() if re.fullmatch(r"[0-9a-f]{6,64}", i)]
@@ -12694,6 +12743,8 @@ class Handler(BaseHTTPRequestHandler):
             if token:
                 _active_upload_tokens.add(token)
         scan_claimed = run_id
+        # This one scan's id, on its containers' bomlens.scan label.
+        scan_id = secrets.token_hex(16)
         # A scan of this name is running again: the record of an earlier cancel
         # of it no longer says anything.
         remove_cancelled_record(run_id)
@@ -12960,6 +13011,7 @@ class Handler(BaseHTTPRequestHandler):
             # or the end of this scan removes that container by label.
             "BOMLENS_OWNER": sibling_owner(),
             "BOMLENS_RUN_ID": run_id,
+            "BOMLENS_SCAN_ID": scan_id,
             "GENERATE_NOTICE": "true" if g("notice", "true") == "true" else "false",
             # Go reachability marks rows of the security report, so it turns
             # that report on, as the CLI's --reachability does.
@@ -13897,6 +13949,7 @@ class Handler(BaseHTTPRequestHandler):
                     image_archive=saved_image["archive"] if saved_image else None,
                     image_repo_digests=saved_image["repo_digests"] if saved_image else (),
                     image_repo_tags=saved_image["repo_tags"] if saved_image else (),
+                    scan_id=scan_id,
                     extra_env=env,
                     on_progress=on_pull_progress,
                     on_deepcve_progress=on_deepcve_progress,
@@ -14083,8 +14136,6 @@ class Handler(BaseHTTPRequestHandler):
                     run_id, locals().get("scan_config") or {"project": project, "version": version})
                 discard_cancelled_run(run_out, pre_existing)
             broadcast.finish(run_id)
-            with _scan_lock:
-                _scan_active.discard(scan_claimed)
             # Remove uploaded/cloned/extracted trees; keep generated artifacts
             # (entrypoint wrote them into the run folder run_out).
             token_dir = upload_token_dir(token)
@@ -14111,8 +14162,15 @@ class Handler(BaseHTTPRequestHandler):
                 _active_upload_tokens.discard(token)
             # Last, so nothing above waits on it: a container the engine was
             # still creating when the cancel stopped its docker run client.
-            if cancel_state["cancelled"]:
-                remove_run_containers_after_cancel(run_id)
+            # The run id stays claimed until this ends, so no new scan of the
+            # same name starts meanwhile; the scan id keeps the removal to
+            # this scan's containers either way.
+            try:
+                if cancel_state["cancelled"]:
+                    remove_run_containers_after_cancel(run_id, scan_id)
+            finally:
+                with _scan_lock:
+                    _scan_active.discard(scan_claimed)
 
     def log_message(self, *args):
         pass
