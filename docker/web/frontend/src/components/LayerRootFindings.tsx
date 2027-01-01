@@ -20,7 +20,7 @@ export function LayerRootFindings({ findings }: { findings?: LayerRootFinding[] 
         <h2 id="layer-root-findings">{t("result.layerRootTitle")}</h2>
       </div>
       <p className="bl-muted bl-lic-hint">{t("result.layerRootHint")}</p>
-      <ul className="bl-rows bl-lic-layerroots">
+      <ul className="bl-rows">
         {entries.map((e) => (
           <li key={e.key} className="bl-lic-layerroot">
             <span className="bl-mono">{e.label}</span>

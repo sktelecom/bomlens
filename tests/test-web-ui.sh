@@ -3748,7 +3748,7 @@ fi
 # A layer root has no row of its own, yet its verdicts are in the totals: the
 # summary names it (layerRootFindings). A file held by a copy that was left out
 # as a repeat is named on the row that was kept.
-mkdir -p "$OUT/lrfind_1.0" "$OUT/dupfile_1.0" "$OUT/deepfile_1.0" "$OUT/tworows_1.0"
+mkdir -p "$OUT/lrfind_1.0" "$OUT/dupfile_1.0" "$OUT/deepfile_1.0" "$OUT/tworows_1.0" "$OUT/flatdup_1.0"
 cat > "$OUT/lrfind_1.0/lrfind_1.0_bom.json" <<'JSON'
 {"bomFormat":"CycloneDX","metadata":{"component":{"name":"prod","version":"1","type":"application","licenses":[{"license":{"id":"Apache-2.0"}}]}},
  "components":[
@@ -3777,6 +3777,14 @@ cat > "$OUT/deepfile_1.0/deepfile_1.0_bom.json" <<'JSON'
       {"bom-ref":"q","name":"q","version":"1","type":"library","components":[
         {"bom-ref":"qf2","name":"qf2","version":"1","type":"file","properties":[{"name":"bomlens:malicious","value":"true"}]}]},
       {"bom-ref":"pf","name":"pf","version":"1","type":"file","properties":[{"name":"bomlens:malicious","value":"true"}]}]}]}]}
+JSON
+cat > "$OUT/flatdup_1.0/flatdup_1.0_bom.json" <<'JSON'
+{"bomFormat":"CycloneDX","components":[
+  {"bom-ref":"p","name":"p","version":"1","type":"library","properties":[{"name":"bomlens:malicious","value":"true"}]},
+  {"bom-ref":"L","name":"L","version":"1","type":"application","properties":[{"name":"bomlens:layerRoot","value":"true"}],"components":[
+    {"bom-ref":"p","name":"p","version":"1","type":"library","properties":[{"name":"bomlens:malicious","value":"true"}],"components":[
+      {"bom-ref":"q","name":"q","version":"1","type":"library","properties":[{"name":"bomlens:malicious","value":"true"}]},
+      {"bom-ref":"qf","name":"qf","version":"1","type":"file","properties":[{"name":"bomlens:malicious","value":"true"}]}]}]}]}
 JSON
 cat > "$OUT/tworows_1.0/tworows_1.0_bom.json" <<'JSON'
 {"bomFormat":"CycloneDX","components":[
@@ -3809,6 +3817,10 @@ server.write_scanmeta(os.path.join(os.environ["SBOM_OUTPUT_DIR"], "tworows_1.0")
 tw = server.sbom_summary("tworows_1.0")
 prow = [r for r in tw["componentList"] if r["name"] == "p"]
 assert len(prow) == 2 and [bool(r.get("nestedMalicious")) for r in prow] == [True, False], prow
+server.write_scanmeta(os.path.join(os.environ["SBOM_OUTPUT_DIR"], "flatdup_1.0"), {"source": "sbom-merge", "mode": "MERGE"})
+fd = server.sbom_summary("flatdup_1.0")
+named = [r.get("nestedMalicious") for r in fd["componentList"] if r["name"] == "p"]
+assert fd["maliciousCount"] == 3 and sum(len(n or []) for n in named) == 1, (fd["maliciousCount"], named)
 dp = server.sbom_summary("deepfile_1.0")
 rows = {r["name"]: r for r in dp["componentList"]}
 assert dp["maliciousCount"] == 2, dp

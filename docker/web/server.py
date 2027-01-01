@@ -3992,6 +3992,15 @@ def sbom_summary(run_id, max_rows=MAX_COMPONENT_ROWS):
     dup_files = _dropped_duplicate_files(data)
     # Rows that share a bom-ref (a merge can list one twice): the first names them.
     dup_used = set()
+    # A file a row already holds directly (a copy a layer root was flattened to)
+    # is named there, not again on the row of the copy that was left out.
+    held = set()
+    stack = [k for r in comps for k in _dicts(r.get("components"))]
+    while stack:
+        k = stack.pop()
+        if not _is_nested_listed(k) and isinstance(k.get("bom-ref"), str):
+            held.add(k["bom-ref"])
+        stack.extend(_dicts(k.get("components")))
     for c in comps[:max_rows]:
         props = _dicts(c.get("properties"))
         vendored = any(
@@ -4132,7 +4141,8 @@ def sbom_summary(run_id, max_rows=MAX_COMPONENT_ROWS):
         dup_here = None
         if isinstance(c.get("bom-ref"), str) and c["bom-ref"] not in dup_used:
             dup_used.add(c["bom-ref"])
-            dup_here = dup_files.get(c["bom-ref"])
+            dup_here = [n for n in dup_files.get(c["bom-ref"], [])
+                        if not (isinstance(n.get("bom-ref"), str) and n["bom-ref"] in held)]
         nested_mal = _with_dropped_files(_nested_malicious(c), dup_here, _is_malicious)
         if nested_mal:
             row["nestedMalicious"] = [

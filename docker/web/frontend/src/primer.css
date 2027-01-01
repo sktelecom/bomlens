@@ -842,6 +842,7 @@ input.bl-visually-hidden:focus + .bl-dz { outline: 2px solid var(--focus-outline
 
 /* Narrow screens: one stacked row per scan. */
 .bl-rows { list-style: none; margin: 0; padding: 0; }
+.bl-lic-layerroot:first-child { border-top: 0; }
 .bl-lic-layerroot { display: flex; flex-wrap: wrap; align-items: center; gap: var(--base-size-8); padding: var(--base-size-8) var(--base-size-16); border-top: var(--borderWidth-thin) solid var(--borderColor-muted); }
 .bl-row {
   display: flex;
