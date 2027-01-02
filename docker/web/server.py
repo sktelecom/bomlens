@@ -7924,6 +7924,18 @@ def _env_flag_value(value):
     return re.sub(r"[^\w.+:/ @=&(),'-]", "", (value or ""))[:256]
 
 
+def scan_identity(qs):
+    """The project name and version of a request, reduced to what reaches a
+    scan container (_env_flag_value), as every request that names a scan's
+    files reads them: the scan itself, /scan-exists and the AI declaration
+    check. A scan in this process, in a sibling or through the build broker
+    then uses the same name, and the form asks about the folder the scan
+    writes. ("", "") parts are missing."""
+    def one(k):
+        return _env_flag_value(((qs.get(k) or [""])[0]).strip()).strip()
+    return one("project"), one("version")
+
+
 def _env_contact_value(value):
     """_env_flag_value for a "Name <https://...>" or "Name <address@host>"
     value (SBOM author, product supplier): the same allowlist plus the angle
@@ -8848,12 +8860,17 @@ SIBLING_BROKER_UNAVAILABLE = -4
 def run_sibling_scan(image, mode, out_dir, on_log, **kwargs):
     """_run_sibling_scan, and then the end of the build broker it started
     for a source scan (SourceBrokerRun.finish), however it returned."""
-    holder = []
+    holder, opened = [], []
     try:
-        return _run_sibling_scan(image, mode, out_dir, on_log, _broker_holder=holder, **kwargs)
+        return _run_sibling_scan(image, mode, out_dir, on_log, _broker_holder=holder,
+                                 _opened=opened, **kwargs)
     finally:
         for run in holder:
             run.finish()
+        # Every folder and file held open for the mount checks, whichever way
+        # the function returned.
+        for part in opened:
+            part.close()
 
 
 def _run_sibling_scan(image, mode, out_dir, on_log, *, upload_file=None, model_id=None,
@@ -8862,7 +8879,7 @@ def _run_sibling_scan(image, mode, out_dir, on_log, *, upload_file=None, model_i
                       extra_env=None, on_progress=None, on_deepcve_progress=None,
                       cancel=None, container_name=None, image_archive=None,
                       image_repo_digests=(), image_repo_tags=(), scan_id=None, broker=False,
-                      broker_required=False, _broker_holder=None):
+                      broker_required=False, _broker_holder=None, _opened=None):
     """Run a firmware/aibom SBOM scan in a SIBLING container.
 
     The desktop app's base UI image is permissive-only (no GPL firmware tools,
@@ -9042,6 +9059,14 @@ def _run_sibling_scan(image, mode, out_dir, on_log, *, upload_file=None, model_i
     # A saved image is a path in this container. An archive file is given alone,
     # read-only, at the same path (_sibling_file_mount: absolute, a regular file,
     # no link); an oci-dir folder is given as an input folder.
+    _opened = [] if _opened is None else _opened
+
+    def _held(m):
+        # A _SiblingMounts whose descriptors run_sibling_scan closes.
+        if isinstance(m, _SiblingMounts):
+            _opened.append(m)
+        return m
+
     archive_mount = []
     if target_image is not None and target_image.startswith(("docker-archive:", "oci-archive:", "oci-dir:")):
         _ar_kind, _ar_path = target_image.split(":", 1)
@@ -9053,7 +9078,7 @@ def _run_sibling_scan(image, mode, out_dir, on_log, *, upload_file=None, model_i
             else:
                 _ar_why.append("not an absolute folder path without a link or . or .. part")
         else:
-            _am = _sibling_file_mount(self_cid, _ar_path, _ar_why)
+            _am = _held(_sibling_file_mount(self_cid, _ar_path, _ar_why))
             if _am is not None:
                 archive_mount = _am
         if _ar_why:
@@ -9062,7 +9087,7 @@ def _run_sibling_scan(image, mode, out_dir, on_log, *, upload_file=None, model_i
             return -1
     elif image_archive is not None:
         _ar_why = []
-        _am = _sibling_file_mount(self_cid, image_archive, _ar_why, bind_alone=True)
+        _am = _held(_sibling_file_mount(self_cid, image_archive, _ar_why, bind_alone=True))
         if _am is None:
             on_log("[ERROR] the image saved from the Docker engine cannot be given to the image "
                    "container, so it is not started: %s." % _ar_why[0])
@@ -9079,14 +9104,14 @@ def _run_sibling_scan(image, mode, out_dir, on_log, *, upload_file=None, model_i
     _dc = os.environ.get("DOCKER_CONFIG", "")
     if mode == "IMAGE" and _dc and image_archive is None:
         _dwhy = []
-        _dmount = _sibling_file_mount(self_cid, _dc.rstrip("/") + "/config.json", _dwhy)
+        _dmount = _held(_sibling_file_mount(self_cid, _dc.rstrip("/") + "/config.json", _dwhy))
         if _dmount is None:
             on_log("[WARN] DOCKER_CONFIG (%s) cannot be given to the image container: its "
                    "config.json: %s. The image is read without the credentials in it."
                    % (_dc.replace("\n", " "), _dwhy[0] if _dwhy else "unknown reason"))
         else:
-            docker_config_args = _SiblingMounts(list(_dmount) + ["-e", "DOCKER_CONFIG"],
-                                                _dmount.checks, _dmount.fds)
+            docker_config_args = _held(_SiblingMounts(list(_dmount) + ["-e", "DOCKER_CONFIG"],
+                                                      _dmount.checks, _dmount.fds))
             _dmount.fds = []
     # The image is made present here (instead of just before the launch)
     # only for a source scan that may use the build broker in an image not
@@ -9118,7 +9143,7 @@ def _run_sibling_scan(image, mode, out_dir, on_log, *, upload_file=None, model_i
         _key = os.environ.get("COSIGN_KEY", "")
         if _key.startswith("/"):
             _kwhy = []
-            _km = _sibling_file_mount(self_cid, _key, _kwhy)
+            _km = _held(_sibling_file_mount(self_cid, _key, _kwhy))
             if _km is None:
                 on_log("[WARN] COSIGN_KEY (%s) cannot be given to the %s container: %s. This SBOM "
                        "is not signed." % (_key.replace("\n", " "), mode.lower(),
@@ -9139,14 +9164,14 @@ def _run_sibling_scan(image, mode, out_dir, on_log, *, upload_file=None, model_i
         _auth = os.environ.get("BOMLENS_REGISTRY_AUTH_FILE", "")
         if _auth.startswith("/"):
             _awhy = []
-            _amount = _sibling_file_mount(self_cid, _auth, _awhy)
+            _amount = _held(_sibling_file_mount(self_cid, _auth, _awhy))
             if _amount is None:
                 on_log("[WARN] BOMLENS_REGISTRY_AUTH_FILE (%s) cannot be given to the image "
                        "container: %s. The image is read without those credentials."
                        % (_auth.replace("\n", " "), _awhy[0] if _awhy else "unknown reason"))
             else:
-                auth_args = _SiblingMounts(list(_amount) + ["-e", "BOMLENS_REGISTRY_AUTH_FILE"],
-                                           _amount.checks, _amount.fds)
+                auth_args = _held(_SiblingMounts(list(_amount) + ["-e", "BOMLENS_REGISTRY_AUTH_FILE"],
+                                                 _amount.checks, _amount.fds))
                 _amount.fds = []
         for _k in sorted(os.environ):
             if (re.fullmatch(r"[A-Z][A-Z0-9_]{0,63}", _k)
@@ -9223,8 +9248,8 @@ def _run_sibling_scan(image, mode, out_dir, on_log, *, upload_file=None, model_i
     # A source scan that starts the build container itself keeps its guard
     # state for it (entrypoint.sh); no other mode is given the folder, nor a
     # source scan whose build this server starts (the broker).
-    scan_mounts = _sibling_scan_mounts(self_cid, wanted, why,
-                                       guard_state=source_root is not None and not use_broker)
+    scan_mounts = _held(_sibling_scan_mounts(self_cid, wanted, why,
+                                             guard_state=source_root is not None and not use_broker))
     if scan_mounts is None:
         on_log("[ERROR] could not limit the %s container to the scanned input and its "
                "result folder, so it is not started: %s."
@@ -10422,10 +10447,22 @@ BROKER_RUN_LABEL = "bomlens.broker"
 
 
 def _broker_run_live(name):
-    """True when a container still carries the run folder's label, or when
-    the engine cannot say (the folder is then kept)."""
+    """True when a running container still carries the run folder's label,
+    or when the engine cannot say (the folder is then kept). Containers with
+    the label that are not running (exited, created, dead: a server that
+    stopped mid-build) are removed first; only containers with that label."""
+    flt = "label=%s=%s" % (BROKER_RUN_LABEL, name)
     try:
-        r = subprocess.run(["docker", "ps", "-aq", "--filter", "label=%s=%s" % (BROKER_RUN_LABEL, name)],
+        stale = []
+        for status in ("exited", "created", "dead"):
+            r = subprocess.run(["docker", "ps", "-aq", "--filter", flt, "--filter", "status=" + status],
+                               capture_output=True, text=True, timeout=20)
+            if r.returncode != 0:
+                return True
+            stale += r.stdout.split()
+        if stale:
+            subprocess.run(["docker", "rm", "-f"] + stale, capture_output=True, text=True, timeout=60)
+        r = subprocess.run(["docker", "ps", "-q", "--filter", flt],
                            capture_output=True, text=True, timeout=20)
     except (OSError, subprocess.SubprocessError):
         return True
@@ -12576,8 +12613,7 @@ class Handler(BaseHTTPRequestHandler):
         """GET /scan-exists?project=&version= : whether a finished scan with the
         name this project and version would get is already in the results, so
         the form can ask before it is overwritten (the CLI does overwrite)."""
-        project = (qs.get("project") or [""])[0].strip()
-        version = (qs.get("version") or [""])[0].strip()
+        project, version = scan_identity(qs)
         if not project or not version:
             self._send(400, json.dumps({"error": "project and version required"}))
             return
@@ -13296,9 +13332,12 @@ class Handler(BaseHTTPRequestHandler):
         declaration as the body). The same check the scan start makes, answered
         while the questions are still open so the answers are not lost:
         200 {ok: true}, or 422 with the reasons."""
-        project = (qs.get("project") or [""])[0].strip()
-        version = (qs.get("version") or [""])[0].strip()
-        if not project or not version or len(project) > 200 or len(version) > 200:
+        # The name the scan will use (scan_identity); the length limit is
+        # checked on what was sent.
+        raw_project = (qs.get("project") or [""])[0].strip()
+        raw_version = (qs.get("version") or [""])[0].strip()
+        project, version = scan_identity(qs)
+        if not project or not version or len(raw_project) > 200 or len(raw_version) > 200:
             self._send(400, json.dumps({"error": "project and version are required"}))
             return
         try:
@@ -14242,11 +14281,10 @@ class Handler(BaseHTTPRequestHandler):
         def g(k, d=""):
             return (qs.get(k) or [d])[0]
 
-        # Reduced once here to what reaches a scan container (_env_flag_value),
+        # Reduced once here to what reaches a scan container (scan_identity),
         # so a scan in this process, in a sibling or through the build broker
         # sees the same name and version, and names its files the same way.
-        project = _env_flag_value(g("project").strip()).strip()
-        version = _env_flag_value(g("version").strip()).strip()
+        project, version = scan_identity(qs)
         if not project or not version:
             self._send(400, json.dumps({"error": "project and version required"}))
             return
@@ -15645,7 +15683,11 @@ class Handler(BaseHTTPRequestHandler):
                     container_name="bomlens-sib-%s" % run_id,
                 )
                 ok = rc == 0
-                if rc == SIBLING_BROKER_UNAVAILABLE:
+                if rc == SIBLING_BROKER_UNAVAILABLE and disconnected[0]:
+                    # Cancelled while the broker was being set up: nothing
+                    # was started and nothing is; the run ends as cancelled.
+                    ok = False
+                elif rc == SIBLING_BROKER_UNAVAILABLE:
                     # The build broker could not be set up: nothing was
                     # started, and the scan runs below as before.
                     sibling = None

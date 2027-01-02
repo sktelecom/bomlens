@@ -8914,9 +8914,12 @@ events=$(sse_events "$(_pq 'we#ird!na[me"x' '1.0#b')")
 # name is "a"; a file name over the system's limit fails as before).
 events2=$(sse_events "$(_pq "a$(printf ' %.0s' $(seq 1 300))b" '1.0')")
 events3=$(sse_events "$(_pq "SK App (beta), Co.-1" '2.0+rc1')")
-if python3 - "$events" "$events2" "$events3" <<'PY'
+events4=$(sse_events "$(_pq 'a#b' '1.0')")
+_exists=$(curl -s "$BASE2/scan-exists?$(_pq 'a#b' '1.0')")
+if python3 - "$events" "$events2" "$events3" "$events4" "$_exists" <<'PY'
 import sys, json
-evs, evs2, evs3 = (json.loads(a) for a in sys.argv[1:4])
+evs, evs2, evs3, evs4 = (json.loads(a) for a in sys.argv[1:5])
+ex = json.loads(sys.argv[5])
 def logs(e):
     return [x["data"] for x in e if x["event"] == "log" and isinstance(x["data"], str)]
 def done(e):
@@ -8926,9 +8929,11 @@ assert done(evs)["ok"] is True and done(evs)["id"].startswith("weirdnamex_1.0b")
 assert "[stub] scanning a 1.0 (mode=ok)" in logs(evs2) and done(evs2)["id"].startswith("a_1.0"), (logs(evs2), done(evs2)["id"])
 assert "[stub] scanning SK App (beta), Co.-1 2.0+rc1 (mode=ok)" in logs(evs3), logs(evs3)
 assert done(evs3)["ok"] is True and done(evs3)["id"].startswith("SK_App_beta_Co.-1_2.0_rc1"), done(evs3)
+# The form's "replace the earlier scan?" check looks at the folder the scan wrote.
+assert done(evs4)["id"] == "ab_1.0" and ex == {"exists": True, "id": "ab_1.0", "running": False}, (done(evs4)["id"], ex)
 PY
 then
-    pass "the project name and version are reduced once before the scan (the characters a scan container drops, 256 characters), an ordinary name is unchanged"
+    pass "the project name and version are reduced once before the scan (the characters a scan container drops, 256 characters), an ordinary name is unchanged, and /scan-exists names the folder the scan writes"
 else
     fail "the project name and version were not reduced once before the scan" "$events"
 fi
@@ -15514,6 +15519,31 @@ out("if rc == SIBLING_BROKER_UNAVAILABLE:\n" in hsrc and "                    si
     and "            if sibling is None:\n                try:\n                    proc = subprocess.Popen(\n                        [RUN_SCAN]" in hsrc,
     "the scan handler runs the scan in its own process when run_sibling_scan says the broker was not there")
 
+# The descriptors held for the mount checks are closed however the function
+# returns, here the broker-unavailable return after the signing key's mount.
+_held_fd = os.open(sb, os.O_RDONLY)
+_fm2 = server._sibling_file_mount
+server._sibling_file_mount = lambda cid, path, why=None, **kw: server._SiblingMounts(
+    ["--mount", "type=bind,source=%s,target=%s,readonly" % (path, path)], [(path, 1, 2, "strict")], [_held_fd])
+os.environ["SIGN_SBOM"] = "true"; os.environ["COSIGN_KEY"] = "/keys/cosign.key"
+rows[:] = [("bind", "", "/h/state", "/bomlens-state", False)]
+rc = run(broker_required=True)
+rows[:] = [("bind", "", "/h/state", "/bomlens-state", True)]
+del os.environ["SIGN_SBOM"], os.environ["COSIGN_KEY"]
+server._sibling_file_mount = _fm2
+try:
+    os.fstat(_held_fd); _fd_open = True
+except OSError:
+    _fd_open = False
+out(rc == server.SIBLING_BROKER_UNAVAILABLE and not _fd_open,
+    "a return before the scan container starts closes the descriptors held for the mount checks", (rc, _fd_open))
+out("if rc == SIBLING_BROKER_UNAVAILABLE and disconnected[0]:\n" in hsrc
+    and hsrc.index("if rc == SIBLING_BROKER_UNAVAILABLE and disconnected[0]:") < hsrc.index("elif rc == SIBLING_BROKER_UNAVAILABLE:\n                    # The build broker could not be set up"),
+    "a scan cancelled while the broker was set up does not start in the web UI process")
+out(server.scan_identity({"project": [' a#b!c[d"e '], "version": ["1.0"]}) == ("abcde", "1.0")
+    and server.scan_identity({"project": ["x" * 300], "version": [""]}) == ("x" * 256, ""),
+    "scan_identity reduces the project name and version as a scan container gets them")
+
 # The scan container and the run's build containers carry the run folder's
 # name, and the folder is touched while the scan runs, so the sweep of old
 # folders never takes a live one.
@@ -15546,13 +15576,20 @@ server._broker_run_live = _live
 out(sorted(os.listdir(sweep)) == ["run-live", "run-new"],
     "the sweep removes an old run folder no container carries, and keeps a live or recent one", os.listdir(sweep))
 fbin = os.path.join(sb, "fbin"); os.mkdir(fbin)
+dlog = os.path.join(sb, "docker.log")
 with open(os.path.join(fbin, "docker"), "w") as f:
-    f.write('#!/bin/sh\ncase "$*" in *fail*) exit 1 ;; *run-live*) echo abc ;; esac\nexit 0\n')
+    f.write('#!/bin/sh\necho "$*" >> %s\ncase "$*" in *run-fail*) exit 1 ;; esac\n'
+            'case "$*" in "ps -aq"*run-dead*status=exited*) echo deadc ;; "ps -aq"*run-live*status=exited*) echo oldc ;; '
+            '"ps -q "*run-live*) echo abc ;; esac\nexit 0\n' % dlog)
 os.chmod(os.path.join(fbin, "docker"), 0o755)
 _path = os.environ["PATH"]; os.environ["PATH"] = fbin + os.pathsep + _path
 live = [server._broker_run_live(n) for n in ("run-live", "run-dead", "run-fail")]
 os.environ["PATH"] = _path
-out(live == [True, False, True], "a run folder counts as live while a container carries its label, or when the engine cannot say", live)
+dl = open(dlog).read().splitlines()
+out(live == [True, False, True] and "rm -f deadc" in dl and "rm -f oldc" in dl
+    and all("label=bomlens.broker=run-" in l for l in dl if l.startswith("ps")),
+    "a run folder counts as live while a running container carries its label, or when the engine cannot say; "
+    "stopped containers with the label are removed first", (live, dl))
 
 # The answer for a missing Android SDK image, from the image a scan named.
 a1 = server.android_missing_answer(image="bomlens-android-sdk34:latest")
