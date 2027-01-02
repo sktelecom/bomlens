@@ -40,7 +40,8 @@ jobs:
     name: Web UI E2E (container scan -> done)
     runs-on: ${{ fromJSON(vars.CI_LINUX_RUNNER || '["self-hosted","linux","bomlens-wsl"]') }}
     if: contains(inputs.suites, 'web-e2e')
-    timeout-minutes: 70
+    # A pull request runs only the Node source scan parity cases.
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 40 || 70 }}
 
     steps:
       - name: Checkout repository
@@ -136,15 +137,18 @@ jobs:
       # A source scan run in a container without the engine socket, with the
       # build container started by the web UI (BOMLENS_SOURCE_BROKER=1), finds
       # the same components and writes the same log as the same scan in the
-      # web UI process: a lock file read as it is, a Maven build, a deep CVE
-      # scan with a Maven build, and a cancel during the build. Pulls the
-      # Java build image when the runner does not have it.
+      # web UI process. A pull request runs the Node cases (a lock file read
+      # as it is, a Node build) with the images the runner has; the nightly
+      # run and a dispatch also run a Maven build, a deep CVE scan with a
+      # Maven build and a cancel during the build, pulling the build images
+      # the runner does not have.
       - name: Source scan parity (build broker vs UI process)
         timeout-minutes: 30
         env:
           SBOM_E2E_IMAGE: bomlens-e2e:ci
           BOMLENS_PARITY_REQUIRE: "1"
-          BOMLENS_PARITY_PULL: "1"
+          BOMLENS_PARITY_CASES: ${{ github.event_name == 'pull_request' && 'node nodebuild' || 'node nodebuild maven deepcve cancel' }}
+          BOMLENS_PARITY_PULL: ${{ github.event_name != 'pull_request' && '1' || '' }}
         run: bash tests/test-source-broker-parity.sh
 
       # What an interrupted source scan left is put back before the next scan
