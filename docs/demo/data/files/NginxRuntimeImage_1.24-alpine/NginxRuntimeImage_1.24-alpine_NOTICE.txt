@@ -1,7 +1,7 @@
 Third-party Open Source Licenses for NginxRuntimeImage
-Generated: 2026-12-31T10:47:57Z
-Total components: 1885 · Distinct licenses: 30
-Counted: 0 libraries, 62 OS packages, 1 operating system, 1822 files
+Generated: 2027-01-02T09:09:52Z
+Total components: 62 · Distinct licenses: 30
+Counted: 0 libraries, 62 OS packages; not counted: 1 operating system entry, 1822 files
 
 This product includes the following open source software.
 Each component lists its source/download location and copyright/attribution.

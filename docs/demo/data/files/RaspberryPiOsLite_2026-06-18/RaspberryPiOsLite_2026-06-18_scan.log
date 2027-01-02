@@ -8,11 +8,11 @@
 [firmware] rootfs candidate: 2026-06-18-raspios-trixie-arm64-lite.img.xz_extract/xz.uncompressed_extract/545259520-2977955840.extfs_extract (relative to extract root)
 [INFO] source-file-tree: wrote 20000 entries to RaspberryPiOsLite_2026-06-18_files.json.
 [WARN] source-file-tree: truncated at 20000 entries (source tree larger than the cap); the file view is partial.
-[INFO] source-snapshot: captured 1141 file(s), 8192 KiB.
-[WARN] source-snapshot: 1098 file(s) left out — the snapshot hit its size limit; the file view is partial.
-[INFO] source-snapshot: 14 file(s) shown only up to 256 KiB.
-[INFO] source-snapshot: credentials masked in 6 file(s).
-[INFO] source-snapshot: 37 binary file(s) listed without a preview.
+[INFO] source-snapshot: captured 1365 file(s), 8191 KiB.
+[WARN] source-snapshot: 711 file(s) left out — the snapshot hit its size limit; the file view is partial.
+[INFO] source-snapshot: 2 file(s) shown only up to 256 KiB.
+[INFO] source-snapshot: credentials masked in 27 file(s).
+[INFO] source-snapshot: 200 binary file(s) listed without a preview.
 [firmware] syft: cataloging packages under rootfs...
 [firmware] cve-bin-tool: identifying binary components (signature checkers)...
 [firmware] This product uses NVD data but is not endorsed or certified by the NVD.
@@ -30,7 +30,7 @@
 [kernel-version] 83036 file(s) read; 1 kernel version(s) identified.
 [firmware] left out 3791 kernel module(s) and 27 presence-only library record(s) whose files an installed package owns; the package is listed instead.
 [firmware] left out 2 version string record(s) that repeat an installed package of the same release; the package is listed instead.
-[firmware] compared unpacked archive members with the installed files (258 hashed, 2.9s).
+[firmware] compared unpacked archive members with the installed files (258 hashed, 2.3s).
 [firmware] left out 76 binary finding(s) whose files an installed package of the same project and release owns; the package is listed instead.
 [firmware] 5 binary finding(s) are built into a package of another project and are listed with bomlens:insidePackage.
 [firmware] 3 binary finding(s) are kept for some of their files and list only those.
@@ -46,7 +46,7 @@
 [stamp] the scanned artifact 2026-06-18-raspios-trixie-arm64-lite.img.xz@2026-06-18 is kept as a component the root depends on
 [stamp] metadata.component set to RaspberryPiOsLite@2026-06-18: RaspberryPiOsLite_2026-06-18_bom.json
 [go] Go standard library written as pkg:github/golang/go (1 component(s))
-[docmeta] tool=BomLens@1.19.7, lifecycle=post-build, sha256=acff736c…: RaspberryPiOsLite_2026-06-18_bom.json
+[docmeta] tool=BomLens@1.19.8, lifecycle=post-build, sha256=acff736c…: RaspberryPiOsLite_2026-06-18_bom.json
 [docmeta] no SBOM author declared: BomLens is recorded as the author (set SBOM_AUTHOR, --sbom-author or sbom_author in the config file to name the entity that generated this SBOM)
 [component-versions] 8 component(s) still have no version: cli, cli-32, cli-64, cli-arm64, gui, gui-32, gui-64, gui-arm64
 [component-versions]   Fill in RaspberryPiOsLite_2026-06-18_component-versions.template.csv and pass it with --component-versions to add them.
@@ -57,12 +57,12 @@
 [cpe] withheld a name-derived cpe from 511 Linux kernel module(s); the module name is not a product and the kernel is reported separately.
 [upstream-purl] set the upstream repository purl on 2 component(s); 517 versioned component(s) with no usable purl were left as they are (not in the table, or a version form it does not cover).
 [distro-supplier] filled supplier (Debian) on 632 component(s).
-[eol] flagged 0 end-of-life and 0 still-supported component(s), 0 behind the latest patch in their cycle, from endoflife.date@2026-12-31.
-[malicious] no known-malicious packages in this SBOM (osv.dev@2026-12-31).
+[eol] flagged 0 end-of-life and 0 still-supported component(s), 0 behind the latest patch in their cycle, from endoflife.date@2027-01-02.
+[malicious] no known-malicious packages in this SBOM (osv.dev@2027-01-02).
 [validate] the scanned artifact (2026-06-18-raspios-trixie-arm64-lite.img.xz) is what the SBOM describes, not measured as one of its components
 [validate] detected format: CycloneDX
 [validate] added the 2026 SBOM minimum-element checks
-[validate] CycloneDX -> result=fail (mandatory fails=1, warns=12, review=5, n/a=1, untraceable=511): RaspberryPiOsLite_2026-06-18_conformance.json, RaspberryPiOsLite_2026-06-18_conformance.md, RaspberryPiOsLite_2026-06-18_conformance.html
+[validate] CycloneDX -> result=fail (mandatory fails=1, warns=11, review=5, n/a=1, untraceable=511): RaspberryPiOsLite_2026-06-18_conformance.json, RaspberryPiOsLite_2026-06-18_conformance.md, RaspberryPiOsLite_2026-06-18_conformance.html
 [SUCCESS] copied: /host-output/RaspberryPiOsLite_2026-06-18_bom.json
 [SUCCESS] copied: /host-output/RaspberryPiOsLite_2026-06-18_component-versions.template.csv
 [SUCCESS] copied: /host-output/RaspberryPiOsLite_2026-06-18_files.json
@@ -87,7 +87,7 @@
 [SUCCESS] copied: /host-output/RaspberryPiOsLite_2026-06-18_security.html
 [SUCCESS] copied: /host-output/RaspberryPiOsLite_2026-06-18_security_epss.json
 [notice] PDF skipped: no PDF renderer in image (rebuild with --build-arg SBOM_PDF=true for weasyprint).
-[notice] generated: RaspberryPiOsLite_2026-06-18_NOTICE.txt, RaspberryPiOsLite_2026-06-18_NOTICE.html (395 licenses, 58730 components: 835 libraries, 632 OS packages, 1 operating system, 57262 files)
+[notice] generated: RaspberryPiOsLite_2026-06-18_NOTICE.txt, RaspberryPiOsLite_2026-06-18_NOTICE.html (395 licenses, 1467 components: 835 libraries, 632 OS packages; not counted: 1 operating system entry, 57262 files)
 [SUCCESS] copied: /host-output/RaspberryPiOsLite_2026-06-18_bom.json
 [SUCCESS] copied: /host-output/RaspberryPiOsLite_2026-06-18_component-versions.template.csv
 [SUCCESS] copied: /host-output/RaspberryPiOsLite_2026-06-18_files.json

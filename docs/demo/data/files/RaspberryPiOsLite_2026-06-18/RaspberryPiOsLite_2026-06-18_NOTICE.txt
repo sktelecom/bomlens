@@ -1,7 +1,7 @@
 Third-party Open Source Licenses for RaspberryPiOsLite
-Generated: 2026-12-31T11:14:20Z
-Total components: 58730 · Distinct licenses: 395
-Counted: 835 libraries, 632 OS packages, 1 operating system, 57262 files
+Generated: 2027-01-02T09:40:07Z
+Total components: 1467 · Distinct licenses: 395
+Counted: 835 libraries, 632 OS packages; not counted: 1 operating system entry, 57262 files
 
 This product includes the following open source software.
 Each component lists its source/download location and copyright/attribution.

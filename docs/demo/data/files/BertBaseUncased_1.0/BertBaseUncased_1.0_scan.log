@@ -11,7 +11,7 @@ Generating AIBOM for google-bert/bert-base-uncased...
   - Generating AIBOM model data...
 
 📄 HTML Report:
-   /tmp/tmp.i05Z6mYgpk/aibom.html
+   /tmp/tmp.6UIWP9mXCu/aibom.html
 
 📝 Model Description:
    No description available
@@ -20,11 +20,11 @@ Generating AIBOM for google-bert/bert-base-uncased...
    Apache-2.0
 
 ✅ Successfully generated CycloneDX 1.6 SBOM:
-   /tmp/tmp.i05Z6mYgpk/aibom.json
+   /tmp/tmp.6UIWP9mXCu/aibom.json
    - Schema Validation (1.6): ✅ Valid
 
 ✅ Successfully generated CycloneDX 1.7 SBOM:
-   /tmp/tmp.i05Z6mYgpk/aibom_1_7.json
+   /tmp/tmp.6UIWP9mXCu/aibom_1_7.json
    - Schema Validation (1.7): ✅ Valid
 
 📊 Completeness Score: 63.4/100
@@ -47,10 +47,10 @@ Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF
 [enrich] enrichment complete.
 [INFO] SBOM ready: BertBaseUncased_1.0_bom.json
 [SUCCESS] copied: /host-output/BertBaseUncased_1.0_bom.json
-[docmeta] tool=BomLens@1.19.7, lifecycle=post-build: BertBaseUncased_1.0_bom.json
+[docmeta] tool=BomLens@1.19.8, lifecycle=post-build: BertBaseUncased_1.0_bom.json
 [docmeta] no SBOM author declared: BomLens is recorded as the author (set SBOM_AUTHOR, --sbom-author or sbom_author in the config file to name the entity that generated this SBOM)
 [normalize] normalized: BertBaseUncased_1.0_bom.json (mode=sort-only)
-[malicious] no known-malicious packages in this SBOM (osv.dev@2026-12-31).
+[malicious] no known-malicious packages in this SBOM (osv.dev@2027-01-02).
 [assess] stamped bomlens:assessment:* (conditional=1 review=2)
 [2/2] ai: G7 minimum-element conformance
 [validate] detected format: CycloneDX
@@ -59,7 +59,7 @@ Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF
 [validate] CycloneDX -> result=pass (mandatory fails=0, warns=13, review=14, n/a=11, untraceable=0): BertBaseUncased_1.0_conformance.json, BertBaseUncased_1.0_conformance.md, BertBaseUncased_1.0_conformance.html
 [SUCCESS] copied: /host-output/BertBaseUncased_1.0_bom.json
 [notice] PDF skipped: no PDF renderer in image (rebuild with --build-arg SBOM_PDF=true for weasyprint).
-[notice] generated: BertBaseUncased_1.0_NOTICE.txt, BertBaseUncased_1.0_NOTICE.html (2 licenses, 2 components)
+[notice] generated: BertBaseUncased_1.0_NOTICE.txt, BertBaseUncased_1.0_NOTICE.html (3 licenses, 3 components)
 [SUCCESS] copied: /host-output/BertBaseUncased_1.0_bom.json
 [SUCCESS] copied: /host-output/BertBaseUncased_1.0_completeness.json
 [SUCCESS] copied: /host-output/BertBaseUncased_1.0_NOTICE.txt
