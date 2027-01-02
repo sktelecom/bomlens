@@ -380,7 +380,7 @@ details.fix .meta{font-size:var(--font-size-label);}
 <div class="page-head">
 <h1>Open-source risk report</h1>
 <p class="subtitle">Supplier SBOM under review</p>
-<p class="desc"><span>FlaskDataService <span class="ver">3.2.0</span></span><span>Received SBOM</span><span><time datetime="2026-12-31T10:45:58Z">2026-12-31 10:45 UTC</time></span><span>39 components</span><span>Input format: CycloneDX</span></p>
+<p class="desc"><span>FlaskDataService <span class="ver">3.2.0</span></span><span>Received SBOM</span><span><time datetime="2027-01-02T09:07:41Z">2027-01-02 09:07 UTC</time></span><span>39 components</span><span>Input format: CycloneDX</span></p>
 </div>
 <h2>1. Requirements met (conformance check)</h2>
 <div class="summary"><span class="lbl lbl-success">Check result: PASS</span></div>
@@ -429,7 +429,7 @@ details.fix .meta{font-size:var(--font-size-label);}
 <p>Distinct licenses identified: <b>9</b> (see the NOTICE artifact for details).</p>
 <p class="legend">Licenses are what each package declares. A declaration can be missing or wrong, and this is not a legal determination.</p>
 <h3>License classification (copyleft strength)</h3>
-<p>Each component is also recorded in the SBOM with a <code>bomlens:licenseClass</code> property. An unrecognized license is left uncategorized rather than assumed permissive.</p>
+<p>Each component is also recorded in the SBOM with a <code>bomlens:licenseClass</code> property. An unrecognized license is left uncategorized rather than assumed permissive. These counts cover the product's own components: in a run that wrote those marks, project roots and scan targets are left out, and so are the files a component delivers.</p>
 <div class="summary">
 <span class="lbl lbl-cat-network zero">Network copyleft <span class="count">0</span></span>
 <span class="lbl lbl-cat-strong zero">Strong copyleft <span class="count">0</span></span>

@@ -2,7 +2,7 @@
   "project": "NginxRuntimeImage",
   "format": "CycloneDX",
   "result": "pass",
-  "generatedAt": "2026-12-31T10:47:54Z",
+  "generatedAt": "2027-01-02T09:09:47Z",
   "profile": "default",
   "untraceableComponents": 0,
   "checks": [
@@ -30,7 +30,7 @@
       "label": "Timestamp (metadata.timestamp)",
       "required": true,
       "status": "pass",
-      "detail": "2026-12-31T10:47:47Z",
+      "detail": "2027-01-02T09:09:38Z",
       "missing": [],
       "regulations": [
         {
@@ -42,7 +42,7 @@
         }
       ],
       "label_ko": "타임스탬프 (metadata.timestamp)",
-      "detail_ko": "2026-12-31T10:47:47Z"
+      "detail_ko": "2027-01-02T09:09:38Z"
     },
     {
       "id": "tools",
@@ -235,8 +235,8 @@
       "required": false,
       "source": "auto",
       "naKind": "",
-      "status": "warn",
-      "detail": "3% (62/1885)",
+      "status": "pass",
+      "detail": "100% (62/62)",
       "missing": [],
       "regulations": [
         {
@@ -248,7 +248,7 @@
         }
       ],
       "label_ko": "라이선스 포함률 (80% 이상, 권장)",
-      "detail_ko": "3% (62/1885)"
+      "detail_ko": "100% (62/62)"
     },
     {
       "id": "hash",
@@ -1270,8 +1270,8 @@
         "title": "BSI TR-03183-2 — SBOM data fields (EU CRA)",
         "source": "Regulation (EU) 2024/2847 Annex I Part II(1); BSI TR-03183-2 v2.1.0 (2025-08-20)",
         "total": 14,
-        "present": 10,
-        "gap": 3,
+        "present": 11,
+        "gap": 2,
         "review": 1,
         "failed": 0,
         "elements": [
@@ -1290,7 +1290,7 @@
             "label": "Timestamp (metadata.timestamp)",
             "status": "pass",
             "source": null,
-            "detail": "2026-12-31T10:47:47Z",
+            "detail": "2027-01-02T09:09:38Z",
             "refs": [
               "Section 5.2.1"
             ]
@@ -1348,9 +1348,9 @@
           {
             "id": "license",
             "label": "License coverage (>= 80%, recommended)",
-            "status": "warn",
+            "status": "pass",
             "source": "auto",
-            "detail": "3% (62/1885)",
+            "detail": "100% (62/62)",
             "refs": [
               "Section 5.2.2"
             ]

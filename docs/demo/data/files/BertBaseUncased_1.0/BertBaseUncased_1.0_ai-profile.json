@@ -1,6 +1,6 @@
 {
   "project": "BertBaseUncased",
-  "generatedAt": "2026-12-31T10:48:09Z",
+  "generatedAt": "2027-01-02T09:10:04Z",
   "conformanceResult": "pass",
   "g7": {
     "total": 51,
@@ -558,7 +558,7 @@
             "label": "Timestamp (metadata.timestamp)",
             "status": "pass",
             "source": null,
-            "detail": "2026-12-31T10:48:03+00:00",
+            "detail": "2027-01-02T09:09:59+00:00",
             "refs": [
               "Section 5.2.1"
             ]

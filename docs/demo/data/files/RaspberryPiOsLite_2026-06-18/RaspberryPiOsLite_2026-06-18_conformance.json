@@ -2,7 +2,7 @@
   "project": "RaspberryPiOsLite",
   "format": "CycloneDX",
   "result": "fail",
-  "generatedAt": "2026-12-31T11:12:39Z",
+  "generatedAt": "2027-01-02T09:37:48Z",
   "profile": "default",
   "untraceableComponents": 511,
   "checks": [
@@ -30,7 +30,7 @@
       "label": "Timestamp (metadata.timestamp)",
       "required": true,
       "status": "pass",
-      "detail": "2026-12-31T10:48:29Z",
+      "detail": "2027-01-02T09:10:28Z",
       "missing": [],
       "regulations": [
         {
@@ -42,7 +42,7 @@
         }
       ],
       "label_ko": "타임스탬프 (metadata.timestamp)",
-      "detail_ko": "2026-12-31T10:48:29Z"
+      "detail_ko": "2027-01-02T09:10:28Z"
     },
     {
       "id": "tools",
@@ -321,8 +321,8 @@
       "required": false,
       "source": "auto",
       "naKind": "",
-      "status": "warn",
-      "detail": "2% (1373/58730)",
+      "status": "pass",
+      "detail": "93% (1373/1467)",
       "missing": [],
       "regulations": [
         {
@@ -334,7 +334,7 @@
         }
       ],
       "label_ko": "라이선스 포함률 (80% 이상, 권장)",
-      "detail_ko": "2% (1373/58730)"
+      "detail_ko": "93% (1373/1467)"
     },
     {
       "id": "hash",
@@ -1356,8 +1356,8 @@
         "title": "BSI TR-03183-2 — SBOM data fields (EU CRA)",
         "source": "Regulation (EU) 2024/2847 Annex I Part II(1); BSI TR-03183-2 v2.1.0 (2025-08-20)",
         "total": 14,
-        "present": 7,
-        "gap": 5,
+        "present": 8,
+        "gap": 4,
         "review": 1,
         "failed": 1,
         "elements": [
@@ -1376,7 +1376,7 @@
             "label": "Timestamp (metadata.timestamp)",
             "status": "pass",
             "source": null,
-            "detail": "2026-12-31T10:48:29Z",
+            "detail": "2027-01-02T09:10:28Z",
             "refs": [
               "Section 5.2.1"
             ]
@@ -1434,9 +1434,9 @@
           {
             "id": "license",
             "label": "License coverage (>= 80%, recommended)",
-            "status": "warn",
+            "status": "pass",
             "source": "auto",
-            "detail": "2% (1373/58730)",
+            "detail": "93% (1373/1467)",
             "refs": [
               "Section 5.2.2"
             ]

@@ -554,7 +554,7 @@
   "metadata": {
     "authors": [
       {
-        "name": "BomLens 1.19.7"
+        "name": "BomLens 1.19.8"
       }
     ],
     "component": {
@@ -776,11 +776,11 @@
         },
         {
           "name": "cdx:huggingface:downloads",
-          "value": "28520637"
+          "value": "28032009"
         },
         {
           "name": "cdx:huggingface:downloadsAllTime",
-          "value": "3343637504"
+          "value": "3345018507"
         },
         {
           "name": "cdx:huggingface:fileCount",
@@ -804,7 +804,7 @@
         },
         {
           "name": "cdx:huggingface:likes",
-          "value": "2878"
+          "value": "2879"
         },
         {
           "name": "cdx:huggingface:private",
@@ -865,7 +865,7 @@
         "value": "tool"
       }
     ],
-    "timestamp": "2026-12-31T10:48:03+00:00",
+    "timestamp": "2027-01-02T09:09:59+00:00",
     "tools": {
       "components": [
         {
@@ -881,12 +881,12 @@
           "name": "BomLens",
           "publisher": "SK Telecom",
           "type": "application",
-          "version": "1.19.7"
+          "version": "1.19.8"
         }
       ]
     }
   },
-  "serialNumber": "urn:uuid:8c9c0aab-977c-439d-b955-65a6c2870777",
+  "serialNumber": "urn:uuid:ede4dcaf-ac8c-4eee-a656-9db7c3df4203",
   "specVersion": "1.7",
   "version": 1,
   "compositions": [

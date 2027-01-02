@@ -4,7 +4,7 @@
     "version": "1.7.0"
   },
   "engine": {
-    "version": "1.19.7",
+    "version": "1.19.8",
     "image": null,
     "image_digest": null
   },
@@ -16,8 +16,8 @@
   "run": {
     "status": "succeeded",
     "reason": null,
-    "started_at": "2026-12-31T10:45:47Z",
-    "ended_at": "2026-12-31T10:45:59Z",
+    "started_at": "2027-01-02T09:07:27Z",
+    "ended_at": "2027-01-02T09:07:44Z",
     "exit_code": 0
   },
   "steps": [
@@ -26,8 +26,8 @@
       "status": "ok",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-31T10:45:47Z",
-      "ended_at": "2026-12-31T10:45:48Z",
+      "started_at": "2027-01-02T09:07:27Z",
+      "ended_at": "2027-01-02T09:07:28Z",
       "stage": 2
     },
     {
@@ -35,8 +35,8 @@
       "status": "ok",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-31T10:45:48Z",
-      "ended_at": "2026-12-31T10:45:48Z",
+      "started_at": "2027-01-02T09:07:28Z",
+      "ended_at": "2027-01-02T09:07:28Z",
       "stage": 2
     },
     {
@@ -44,8 +44,8 @@
       "status": "ok",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-31T10:45:47Z",
-      "ended_at": "2026-12-31T10:45:48Z",
+      "started_at": "2027-01-02T09:07:27Z",
+      "ended_at": "2027-01-02T09:07:28Z",
       "counts": {
         "components": 39
       },
@@ -56,8 +56,8 @@
       "status": "ok",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-31T10:45:48Z",
-      "ended_at": "2026-12-31T10:45:48Z",
+      "started_at": "2027-01-02T09:07:28Z",
+      "ended_at": "2027-01-02T09:07:28Z",
       "stage": 2
     },
     {
@@ -65,8 +65,8 @@
       "status": "disabled",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-31T10:45:48Z",
-      "ended_at": "2026-12-31T10:45:48Z",
+      "started_at": "2027-01-02T09:07:28Z",
+      "ended_at": "2027-01-02T09:07:28Z",
       "stage": 2
     },
     {
@@ -74,8 +74,8 @@
       "status": "ok",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-31T10:45:48Z",
-      "ended_at": "2026-12-31T10:45:48Z",
+      "started_at": "2027-01-02T09:07:28Z",
+      "ended_at": "2027-01-02T09:07:28Z",
       "stage": 2
     },
     {
@@ -83,8 +83,8 @@
       "status": "ok",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-31T10:45:48Z",
-      "ended_at": "2026-12-31T10:45:48Z",
+      "started_at": "2027-01-02T09:07:28Z",
+      "ended_at": "2027-01-02T09:07:28Z",
       "stage": 2
     },
     {
@@ -92,8 +92,8 @@
       "status": "ok",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-31T10:45:48Z",
-      "ended_at": "2026-12-31T10:45:48Z",
+      "started_at": "2027-01-02T09:07:28Z",
+      "ended_at": "2027-01-02T09:07:28Z",
       "stage": 2
     },
     {
@@ -101,8 +101,8 @@
       "status": "ok",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-31T10:45:48Z",
-      "ended_at": "2026-12-31T10:45:49Z",
+      "started_at": "2027-01-02T09:07:28Z",
+      "ended_at": "2027-01-02T09:07:28Z",
       "stage": 2
     },
     {
@@ -110,8 +110,8 @@
       "status": "ok",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-31T10:45:49Z",
-      "ended_at": "2026-12-31T10:45:49Z",
+      "started_at": "2027-01-02T09:07:28Z",
+      "ended_at": "2027-01-02T09:07:29Z",
       "stage": 2
     },
     {
@@ -119,8 +119,8 @@
       "status": "ok",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-31T10:45:49Z",
-      "ended_at": "2026-12-31T10:45:49Z",
+      "started_at": "2027-01-02T09:07:29Z",
+      "ended_at": "2027-01-02T09:07:29Z",
       "stage": 2
     },
     {
@@ -128,8 +128,8 @@
       "status": "ok",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-31T10:45:49Z",
-      "ended_at": "2026-12-31T10:45:49Z",
+      "started_at": "2027-01-02T09:07:29Z",
+      "ended_at": "2027-01-02T09:07:29Z",
       "stage": 2
     },
     {
@@ -137,8 +137,8 @@
       "status": "ok",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-31T10:45:49Z",
-      "ended_at": "2026-12-31T10:45:49Z",
+      "started_at": "2027-01-02T09:07:29Z",
+      "ended_at": "2027-01-02T09:07:29Z",
       "stage": 2
     },
     {
@@ -146,8 +146,8 @@
       "status": "disabled",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-31T10:45:49Z",
-      "ended_at": "2026-12-31T10:45:49Z",
+      "started_at": "2027-01-02T09:07:29Z",
+      "ended_at": "2027-01-02T09:07:29Z",
       "stage": 2
     },
     {
@@ -155,8 +155,8 @@
       "status": "ok",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-31T10:45:49Z",
-      "ended_at": "2026-12-31T10:45:49Z",
+      "started_at": "2027-01-02T09:07:29Z",
+      "ended_at": "2027-01-02T09:07:29Z",
       "stage": 2
     },
     {
@@ -164,8 +164,8 @@
       "status": "ok",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-31T10:45:49Z",
-      "ended_at": "2026-12-31T10:45:58Z",
+      "started_at": "2027-01-02T09:07:29Z",
+      "ended_at": "2027-01-02T09:07:40Z",
       "stage": 2
     },
     {
@@ -173,8 +173,8 @@
       "status": "disabled",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-31T10:45:58Z",
-      "ended_at": "2026-12-31T10:45:58Z",
+      "started_at": "2027-01-02T09:07:40Z",
+      "ended_at": "2027-01-02T09:07:40Z",
       "stage": 2
     },
     {
@@ -182,8 +182,8 @@
       "status": "skipped",
       "reason": "no_input",
       "detail": "no Go module (pkg:golang) in the SBOM",
-      "started_at": "2026-12-31T10:45:58Z",
-      "ended_at": "2026-12-31T10:45:58Z",
+      "started_at": "2027-01-02T09:07:41Z",
+      "ended_at": "2027-01-02T09:07:41Z",
       "stage": 2
     },
     {
@@ -191,8 +191,8 @@
       "status": "ok",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-31T10:45:58Z",
-      "ended_at": "2026-12-31T10:45:58Z",
+      "started_at": "2027-01-02T09:07:41Z",
+      "ended_at": "2027-01-02T09:07:41Z",
       "stage": 2
     },
     {
@@ -200,8 +200,8 @@
       "status": "ok",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-31T10:45:58Z",
-      "ended_at": "2026-12-31T10:45:58Z",
+      "started_at": "2027-01-02T09:07:41Z",
+      "ended_at": "2027-01-02T09:07:42Z",
       "stage": 2
     },
     {
@@ -209,8 +209,8 @@
       "status": "disabled",
       "reason": null,
       "detail": null,
-      "started_at": "2026-12-31T10:45:59Z",
-      "ended_at": "2026-12-31T10:45:59Z",
+      "started_at": "2027-01-02T09:07:42Z",
+      "ended_at": "2027-01-02T09:07:42Z",
       "stage": 2
     }
   ],
@@ -226,7 +226,7 @@
     "trivy_db": {
       "schema_version": 2,
       "updated_at": "2026-12-31T07:08:14.143578721Z",
-      "downloaded_at": "2026-12-31T10:45:54.951806559Z"
+      "downloaded_at": "2027-01-02T09:07:36.421896692Z"
     },
     "go_vulndb": null
   },
@@ -252,19 +252,19 @@
     {
       "role": "vulnerabilities.all",
       "path": "FlaskDataService_3.2.0_security.json",
-      "sha256": "558402a84cadacc46e5ff17805a6009e20eaa72d100f069a6f39bbb0ca42f4e1",
-      "bytes": 129719
+      "sha256": "7f58cca95b768fe616afe3952e22b2bde4edcd47f1d9ea259fe7057caec18edd",
+      "bytes": 129720
     },
     {
       "role": "other",
       "path": "FlaskDataService_3.2.0_security.md",
-      "sha256": "ccf65bbe3ff4adeb6df4e82fb181ef9d7b2e2116fdc2e3692f3db3b097ccaf35",
+      "sha256": "0f055b0e7dd291161f4e4be733d36ffe7b47399b4627ffc541375615540b8524",
       "bytes": 3382
     },
     {
       "role": "other",
       "path": "FlaskDataService_3.2.0_security.html",
-      "sha256": "f6f08b18b3ba931e0c699f4f00e5ea23aea5ec1c60b8661b424ff44a00e303ad",
+      "sha256": "535ad544bcf9af797cbda999c140548560d9d4b3a13ed2e8ecb7839a4ce7eeef",
       "bytes": 33974
     },
     {
@@ -276,31 +276,31 @@
     {
       "role": "other",
       "path": "FlaskDataService_3.2.0_NOTICE.txt",
-      "sha256": "c8e70a583656faa8988fe26b6ac9bba5a9daaac397759a9636a8a5a19331d638",
+      "sha256": "b7b4f8694cb11e7bad398865af6868119317ad33453789f8d80ef0d960fd2a9c",
       "bytes": 34174
     },
     {
       "role": "other",
       "path": "FlaskDataService_3.2.0_NOTICE.html",
-      "sha256": "af965425b19ee493e41ca20b7ee9a75e0fd9e51e97aa782e9855149e18330613",
+      "sha256": "e81a18e92309015d0337c5fce1fa586d8a23a556643510252aeecedc3b460566",
       "bytes": 59768
     },
     {
       "role": "conformance",
       "path": "FlaskDataService_3.2.0_conformance.json",
-      "sha256": "61754938d1b2ab541ae5c8815ed85473bd9e8df7724550e4a59800f3e1eadb81",
+      "sha256": "d91fc75b44da4ee0bab6e546fe6e9db0995b62714dd1666b2e58bed6aa4559d9",
       "bytes": 52713
     },
     {
       "role": "other",
       "path": "FlaskDataService_3.2.0_conformance.md",
-      "sha256": "49f319110f5eb0af1500ebc624ea332960cc1a6de2187b0fcb10680b7115cfcb",
+      "sha256": "ad0374a45f1c91e30792e81279dfd7c7cdf21af9f38e94431da3e27077c6aa45",
       "bytes": 11660
     },
     {
       "role": "other",
       "path": "FlaskDataService_3.2.0_conformance.html",
-      "sha256": "ac854a25b69c7f38f6a1213b817918da3c13917d3e1659ec18a8f45d7ad393d9",
+      "sha256": "606b0ae12391cecb66e8299b227c5dd2fa0ac4e71971d41cdea47c2cd6e7ef75",
       "bytes": 46458
     },
     {
@@ -318,20 +318,20 @@
     {
       "role": "other",
       "path": "FlaskDataService_3.2.0_risk-report.md",
-      "sha256": "46b9b4c50ebaf8d089dc8a81bbc09ef59b3c4f9e2d6e8fe25824ab0c6b660c53",
-      "bytes": 3665
+      "sha256": "03f90a16e2a9fc27e9b4465b99050b0725963473142e864a9e2358c79749c23c",
+      "bytes": 3835
     },
     {
       "role": "other",
       "path": "FlaskDataService_3.2.0_risk-report.html",
-      "sha256": "55af07fec7ec2b9648ff90c78fb6ee45ce10e1d8a3e6bf531eae0ec7a3e3e135",
-      "bytes": 31266
+      "sha256": "fba37732531b89d9f21b8472321d0a7dc1e80b4b2612bbe8863d2e8118c8ac75",
+      "bytes": 31436
     },
     {
       "role": "vulnerabilities.trivy",
       "path": "FlaskDataService_3.2.0_security.json",
-      "sha256": "558402a84cadacc46e5ff17805a6009e20eaa72d100f069a6f39bbb0ca42f4e1",
-      "bytes": 129719
+      "sha256": "7f58cca95b768fe616afe3952e22b2bde4edcd47f1d9ea259fe7057caec18edd",
+      "bytes": 129720
     }
   ]
 }

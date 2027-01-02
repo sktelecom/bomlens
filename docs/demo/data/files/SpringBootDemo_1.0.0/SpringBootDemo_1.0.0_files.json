@@ -21,11 +21,7 @@
       "type": "directory"
     },
     {
-      "path": "README.md",
-      "type": "file"
-    },
-    {
-      "path": "pom.xml",
+      "path": "src/.gitkeep",
       "type": "file"
     },
     {
@@ -49,7 +45,11 @@
       "type": "file"
     },
     {
-      "path": "src/.gitkeep",
+      "path": "pom.xml",
+      "type": "file"
+    },
+    {
+      "path": "README.md",
       "type": "file"
     }
   ]

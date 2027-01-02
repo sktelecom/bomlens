@@ -3,8 +3,8 @@
   "Trivy": {
     "Version": "0.77.0"
   },
-  "ReportID": "01a2cbb6-1f2a-7138-ad21-acf65a56c5a4",
-  "CreatedAt": "2026-12-31T10:47:20.106082817Z",
+  "ReportID": "01a2d5a8-e716-7c04-8639-24f2219f7624",
+  "CreatedAt": "2027-01-02T09:09:05.942790403Z",
   "ArtifactName": "SpringBootDemo_1.0.0_bom.json",
   "ArtifactType": "cyclonedx",
   "Results": [
