@@ -9523,6 +9523,13 @@ _BROKER_MAX_REQUEST_BYTES = 64 * 1024
 # removed unread.
 _BROKER_LIMITS = {"build": 2, "pull": 1, "query": 50}
 _BROKER_MAX_REQUESTS = 64
+# The folder is read as it is listed; past this many entries it is not read
+# again for the scan (a scan flooding it with files).
+_BROKER_MAX_ENTRIES = 256
+# How long cancel() keeps removing a build container whose docker client has
+# not returned, before it kills the client.
+_BROKER_CANCEL_WAIT = 600
+_BROKER_MAX_CA_BYTES = 4 * 1024 * 1024
 # Every operation and the exact fields it takes besides "op".
 _BROKER_FIELDS = {
     "image-present": {"image": str},
@@ -9653,7 +9660,9 @@ class BrokerContext:
 class BuildBroker:
     """Answers one scan's requests (build-broker.sh). handle_pending() reads
     the requests waiting in the folder, oldest first; serve() does so until
-    stopped. Refused requests are answered with the reason and logged."""
+    stopped. Every request read is answered, refused ones with the reason;
+    an error while running or answering one is logged and the next is
+    handled."""
 
     def __init__(self, ctx, on_log=None):
         self.ctx = ctx
@@ -9663,8 +9672,14 @@ class BuildBroker:
         self.last_id = 0
         self.total = 0
         self.counts = {"build": 0, "pull": 0, "query": 0}
+        # Request numbers whose entry could not be removed (a folder, say):
+        # counted and answered once, then passed over.
+        self.stuck = set()
+        self.engine_info = None
         self.running = None
+        self.proc = None
         self.cancelled = False
+        self.stopped = False
         self._lock = threading.Lock()
 
     def close(self):
@@ -9676,18 +9691,42 @@ class BuildBroker:
         self.on_log("[WARN] build broker: %s" % text)
 
     def serve(self, stop, interval=0.2):
-        while not stop.is_set() and not self.cancelled:
-            self.handle_pending()
+        """Handle requests until `stop` is set, the scan is cancelled or the
+        folder is flooded. An unexpected error is logged and serving goes on."""
+        while not stop.is_set() and not self.cancelled and not self.stopped:
+            self._handle_pending_logged()
             stop.wait(interval)
-        self.handle_pending()
+        if not self.cancelled and not self.stopped:
+            self._handle_pending_logged()
+
+    def _handle_pending_logged(self):
+        try:
+            self.handle_pending()
+        except Exception as e:  # noqa: BLE001 - the thread must not die
+            self._warn("an error while handling requests (%s); still serving." % e.__class__.__name__)
 
     def handle_pending(self):
-        """Handle every request file now in the folder. Returns how many."""
+        """Handle every request file now in the folder. Returns how many.
+        Past _BROKER_MAX_ENTRIES entries the folder is not read again: the
+        broker stops serving, and the scan's next request goes unanswered
+        (its wait is bounded, build-broker.sh)."""
+        if self.stopped:
+            return 0
+        ids, seen = [], 0
         try:
-            names = os.listdir(self.dir_fd)
+            with os.scandir(self.dir_fd) as it:
+                for entry in it:
+                    seen += 1
+                    if seen > _BROKER_MAX_ENTRIES:
+                        self.stopped = True
+                        self._warn("more than %d files in the request folder; no more requests are taken for this scan." % _BROKER_MAX_ENTRIES)
+                        return 0
+                    m = _BROKER_REQUEST_RE.fullmatch(entry.name)
+                    if m and int(m.group(1)) not in self.stuck:
+                        ids.append(int(m.group(1)))
         except OSError:
             return 0
-        ids = sorted(int(m.group(1)) for m in (_BROKER_REQUEST_RE.fullmatch(n) for n in names) if m)
+        ids.sort()
         for n in ids:
             if self.cancelled:
                 break
@@ -9695,24 +9734,42 @@ class BuildBroker:
         return len(ids)
 
     def cancel(self):
-        """Stop the build this broker is running, if any, and take no more
-        requests. The build gets BOMLENS_CANCEL_GRACE to restore the tree."""
-        self.cancelled = True
+        """Stop the build this broker runs, if any, and take no more requests.
+        A build not started yet does not start. One whose docker client is
+        running is stopped by name (BOMLENS_CANCEL_GRACE to restore the tree),
+        then removed by name again until the client has returned: a container
+        created after the first removal (an image still being pulled) goes
+        too."""
         with self._lock:
-            name = self.running
-        if name:
-            subprocess.run(self.ctx.docker + ["stop", "-t", str(CANCEL_GRACE_SECONDS), name],
-                           env=self.ctx.env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
-            subprocess.run(self.ctx.docker + ["rm", "-f", name], env=self.ctx.env,
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+            self.cancelled = True
+            name, proc = self.running, self.proc
+        if not name:
+            return
+        self._quiet_docker(["stop", "-t", str(CANCEL_GRACE_SECONDS), name], CANCEL_GRACE_SECONDS + 30)
+        deadline = time.monotonic() + _BROKER_CANCEL_WAIT
+        while True:
+            self._quiet_docker(["rm", "-f", name], 60)
+            with self._lock:
+                proc = self.proc or proc
+                done = self.running != name
+            if done or (proc is not None and proc.poll() is not None):
+                return
+            if time.monotonic() > deadline:
+                if proc is not None:
+                    proc.kill()
+                return
+            time.sleep(0.5)
 
     # -- reading and checking ------------------------------------------------
 
-    def _unlink(self, name):
+    def _unlink(self, name, n=None):
         try:
             os.unlink(name, dir_fd=self.dir_fd)
-        except OSError:
+        except FileNotFoundError:
             pass
+        except OSError:
+            if n is not None:
+                self.stuck.add(n)
 
     def _exists(self, name):
         try:
@@ -9723,13 +9780,26 @@ class BuildBroker:
         except OSError:
             return True
 
-    def _read_request(self, name):
+    def _read_request(self, name, n):
         """(request object, None) or (None, why it is refused). The file is
-        removed either way."""
+        removed either way (an entry that cannot be removed is not read
+        again)."""
         try:
-            fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=self.dir_fd)
+            st = os.stat(name, dir_fd=self.dir_fd, follow_symlinks=False)
+        except OSError:
+            self._unlink(name, n)
+            return None, "the request could not be opened"
+        if stat.S_ISLNK(st.st_mode):
+            self._unlink(name, n)
+            return None, "the request is a link"
+        if not stat.S_ISREG(st.st_mode):
+            self._unlink(name, n)
+            return None, "the request is not a regular file"
+        try:
+            fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_NOCTTY | os.O_CLOEXEC,
+                         dir_fd=self.dir_fd)
         except OSError as e:
-            self._unlink(name)
+            self._unlink(name, n)
             return None, ("the request is a link" if e.errno == errno.ELOOP else "the request could not be opened")
         try:
             st = os.fstat(fd)
@@ -9751,7 +9821,7 @@ class BuildBroker:
             return None, "the request could not be read"
         finally:
             os.close(fd)
-            self._unlink(name)
+            self._unlink(name, n)
         try:
             data = json.loads(raw.decode("utf-8"), object_pairs_hook=_broker_no_duplicates)
         except (UnicodeDecodeError, ValueError):
@@ -9795,11 +9865,11 @@ class BuildBroker:
         name = "req-%d.json" % n
         self.total += 1
         if self.total > _BROKER_MAX_REQUESTS:
-            self._unlink(name)
+            self._unlink(name, n)
             if self.total == _BROKER_MAX_REQUESTS + 1:
                 self._warn("more than %d requests in one scan; the rest are removed unread." % _BROKER_MAX_REQUESTS)
             return
-        data, why = self._read_request(name)
+        data, why = self._read_request(name, n)
         if n <= self.last_id:
             why = "request number %d was used before" % n
         self.last_id = max(self.last_id, n)
@@ -9819,13 +9889,17 @@ class BuildBroker:
                 self.counts[kind] += 1
         if why is not None:
             self._warn("refused request %d: %s." % (n, why))
-            self._respond(n, {"ok": False, "error": why})
-            return
+            result = {"ok": False, "error": why}
+        else:
+            try:
+                result = self._run(n, op, data)
+            except Exception as e:  # noqa: BLE001 - every request read is answered
+                self._warn("request %d could not be run (%s)." % (n, e.__class__.__name__))
+                result = {"ok": False, "error": "the operation could not be run (%s)" % e.__class__.__name__}
         try:
-            result = self._run(n, op, data)
-        except OSError as e:
-            result = {"ok": False, "error": "the operation could not be run (%s)" % e.__class__.__name__}
-        self._respond(n, result)
+            self._respond(n, result)
+        except Exception as e:  # noqa: BLE001 - one bad answer must not stop the broker
+            self._warn("the answer to request %d could not be written (%s)." % (n, e.__class__.__name__))
 
     # -- answering ----------------------------------------------------------
 
@@ -9848,7 +9922,11 @@ class BuildBroker:
                 os.write(fd, body)
             finally:
                 os.close(fd)
-            os.rename(tmp, final, src_dir_fd=self.dir_fd, dst_dir_fd=self.dir_fd)
+            try:
+                os.rename(tmp, final, src_dir_fd=self.dir_fd, dst_dir_fd=self.dir_fd)
+            except OSError:
+                self._unlink(tmp)
+                raise
             return True
         return False
 
@@ -9863,13 +9941,23 @@ class BuildBroker:
     def _docker(self, args, timeout=120, **kw):
         return subprocess.run(self.ctx.docker + args, env=self.ctx.env, timeout=timeout, check=False, **kw)
 
+    def _quiet_docker(self, args, timeout):
+        """A docker command whose failure or timeout does not matter: its
+        output, or None."""
+        try:
+            return self._docker(args, timeout=timeout, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        except (OSError, subprocess.SubprocessError):
+            return None
+
     def _run(self, n, op, data):
         if op == "image-present":
             r = self._docker(["image", "inspect", "--format", "{{.Id}}", data["image"]],
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             return {"ok": True, "present": r.returncode == 0}
         if op == "engine-info":
-            return {"ok": True, "memBytes": self._engine_memory(), "freeMb": self._engine_free()}
+            if self.engine_info is None:
+                self.engine_info = {"memBytes": self._engine_memory(), "freeMb": self._engine_free()}
+            return dict(self.engine_info, ok=True)
         if op == "pull":
             with self._open_log(n) as log:
                 r = self._docker(["pull", data["image"]], timeout=3600, stdout=log, stderr=subprocess.STDOUT)
@@ -9877,25 +9965,30 @@ class BuildBroker:
         return self._build(n, data)
 
     def _engine_memory(self):
-        try:
-            r = self._docker(["info", "--format", "{{.MemTotal}}"], timeout=30,
-                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-        except subprocess.SubprocessError:
-            return None
-        v = r.stdout.decode("ascii", "replace").strip()
-        return int(v) if r.returncode == 0 and v.isdigit() else None
+        r = self._quiet_docker(["info", "--format", "{{.MemTotal}}"], 30)
+        v = r.stdout.decode("ascii", "replace").strip() if r is not None else ""
+        return int(v) if r is not None and r.returncode == 0 and v.isdigit() else None
 
     def _engine_free(self):
-        """engine_free_mb (source-detect.sh), the same measurement the scan
-        would make with an engine of its own."""
-        script = os.path.join(LIB_DIR, "source-detect.sh")
-        try:
-            r = subprocess.run(["bash", "-c", '. "$1"; engine_free_mb', "_", script], env=self.ctx.env,
-                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=120, check=False)
-        except (OSError, subprocess.SubprocessError):
+        """engine_free_mb (source-detect.sh) for a container engine on Linux:
+        the free space the root of a short container shows, with any image
+        already here as the probe. The container carries this scan's labels
+        and no network; measured once per scan."""
+        r = self._quiet_docker(["image", "ls", "--format", "{{.Repository}}:{{.Tag}}"], 30)
+        probes = [p for p in (r.stdout.decode("utf-8", "replace").split() if r is not None else [])
+                  if "<none>" not in p and _REF_RE.fullmatch(p)]
+        if not probes:
             return None
-        v = r.stdout.decode("ascii", "replace").strip()
-        return int(v) if r.returncode == 0 and v.isdigit() else None
+        argv = ["run", "--rm", "--pull", "never", "--network", "none"]
+        for key in ("owner", "run", "scan"):
+            if self.ctx.labels.get(key):
+                argv += ["--label", "bomlens.%s=%s" % (key, self.ctx.labels[key])]
+        r = self._quiet_docker(argv + ["--entrypoint", "df", probes[0], "-Pm", "/"], 60)
+        if r is None or r.returncode != 0:
+            return None
+        rows = r.stdout.decode("utf-8", "replace").replace("\r", "").splitlines()
+        cols = rows[1].split() if len(rows) > 1 else []
+        return int(cols[3]) if len(cols) > 3 and cols[3].isdigit() else None
 
     def _prep_env_names(self):
         """The names build_prep_env_args (source-detect.sh) passes, from the
@@ -9910,8 +10003,9 @@ class BuildBroker:
 
     def _hand_tools(self, reachability):
         """Copy build-prep.sh (after the mount checks, like write_prep_file),
-        the two readers and, for --reachability, govulncheck into tools_dir.
-        Returns the -e arguments that name them in the build container."""
+        the two readers, the extra CA bundle and, for --reachability,
+        govulncheck into tools_dir. Returns the -e arguments that name them
+        in the build container."""
         d = self.ctx.tools_dir
         if not d or not self.ctx.tools_source:
             raise OSError("no folder to hand build-prep.sh over in")
@@ -9925,6 +10019,19 @@ class BuildBroker:
             if os.path.isfile(os.path.join(LIB_DIR, lib)):
                 shutil.copyfile(os.path.join(LIB_DIR, lib), os.path.join(d, name))
                 args += ["-e", "%s=%s/%s" % (var, BROKER_TOOLS_TARGET, name)]
+        # The extra CA bundle is a path in this container; the build
+        # container gets a copy, as it no longer shares this container's
+        # mounts.
+        ca = self.ctx.env.get("BOMLENS_EXTRA_CA_CERTS") or ""
+        if ca:
+            try:
+                st = os.stat(ca)
+                if not stat.S_ISREG(st.st_mode) or st.st_size > _BROKER_MAX_CA_BYTES:
+                    raise OSError("not a regular file of at most 4 MiB")
+                shutil.copyfile(ca, os.path.join(d, "extra-ca.pem"))
+                args += ["-e", "BOMLENS_EXTRA_CA_CERTS=%s/extra-ca.pem" % BROKER_TOOLS_TARGET]
+            except OSError:
+                self.on_log("[WARN] BOMLENS_EXTRA_CA_CERTS (%s) could not be handed to the cdxgen container; it runs without the extra CA bundle." % ca)
         nonce = ""
         tool = shutil.which("govulncheck") if reachability else None
         if tool:
@@ -9990,8 +10097,10 @@ class BuildBroker:
                  "-e", "PROJECT_NAME=%s" % c.env.get("PROJECT_NAME", ""),
                  "-e", "PROJECT_VERSION=%s" % c.env.get("PROJECT_VERSION", ""),
                  "-e", "HOST_GOTOOLCHAIN=%s" % c.env.get("GOTOOLCHAIN", ""), "-e", "GOPROXY", "-e", "GOSUMDB"]
+        handed = {a.split("=", 1)[0] for a in tool_args if "=" in a}
         for n in self._prep_env_names():
-            argv += ["-e", n]
+            if n not in handed:
+                argv += ["-e", n]
         if guard_key:
             argv += ["-e", "BOMLENS_GUARD_ID=%s" % guard_key]
         argv += tool_args
@@ -10002,22 +10111,26 @@ class BuildBroker:
     def _build(self, n, data):
         image, spec = data["image"], data["spec"]
         name = "bomlens-sib-%d-%d" % (os.getpid(), secrets.randbelow(10 ** 9))
-        tool_args, nonce = self._hand_tools(data["reachability"])
-        guard_key = self._guard_record(name, image)
+        cancelled = {"ok": False, "error": "the scan was cancelled"}
+        with self._lock:
+            if self.cancelled:
+                return cancelled
+            self.running = name
+        guard_key = None
         work = tempfile.mkdtemp(prefix="bomlens-broker-")
         cidfile = os.path.join(work, "cid")
-        rc, oom = 1, False
+        rc, oom, started = 1, False, False
         try:
+            tool_args, nonce = self._hand_tools(data["reachability"])
+            guard_key = self._guard_record(name, image)
             argv = self.build_argv(name, cidfile, image, spec, guard_key, tool_args)
             with self._open_log(n) as log:
                 with self._lock:
-                    self.running = name
-                try:
-                    rc = subprocess.run(argv, env=self.ctx.env, stdout=log, stderr=subprocess.STDOUT,
-                                        check=False).returncode
-                finally:
-                    with self._lock:
-                        self.running = None
+                    if self.cancelled:
+                        return cancelled
+                    self.proc = subprocess.Popen(argv, env=self.ctx.env, stdout=log, stderr=subprocess.STDOUT)
+                    started = True
+                rc = self.proc.wait()
             cid = ""
             try:
                 with open(cidfile, encoding="ascii") as f:
@@ -10025,12 +10138,18 @@ class BuildBroker:
             except OSError:
                 pass
             if rc != 0 and cid:
-                r = self._docker(["inspect", "-f", "{{.State.OOMKilled}}", cid], timeout=30,
-                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-                oom = r.stdout.decode("ascii", "replace").strip() == "true"
-            self._docker(["rm", "-f", cid or name], timeout=60,
-                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                r = self._quiet_docker(["inspect", "-f", "{{.State.OOMKilled}}", cid], 30)
+                oom = r is not None and r.stdout.decode("ascii", "replace").strip() == "true"
+            self._quiet_docker(["rm", "-f", cid or name], 60)
         finally:
+            with self._lock:
+                self.running = None
+                self.proc = None
+                was_cancelled = self.cancelled
+            # A container created after the cancel's removals (its client was
+            # still pulling the image) goes now.
+            if started and was_cancelled:
+                self._quiet_docker(["rm", "-f", name], 60)
             self._drop_guard_record(guard_key, name)
             shutil.rmtree(work, ignore_errors=True)
         return {"ok": True, "rc": rc, "oomKilled": oom, "reachabilityNonce": nonce}

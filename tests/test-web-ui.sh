@@ -14777,7 +14777,14 @@ d="$BB_DIR"; printf '%s\n' "$@" >> "$d/argv"; echo >> "$d/argv"
 case "$1" in
   run)
     if [ "$2" = --rm ]; then printf 'Filesystem 1M-blocks Used Available Capacity Mounted\nx 100 1 4321 1%% /\n'; exit 0; fi
-    prev=""; for a in "$@"; do [ "$prev" = --cidfile ] && echo cid123 > "$a"; prev="$a"; done
+    prev=""; name=""; for a in "$@"; do [ "$prev" = --cidfile ] && echo cid123 > "$a"; [ "$prev" = --name ] && name="$a"; prev="$a"; done
+    # BB_HANG: the container is created after BB_CREATE_DELAY seconds (an
+    # image being pulled) and runs until it is stopped or removed.
+    if [ -n "${BB_HANG:-}" ]; then
+      sleep "${BB_CREATE_DELAY:-0}"; : > "$d/created-$name"
+      while [ ! -f "$d/removed-$name" ]; do sleep 0.05; done
+      exit 137
+    fi
     echo "[build-prep] stage 1 ran"
     [ -z "${BB_SEE_OWNER:-}" ] || cat "$BB_SEE_OWNER" > "$d/owner-during" 2>/dev/null
     bom="${*: -2:1}"; echo '{"bomFormat":"CycloneDX"}' > "$d/out/${bom##*/}"
@@ -14790,13 +14797,14 @@ case "$1" in
     esac ;;
   info) echo 8589934592; exit 0 ;;
   pull) echo "pulling ${*: -1}"; exit 0 ;;
+  rm|stop) n="${*: -1}"; [ -f "$d/created-$n" ] || exit 1; : > "$d/removed-$n"; exit 0 ;;
 esac
 exit 0
 STUB
 chmod +x "$BB/bin/docker"
 echo secret > "$BB/outside/target"
 BBR=$(BB_DIR="$BB" PATH="$BB/bin:$PATH" python3 -I - "$ROOT_DIR" "$BB" <<'PY' 2>&1
-import hashlib, json, os, subprocess, sys
+import hashlib, json, os, subprocess, sys, time
 root, bb = sys.argv[1], sys.argv[2]
 sys.path.insert(0, os.path.join(root, "docker", "web"))
 import server
@@ -15039,6 +15047,150 @@ out(answer(64) is not None and answer(65) is None and not any(x.startswith("req-
     and sum("more than 64 requests" in l for l in logs) == 1,
     "past 64 requests in one scan the rest are removed unread, with one warning", left)
 bq.close()
+# Errors never leave a request unanswered: a docker command that times out
+# after the build (the inspect, the removal) still gives the build's exit
+# code; one before it (the environment names) answers an error.
+def fresh(**kw):
+    for f in os.listdir(broker):
+        p = os.path.join(broker, f)
+        if os.path.isdir(p) and not os.path.islink(p):
+            os.rmdir(p)
+        else:
+            os.unlink(p)
+    c = server.BuildBroker(ctx(**kw), logs.append)
+    c.ctx.env.pop("BB_RC", None)
+    return c
+def put(n, obj):
+    with open(os.path.join(broker, "req-%d.json" % n), "w") as f:
+        json.dump(obj, f)
+BUILD = {"op": "build", "image": NODE, "spec": "1.6", "reachability": False}
+def timeout_on(c, word):
+    real = c._docker
+    def fake(args, timeout=120, **kw):
+        if args[0] == word:
+            raise subprocess.TimeoutExpired(args, timeout)
+        return real(args, timeout=timeout, **kw)
+    c._docker = fake
+for word, rc in (("rm", "0"), ("inspect", "1")):
+    c = fresh(); c.ctx.env["BB_RC"] = rc; timeout_on(c, word)
+    put(1, BUILD); reset(); c.handle_pending(); a = answer(1); c.close()
+    out(a is not None and a.get("ok") is True and a.get("rc") == int(rc), "a build whose docker %s times out is still answered with its exit code" % word, a)
+c = fresh()
+def slow_names():
+    raise subprocess.TimeoutExpired(["bash"], 60)
+c._prep_env_names = slow_names
+put(1, BUILD); put(2, {"op": "engine-info"}); reset(); del logs[:]; c.handle_pending(); a1, a2 = answer(1), answer(2); c.close()
+out(a1 == {"ok": False, "error": "the operation could not be run (TimeoutExpired)"} and a2 is not None and a2.get("ok") is True
+    and not any(r[0] == "run" and "-u" in r for r in argv_runs()) and not os.path.exists(os.path.join(bb, "state", key)),
+    "a build whose environment names time out is answered with the error, runs nothing, leaves no record, and the next request is answered", (a1, a2))
+# An answer that cannot be written is logged and the next request answered.
+c = fresh()
+real_respond = c._respond
+def bad_respond(n, obj):
+    if n == 1:
+        raise IsADirectoryError("resp")
+    return real_respond(n, obj)
+c._respond = bad_respond
+put(1, {"op": "engine-info"}); put(2, {"op": "engine-info"}); del logs[:]; c.handle_pending(); a2 = answer(2); c.close()
+out(answer(1) is None and a2 is not None and a2.get("ok") is True and any("the answer to request 1 could not be written (IsADirectoryError)" in l for l in logs),
+    "an answer that cannot be written is logged and the next request is answered", logs)
+# The serve thread survives an unexpected error.
+import threading
+c = fresh()
+real_pending = c.handle_pending
+calls = [0]
+def flaky():
+    calls[0] += 1
+    if calls[0] == 1:
+        raise RuntimeError("boom")
+    return real_pending()
+c.handle_pending = flaky
+stop = threading.Event(); t = threading.Thread(target=c.serve, args=(stop, 0.05)); del logs[:]; t.start()
+put(1, {"op": "engine-info"})
+for _ in range(100):
+    if os.path.exists(os.path.join(broker, "resp-1.json")): break
+    time.sleep(0.05)
+alive = t.is_alive(); stop.set(); t.join(5); a = answer(1); c.close()
+out(alive and a is not None and a.get("ok") is True and any("an error while handling requests (RuntimeError); still serving." in l for l in logs),
+    "the serve thread logs an unexpected error and keeps serving", (alive, a, logs))
+
+# A cancel is never lost: at each step before docker run the build does not
+# start; during docker run the container is removed, and one created after
+# the first removal (an image still being pulled) is removed too.
+def cancel_at(c, method):
+    real = getattr(c, method)
+    th = []
+    def hooked(*a, **kw):
+        t = threading.Thread(target=c.cancel); t.start(); th.append(t)
+        for _ in range(100):
+            if c.cancelled: break
+            time.sleep(0.01)
+        return real(*a, **kw)
+    setattr(c, method, hooked)
+    return th
+for method in ("_hand_tools", "_guard_record", "_prep_env_names", "_open_log"):
+    c = fresh(); th = cancel_at(c, method)
+    put(1, BUILD); reset(); c.handle_pending(); a = answer(1)
+    for t in th: t.join(10)
+    c.close()
+    out(a == {"ok": False, "error": "the scan was cancelled"} and not any(r[0] == "run" and "-u" in r for r in argv_runs())
+        and not os.path.exists(os.path.join(bb, "state", key)) and all(not t.is_alive() for t in th),
+        "a cancel during %s stops the build before docker run" % method, (a, argv_runs()))
+for delay in ("0", "1"):
+    c = fresh(); c.ctx.env.update(BB_HANG="1", BB_CREATE_DELAY=delay)
+    put(1, BUILD); reset()
+    t = threading.Thread(target=c.handle_pending); t.start()
+    for _ in range(200):
+        if c.proc is not None: break
+        time.sleep(0.02)
+    if delay == "0":
+        for _ in range(200):
+            if any(f.startswith("created-") for f in os.listdir(bb)): break
+            time.sleep(0.02)
+    c.cancel(); t.join(20); a = answer(1); c.close()
+    runs = argv_runs()
+    name = next((r[r.index("--name") + 1] for r in runs if r[0] == "run" and "--name" in r), "")
+    out(not t.is_alive() and a is not None and a.get("rc") == 137 and os.path.exists(os.path.join(bb, "removed-" + name))
+        and sum(r[:3] == ["rm", "-f", name] for r in runs) >= (2 if delay == "1" else 1),
+        "a cancel %s removes the build container and the build's client returns" % ("while docker run is running" if delay == "0" else "before the container is created"),
+        (a, [r[:3] for r in runs]))
+    for f in os.listdir(bb):
+        if f.startswith(("created-", "removed-")): os.unlink(os.path.join(bb, f))
+    os.path.exists(os.path.join(broker, "log-1.txt")) and os.unlink(os.path.join(broker, "log-1.txt"))
+
+# A folder flooded with entries is not read again; a folder named like a
+# request is answered once.
+c = fresh()
+os.mkdir(os.path.join(broker, "req-1.json"))
+del logs[:]; c.handle_pending(); a = answer(1); c.handle_pending(); c.handle_pending()
+out(a == {"ok": False, "error": "the request is not a regular file"} and answer(1) is None and c.total == 1,
+    "a folder named like a request is refused once and then passed over", (a, c.total))
+for i in range(300):
+    open(os.path.join(broker, "junk-%d" % i), "w").close()
+put(2, {"op": "engine-info"}); del logs[:]
+out(c.handle_pending() == 0 and c.stopped and answer(2) is None and c.handle_pending() == 0
+    and sum("more than 256 files in the request folder" in l for l in logs) == 1,
+    "past 256 entries the folder is not read again and the broker stops serving, with one warning", logs)
+c.close()
+
+# engine-info is measured once per scan, in a labelled container with no network.
+c = fresh()
+put(1, {"op": "engine-info"}); put(2, {"op": "engine-info"}); reset(); c.handle_pending(); a1, a2 = answer(1), answer(2); c.close()
+dfs = [r for r in argv_runs() if r[:2] == ["run", "--rm"]]
+out(a1 == a2 == {"ok": True, "memBytes": 8589934592, "freeMb": 4321} and len(dfs) == 1
+    and "--network" in dfs[0] and "bomlens.run=r1" in dfs[0] and "bomlens.owner=o1" in dfs[0],
+    "engine-info is measured once per scan, in a container with this scan's labels and no network", dfs)
+# The extra CA bundle is handed over as a copy in the tools folder.
+ca = os.path.join(bb, "outside", "ca.pem")
+with open(ca, "w") as f: f.write("CA\n")
+c = fresh(env=dict(env, BOMLENS_EXTRA_CA_CERTS=ca))
+put(1, BUILD); reset(); c.handle_pending(); a = answer(1); c.close()
+run = next((r for r in argv_runs() if r[0] == "run" and "-u" in r), [])
+envs = [run[i + 1] for i, x in enumerate(run[:-1]) if x == "-e"]
+out(a is not None and a.get("rc") == 0 and "BOMLENS_EXTRA_CA_CERTS=/bomlens-tools/extra-ca.pem" in envs
+    and "BOMLENS_EXTRA_CA_CERTS" not in envs and open(os.path.join(bb, "tools", "extra-ca.pem")).read() == "CA\n",
+    "the extra CA bundle is copied to the read-only tools folder and named there", envs)
+fresh().close()
 out(server.BrokerContext(broker, {server.BUILD_BROKER_ENV: "x"}, "/s", "/o").env == {}, "the broker never hands BOMLENS_BUILD_BROKER to the build")
 PY
 )
