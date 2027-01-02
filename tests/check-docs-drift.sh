@@ -326,6 +326,8 @@ if [ -z "$RELEASE_TAGS" ]; then
 else
     while IFS= read -r pin; do
         [ -z "$pin" ] && continue
+        # The match engine image has version numbers of its own.
+        case "$pin" in */bomlens-match-engine:*) continue ;; esac
         ver="${pin##*:}"
         if [ -n "$PREPARED_VERSION" ] && [ "$ver" = "$PREPARED_VERSION" ] \
            && ! printf '%s\n' "$RELEASE_TAGS" | grep -qxF "v$ver"; then
@@ -362,6 +364,8 @@ for f in "${DOCS[@]}"; do
         # A --entrypoint run invokes a bundled tool (cosign, syft, ...) directly;
         # its env belongs to that tool, not to the entrypoint contract.
         printf '%s' "$cmd" | grep -q -- '--entrypoint' && continue
+        # The match engine image reads its own settings, not the scanner's.
+        printf '%s' "$cmd" | grep -q 'ghcr\.io/sktelecom/bomlens-match-engine' && continue
         # Unknown env vars.
         while IFS= read -r var; do
             [ -z "$var" ] && continue
