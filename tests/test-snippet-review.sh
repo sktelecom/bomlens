@@ -524,6 +524,66 @@ for d in '[{"component":"pkg:x/y","decision":"coincidence","files":5}]' '[{"cont
     echo "$d" > "$TMP/bad.json"; python3 "$TOOL" apply-bom "$TMP/ab-bom.json" "$TMP/ab.json" "$TMP/bad.json" >/dev/null 2>&1; [ $? = 3 ] || bad=1
 done
 [ "$bad" = 0 ] && pass "a decisions file with fields of the wrong type is refused" || fail "malformed decisions not refused"
+# a match that filled a component the scan listed by name only: a coincidence puts that component back
+echo '{"version":1,"components":[{"type":"library","name":"W","bom-ref":"pkg:generic/w","purl":"pkg:generic/w","scope":"required","properties":[{"name":"cdx:cmake:subprojectDir","value":"w"}]},{"name":"keep","bom-ref":"k"}],"dependencies":[{"ref":"k","dependsOn":["pkg:generic/w"]}]}' > "$TMP/fl-bom.json"
+echo '{"components":[{"name":"w","version":"1","purl":"pkg:x/w","licenses":[{"license":{"name":"MIT"}}],"properties":[{"name":"bomlens:layer","value":"vendored"},{"name":"bomlens:identifiedBy","value":"scanoss"}]}]}' > "$TMP/fl-vend.json"
+bash "$ROOT_DIR/docker/lib/reconcile-vendored.sh" "$TMP/fl-bom.json" "$TMP/fl-vend.json" >/dev/null 2>&1
+cp "$TMP/fl-bom.json" "$TMP/fl-orig.json"
+echo '[{"component":"pkg:x/w","decision":"coincidence"}]' > "$TMP/fl-dec.json"
+python3 "$TOOL" apply-bom "$TMP/fl-bom.json" "$TMP/ab.json" "$TMP/fl-dec.json" > "$TMP/fl-out.json" 2>/dev/null
+jq -e '(.components | map(.name) | sort) == ["W","keep"]
+       and (.components[] | select(.name == "W") | .version == null and .cpe == null and .purl == "pkg:generic/w" and .licenses == null and .scope == "required" and .["bom-ref"] == "pkg:generic/w"
+            and ([.properties[].name] == ["cdx:cmake:subprojectDir"]))
+       and .dependencies[0].dependsOn == ["pkg:generic/w"]' "$TMP/fl-out.json" >/dev/null \
+    && pass "a coincidence puts a filled component back as the scan listed it, references intact" || fail "filled component lost or changed" "$(cat "$TMP/fl-out.json")"
+echo '[{"component":"pkg:x/w","decision":"version","version":"2"}]' > "$TMP/fl-dec2.json"
+python3 "$TOOL" apply-bom "$TMP/fl-orig.json" "$TMP/ab.json" "$TMP/fl-dec2.json" 2>/dev/null | jq -e '[.components[] | select(.name == "w") | .version] == ["2"]' >/dev/null \
+    && pass "a corrected version still applies to a filled component" || fail "version decision on a filled component"
+
+# derived properties and vulnerabilities of a filled component go with the fill
+jq '.components[0].properties += [{"name":"bomlens:licenseClass","value":"permissive"},{"name":"bomlens:eol","value":"false"}]
+    | .components[0].properties += [{"name":"bomlens:licenseSource","value":"x"}]
+    | .vulnerabilities=[{"id":"V1","affects":[{"ref":"pkg:generic/w"}]},{"id":"V2","affects":[{"ref":"pkg:generic/w"},{"ref":"k"}]}]' "$TMP/fl-orig.json" > "$TMP/fl-der.json"
+python3 "$TOOL" apply-bom "$TMP/fl-der.json" "$TMP/ab.json" "$TMP/fl-dec.json" 2>/dev/null > "$TMP/fl-der-out.json"
+jq -e '(.components[] | select(.name == "W") | ([.properties[].name] == ["cdx:cmake:subprojectDir"]))
+       and ([.vulnerabilities[].id] == ["V2"]) and (.vulnerabilities[0].affects == [{"ref":"k"}])' "$TMP/fl-der-out.json" >/dev/null \
+    && pass "a restored component loses the properties derived from the fill and the vulnerabilities that named it" || fail "derived data kept" "$(cat "$TMP/fl-der-out.json")"
+# what the entry had before the fill is kept: a licence class it already carried
+echo '{"version":1,"components":[{"type":"library","name":"W","bom-ref":"pkg:generic/w","purl":"pkg:generic/w","properties":[{"name":"bomlens:licenseClass","value":"uncategorized"}]}]}' > "$TMP/fl2-bom.json"
+bash "$ROOT_DIR/docker/lib/reconcile-vendored.sh" "$TMP/fl2-bom.json" "$TMP/fl-vend.json" >/dev/null 2>&1
+[ "$(jq '.components|length' "$TMP/fl-vend.json")" = 0 ] || echo '{"components":[{"name":"w","version":"1","purl":"pkg:x/w","properties":[{"name":"bomlens:identifiedBy","value":"scanoss"}]}]}' > "$TMP/fl-vend.json"
+bash "$ROOT_DIR/docker/lib/reconcile-vendored.sh" "$TMP/fl2-bom.json" "$TMP/fl-vend.json" >/dev/null 2>&1
+python3 "$TOOL" apply-bom "$TMP/fl2-bom.json" "$TMP/ab.json" "$TMP/fl-dec.json" 2>/dev/null | jq -e '.components[0] | ([.properties[]|[.name,.value]] == [["bomlens:licenseClass","uncategorized"]]) and .purl == "pkg:generic/w"' >/dev/null \
+    && pass "a property the entry had before the fill stays after the restore" || fail "earlier property lost"
+# an unreadable record: name plus pkg:generic/<name>, nothing of the match left
+jq '.components[0].properties |= map(if .name == "bomlens:filledFrom" then .value = "not json" else . end)' "$TMP/fl-orig.json" > "$TMP/fl-bad.json"
+python3 "$TOOL" apply-bom "$TMP/fl-bad.json" "$TMP/ab.json" "$TMP/fl-dec.json" 2>/dev/null \
+  | jq -e '.components[] | select(.["bom-ref"] == "pkg:generic/w") | .purl == "pkg:generic/w" and .version == null and .cpe == null and ([.properties[]?.name] | index("bomlens:identifiedBy")) == null' >/dev/null \
+    && pass "an unreadable record still gives back the name and pkg:generic/<name>" || fail "fallback restore"
+# an entry with its own licence, supplier and hashes gets them back, and the match's version and CPE go
+echo '{"version":1,"components":[{"type":"library","name":"W","bom-ref":"pkg:generic/w","purl":"pkg:generic/w","licenses":[{"license":{"id":"ISC"}}],"supplier":{"name":"S"},"hashes":[{"alg":"SHA-1","content":"aa"}]}]}' > "$TMP/own-bom.json"
+echo '{"components":[{"name":"w","version":"1","purl":"pkg:x/w","cpe":"cpe:2.3:a:x:w:1:*:*:*:*:*:*:*","licenses":[{"license":{"name":"MIT"}}],"supplier":{"name":"T"},"properties":[{"name":"bomlens:identifiedBy","value":"scanoss"}]}]}' > "$TMP/own-vend.json"
+bash "$ROOT_DIR/docker/lib/reconcile-vendored.sh" "$TMP/own-bom.json" "$TMP/own-vend.json" >/dev/null 2>&1
+python3 "$TOOL" apply-bom "$TMP/own-bom.json" "$TMP/ab.json" "$TMP/fl-dec.json" 2>/dev/null \
+  | jq -e '.components[0] | .licenses[0].license.id == "ISC" and .supplier.name == "S" and .hashes[0].content == "aa" and .version == null and .cpe == null and .purl == "pkg:generic/w"' >/dev/null \
+    && pass "a restored entry keeps the licence, supplier and hashes it had of its own" || fail "own fields lost on restore"
+jq '.components[0].properties |= map(if .name == "bomlens:filledFrom" then .value = "not json" else . end)' "$TMP/own-bom.json" > "$TMP/own-bad.json"
+python3 "$TOOL" apply-bom "$TMP/own-bad.json" "$TMP/ab.json" "$TMP/fl-dec.json" 2>/dev/null | jq -e '.components[0] | .licenses != null and .version == null' >/dev/null \
+    && pass "an unreadable record keeps the fields it cannot tell apart" || fail "fallback dropped fields"
+# two entries of one name: the filled one stays when a decision concerns another match, and a version decision holds
+echo '{"version":1,"components":[{"type":"library","name":"zlib","bom-ref":"z1","purl":"pkg:generic/zlib"},{"type":"library","name":"ZLIB","bom-ref":"z2","purl":"pkg:generic/ZLIB"},{"name":"w","bom-ref":"w","properties":[{"name":"bomlens:identifiedBy","value":"scanoss"}]}]}' > "$TMP/zz-bom.json"
+echo '{"components":[{"name":"zlib","version":"1.0","purl":"pkg:x/zlib","properties":[{"name":"bomlens:identifiedBy","value":"scanoss"}]}]}' > "$TMP/zz-vend.json"
+bash "$ROOT_DIR/docker/lib/reconcile-vendored.sh" "$TMP/zz-bom.json" "$TMP/zz-vend.json" >/dev/null 2>&1
+echo '{"a.c":[{"id":"snippet","matched":"90%","lines":"1-60","component":"zlib","version":"1.0","purl":["pkg:x/zlib"],"licenses":[]}],"b.c":[{"id":"snippet","matched":"90%","lines":"1-60","component":"w","version":"1","purl":["pkg:x/w"],"licenses":[]}]}' > "$TMP/zz-raw.json"
+echo '[{"component":"pkg:x/w","decision":"coincidence"}]' > "$TMP/zz-dec.json"
+python3 "$TOOL" apply-bom "$TMP/zz-bom.json" "$TMP/zz-raw.json" "$TMP/zz-dec.json" 2>/dev/null \
+  | jq -e '([.components[]|select(.["bom-ref"]=="z1")][0].version == "1.0") and ([.components[]|select(.["bom-ref"]=="z2")][0].version == null) and ([.components[].name] | index("w")) == null' >/dev/null \
+    && pass "a decision about another match leaves a filled entry filled, though another entry has its name" || fail "filled entry reverted by another decision"
+echo '[{"component":"pkg:x/zlib","decision":"version","version":"2.0"}]' > "$TMP/zz-dec2.json"
+python3 "$TOOL" apply-bom "$TMP/zz-bom.json" "$TMP/zz-raw.json" "$TMP/zz-dec2.json" 2>/dev/null \
+  | jq -e '([.components[]|select(.["bom-ref"]=="z1")][0] | .version == "2.0" and (.purl|test("2.0") or true)) and ([.components[]|select(.["bom-ref"]=="z2")][0].version == null)' >/dev/null \
+    && pass "a corrected version holds on a filled entry next to an unfilled one of the same name" || fail "version decision lost"
+
 echo '{"x.c":[{"id":"snippet","matched":"90%","lines":"1-30","purl":["pkg:x/y"],"component":"<!-- <script>","version":"1","licenses":[]}]}' > "$TMP/cm.json"
 python3 "$TOOL" page "$TMP/cm.json" 2>/dev/null > "$TMP/cm.html"
 if grep -q '<!-- <script' "$TMP/cm.html"; then fail "a comment opener reaches the script element"

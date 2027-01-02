@@ -168,6 +168,206 @@ jq -n '{bomFormat:"CycloneDX",specVersion:"1.6",version:1,components:[{name:"lib
 dropped=$(bash "$LIB/reconcile-vendored.sh" "$base" "$vend" 2>/dev/null)
 { [ "${dropped:-x}" = "0" ] && [ "$(jq '[.components[]?]|length' "$vend")" = "1" ]; } && pass "null base components -> 0 dropped, vendored intact" || fail "null base mishandled (dropped='$dropped')"
 
+echo "== reconcile: a version-less generic base entry is filled in place from the match =="
+# cdxgen lists a name it only read from a CMake file as pkg:generic/<name> with no version,
+# CPE or licence. The match knows them, so the entry takes them over and keeps everything else.
+rbase() { jq -n --argjson c "$1" --argjson d "${2:-[]}" '{bomFormat:"CycloneDX",specVersion:"1.6",version:1,metadata:{component:{type:"application",name:"app","bom-ref":"root"}},components:$c,dependencies:$d}' > "$base"; }
+rvend() { jq -n --argjson c "$1" '{bomFormat:"CycloneDX",specVersion:"1.6",version:1,metadata:{properties:[{name:"bomlens:scanoss:status",value:"ok"}]},components:$c}' > "$vend"; }
+NANO='{"type":"library","name":"nanomsg","version":"1.2.1","purl":"pkg:generic/nanomsg","cpe":"cpe:2.3:a:nanomsg:nanomsg:1.2.1:*:*:*:*:*:*:*","licenses":[{"license":{"name":"MIT"}}],"properties":[{"name":"bomlens:layer","value":"vendored"},{"name":"bomlens:identifiedBy","value":"scanoss"},{"name":"bomlens:scanoss:match","value":"100%"}]}'
+ENTRY='{"type":"library","name":"nanomsg","purl":"pkg:generic/nanomsg","bom-ref":"pkg:generic/nanomsg","scope":"required","evidence":{"identity":[{"field":"name"}]},"components":[{"name":"inner","bom-ref":"in1"}],"hashes":[{"alg":"SHA-1","content":"aa"}],"properties":[{"name":"cdx:cmake:subprojectDir","value":"nanomsg-1.2.1"},{"name":"bomlens:layer","value":"layer-0"}]}'
+rbase "[$ENTRY,{\"name\":\"left\",\"version\":\"1\",\"purl\":\"pkg:npm/left@1\",\"bom-ref\":\"L\"}]" '[{"ref":"root","dependsOn":["pkg:generic/nanomsg","L"]},{"ref":"pkg:generic/nanomsg","dependsOn":["L"]}]'
+jq '.compositions=[{"aggregate":"unknown","assemblies":["pkg:generic/nanomsg"]}]' "$base" > "$base.t" && mv "$base.t" "$base"
+rvend "[$NANO]"
+jq -c '[.dependencies,.compositions]' "$base" > "$WORK/refs.before"
+chmod 640 "$base" "$vend"; modebefore=$(ls -l "$base" | cut -c1-10)
+dropped=$(bash "$LIB/reconcile-vendored.sh" "$base" "$vend" 2>"$WORK/rec.err")
+jq -e '.components[0] as $c | $c.version=="1.2.1" and $c.purl=="pkg:generic/nanomsg" and ($c.cpe|startswith("cpe:2.3:a:nanomsg:nanomsg:1.2.1")) and $c.licenses[0].license.name=="MIT"
+       and $c["bom-ref"]=="pkg:generic/nanomsg" and $c.scope=="required" and $c.evidence.identity[0].field=="name" and $c.components[0]["bom-ref"]=="in1" and $c.hashes[0].content=="aa"
+       and ([$c.properties[]|select(.name=="cdx:cmake:subprojectDir")]|length)==1 and ([$c.properties[]|select(.name=="bomlens:identifiedBy" and .value=="scanoss")]|length)==1
+       and ([$c.properties[]|select(.name=="bomlens:layer")|.value]==["layer-0","vendored"]) and ([$c.properties[]|select(.name=="bomlens:filledFrom")]|length)==1' "$base" >/dev/null \
+  && [ "$dropped" = "0" ] && [ "$(jq '.components|length' "$vend")" = "0" ] && [ "$(jq -r '.metadata.properties[0].value' "$vend")" = "ok" ] \
+  && pass "the entry takes version, purl, CPE, licence and match properties, keeps its ref, scope, evidence, nested parts and hashes; the match leaves the vendored SBOM" || fail "fill: dropped=$dropped $(jq -c '.components[0]' "$base")"
+[ "$(jq -c '[.dependencies,.compositions]' "$base")" = "$(cat "$WORK/refs.before")" ] && pass "no reference changes" || fail "references changed"
+[ "$(ls -l "$base" | cut -c1-10)" = "$modebefore" ] && [ "$(ls -l "$vend" | cut -c1-10)" = "-rw-r-----" ] && pass "owner and mode of both files are kept" || fail "mode changed"
+grep -q "filled in the version of 1 component" "$WORK/rec.err" && ! grep -q "candidates" "$WORK/rec.err" && pass "the log line says how many were filled" || fail "no fill log line: $(cat "$WORK/rec.err")"
+ls "$WORK"/base.json.* "$WORK"/vend.json.* >/dev/null 2>&1 && fail "temporary files left" || pass "no temporary file is left beside the SBOMs"
+bash "$LIB/merge-sbom.sh" "$WORK/rmerged.json" app 1 "$base" "$vend" >/dev/null 2>&1 || true
+jq -e '([.components[]|select(.name=="nanomsg")]|length)==1 and ([.components[]|select(.name=="nanomsg")][0].version=="1.2.1") and ([.dependencies[]|select(.ref=="root")][0].dependsOn|sort)==["L","pkg:generic/nanomsg"]' "$WORK/rmerged.json" >/dev/null 2>&1 \
+  && pass "a merge that follows carries the filled component and its references" || fail "merge after fill: $(jq -c '.dependencies' "$WORK/rmerged.json" 2>&1 | head -c 300)"
+
+echo "== reconcile: the entry keeps what it has when the match has none =="
+rbase '[{"name":"nanomsg","purl":"pkg:generic/nanomsg","bom-ref":"A","licenses":[{"license":{"id":"ISC"}}],"externalReferences":[{"type":"website","url":"https://example.org"}],"supplier":{"name":"S"}}]'
+rvend '[{"name":"NanoMsg","version":"1.2.1","purl":"pkg:generic/nanomsg","externalReferences":[{"type":"vcs","url":"https://x"}],"supplier":{"name":"T"},"hashes":[{"alg":"SHA-1","content":"bb"}]}]'
+bash "$LIB/reconcile-vendored.sh" "$base" "$vend" >/dev/null 2>&1
+jq -e '.components[0] as $c | $c.name=="NanoMsg" and $c.licenses[0].license.id=="ISC" and $c.externalReferences[0].type=="website" and $c.supplier.name=="S" and $c.hashes[0].content=="bb" and $c.version=="1.2.1"' "$base" >/dev/null \
+  && pass "licence, references and supplier stay, hashes are added, the name is the match's spelling (case-insensitive name match)" || fail "keep: $(jq -c '.components[0]' "$base")"
+
+echo "== reconcile: an entry named like metadata.component is still filled =="
+jq '.metadata.component.name="nanomsg"' "$base" > "$base.t" && mv "$base.t" "$base"
+rbase '[{"name":"nanomsg","purl":"pkg:generic/nanomsg","bom-ref":"A"}]'; jq '.metadata.component.name="nanomsg"' "$base" > "$base.t" && mv "$base.t" "$base"
+rvend "[$NANO]"
+bash "$LIB/reconcile-vendored.sh" "$base" "$vend" >/dev/null 2>&1
+[ "$(jq -r '.components[0].version' "$base")" = "1.2.1" ] && [ "$(jq '.components|length' "$vend")" = "0" ] && pass "the root's name does not block the fill" || fail "root-named entry not filled"
+
+echo "== reconcile: a versioned copy of the same library keeps the entry as it is =="
+# cdxgen lists zlib-1.2.13 (a folder with its licence, versioned) and zlib (the CMake subproject, no version).
+# vendored-upstream.py folds those two; a filled second zlib would be a second version.
+ZV='{"type":"library","name":"zlib-1.2.13","version":"1.2.13","purl":"pkg:generic/zlib-1.2.13#third_party/zlib-1.2.13","bom-ref":"zv","properties":[{"name":"cdx:vendored","value":"true"},{"name":"cdx:vendored:path","value":"third_party/zlib-1.2.13"}]}'
+ZE='{"type":"library","name":"zlib","purl":"pkg:generic/zlib","bom-ref":"ze","properties":[{"name":"cdx:cmake:subprojectDir","value":"third_party/zlib-1.2.13"}]}'
+rbase "[$ZV,$ZE]"; cp "$base" "$base.orig"
+rvend '[{"name":"zlib","version":"1.2.13","purl":"pkg:github/madler/zlib@v1.2.13"}]'
+dropped=$(bash "$LIB/reconcile-vendored.sh" "$base" "$vend" 2>/dev/null)
+{ [ "$dropped" = "1" ] && cmp -s "$base" "$base.orig" && [ "$(jq '.components|length' "$vend")" = "0" ]; } \
+  && pass "same folder: match dropped, base untouched (one zlib)" || fail "two zlib: dropped=$dropped"
+ZV2='{"type":"library","name":"zlib_1.2.13","version":"1.2.13","purl":"pkg:generic/zlib_1.2.13","bom-ref":"zv","properties":[{"name":"cdx:vendored","value":"true"}]}'
+rbase "[$ZV2,{\"name\":\"zlib\",\"purl\":\"pkg:generic/zlib\",\"bom-ref\":\"ze\"}]"; cp "$base" "$base.orig"
+rvend '[{"name":"zlib","version":"1.2.13","purl":"pkg:github/madler/zlib@v1.2.13"}]'
+dropped=$(bash "$LIB/reconcile-vendored.sh" "$base" "$vend" 2>/dev/null)
+{ [ "$dropped" = "1" ] && cmp -s "$base" "$base.orig"; } && pass "same name once the version suffix is removed: match dropped, base untouched" || fail "suffix: dropped=$dropped"
+# the folder entry that cdxgen lists from the licence file alone has no version and must not block
+NF='{"type":"library","name":"nanomsg-1.2.1","purl":"pkg:generic/nanomsg-1.2.1#nanomsg-1.2.1","bom-ref":"nf","properties":[{"name":"cdx:vendored","value":"true"},{"name":"cdx:vendored:path","value":"nanomsg-1.2.1"}]}'
+rbase "[$NF,{\"name\":\"nanomsg\",\"purl\":\"pkg:generic/nanomsg\",\"bom-ref\":\"ne\",\"properties\":[{\"name\":\"cdx:cmake:subprojectDir\",\"value\":\"nanomsg-1.2.1\"}]}]"
+rvend "[$NANO]"
+bash "$LIB/reconcile-vendored.sh" "$base" "$vend" >/dev/null 2>&1
+{ [ "$(jq -r '[.components[]|select(.name=="nanomsg")][0].version' "$base")" = "1.2.1" ] && [ "$(jq -r '.components[0].version // "none"' "$base")" = "none" ]; } \
+  && pass "a version-less licence-file entry of the folder does not block the fill and stays as it was" || fail "folder entry blocked: $(jq -c '[.components[]|[.name,.version]]' "$base")"
+
+echo "== reconcile: what stays authoritative =="
+rbase '[{"name":"BISON","version":"2.5","purl":"pkg:generic/BISON@2.5","bom-ref":"b1"},{"name":"leftpad","purl":"pkg:npm/leftpad","bom-ref":"b2"},{"name":"mine","purl":"pkg:generic/mine","bom-ref":"b3","properties":[{"name":"bomlens:declared","value":"true"}]},{"name":"withcpe","purl":"pkg:generic/withcpe","cpe":"cpe:2.3:a:x:withcpe:*:*:*:*:*:*:*:*","bom-ref":"b4"},{"name":"qual","purl":"pkg:generic/qual?arch=x","bom-ref":"b5"},{"name":"fp","purl":"pkg:generic/fp","bom-ref":"b6","properties":[{"name":"bomlens:origin","value":"first-party"}]}]'
+cp "$base" "$base.orig"
+rvend '[{"name":"bison","version":"3.0","purl":"pkg:github/x/bison@3.0"},{"name":"leftpad","version":"1","purl":"pkg:github/x/leftpad@1"},{"name":"mine","version":"2","purl":"pkg:github/x/mine@2"},{"name":"withcpe","version":"2"},{"name":"qual","version":"2"},{"name":"fp","version":"2"},{"name":"other","version":"1","purl":"pkg:github/x/other@1"}]'
+dropped=$(bash "$LIB/reconcile-vendored.sh" "$base" "$vend" 2>/dev/null)
+{ [ "$dropped" = "6" ] && [ "$(jq -r '[.components[].name]|join(",")' "$vend")" = "other" ] && cmp -s "$base" "$base.orig"; } \
+  && pass "versioned generic, npm purl, declared, first-party, CPE and qualified purl entries: matches dropped, base byte-identical" || fail "authoritative: dropped=$dropped"
+
+echo "== reconcile: candidates-only match fills without a version =="
+rbase '[{"name":"nanomsg","purl":"pkg:generic/nanomsg","bom-ref":"A"}]' '[{"ref":"root","dependsOn":["A"]}]'
+rvend '[{"name":"nanomsg","purl":"pkg:github/nanomsg/nanomsg","licenses":[{"license":{"name":"MIT"}}],"properties":[{"name":"bomlens:versionCandidates","value":"1.1.5,1.2.1"},{"name":"bomlens:identifiedBy","value":"scanoss"}]}]'
+dropped=$(bash "$LIB/reconcile-vendored.sh" "$base" "$vend" 2>/dev/null)
+jq -e '.components[0] as $c | ($c.version==null) and $c.purl=="pkg:github/nanomsg/nanomsg" and $c.licenses[0].license.name=="MIT" and ([$c.properties[]|select(.name=="bomlens:versionCandidates")|.value]==["1.1.5,1.2.1"]) and .dependencies[0].dependsOn==["A"]' "$base" >/dev/null \
+  && [ "$dropped" = "0" ] && [ "$(jq '.components|length' "$vend")" = "0" ] && pass "candidates and licence are filled in, no version" || fail "candidates: $(jq -c '.components[0]' "$base")"
+
+echo "== reconcile: several entries of one name =="
+rbase '[{"name":"nanomsg","purl":"pkg:generic/nanomsg","bom-ref":"A"},{"name":"NanoMsg","bom-ref":"B"}]'
+rvend "[$NANO,$NANO]"
+bash "$LIB/reconcile-vendored.sh" "$base" "$vend" >/dev/null 2>&1
+{ [ "$(jq -r '[.components[]|.version // "-"]|join(",")' "$base")" = "1.2.1,-" ] && [ "$(jq '.components|length' "$vend")" = "1" ]; } \
+  && pass "the first entry is filled, the second stays as listed, a second match of the name stays in the vendored SBOM" || fail "several: $(jq -c '[.components[]|[.name,.version]]' "$base")"
+
+echo "== reconcile: write failures and malformed input leave both files untouched =="
+rbase '[{"name":"nanomsg","purl":"pkg:generic/nanomsg","bom-ref":"A"}]'
+rvend "[$NANO]"
+cp "$base" "$base.orig"; cp "$vend" "$vend.orig"
+printf '{"components": [' > "$WORK/broken.json"
+out1=$(bash "$LIB/reconcile-vendored.sh" "$WORK/broken.json" "$vend" 2>/dev/null)
+out2=$(bash "$LIB/reconcile-vendored.sh" "$base" "$WORK/broken.json" 2>/dev/null)
+echo '[1,2]' > "$WORK/arr.json"; out4=$(bash "$LIB/reconcile-vendored.sh" "$base" "$WORK/arr.json" 2>/dev/null)
+jq -n '{components:"x"}' > "$WORK/odd.json"; cp "$WORK/odd.json" "$WORK/odd.orig"
+out3=$(bash "$LIB/reconcile-vendored.sh" "$WORK/odd.json" "$vend" 2>/dev/null)
+{ [ "$out1$out2$out3$out4" = "0000" ] && cmp -s "$vend" "$vend.orig" && cmp -s "$base" "$base.orig" && cmp -s "$WORK/odd.json" "$WORK/odd.orig" && [ "$(cat "$WORK/arr.json")" = "[1,2]" ]; } \
+  && pass "malformed base or vendored file: 0 printed, nothing rewritten" || fail "malformed: $out1/$out2/$out3/$out4"
+# a file-size limit makes every write past it fail, as a full disk does
+jq -n '{bomFormat:"CycloneDX",specVersion:"1.6",version:1,components:([{name:"nanomsg",purl:"pkg:generic/nanomsg","bom-ref":"A"}] + [range(0;400)|{name:("p\(.)"),version:"1",purl:("pkg:npm/p\(.)@1"),"bom-ref":("p\(.)")}])}' > "$base"
+mkdir -p "$WORK/wf"; cp "$base" "$WORK/wf/b.json"; cp "$vend" "$WORK/wf/v.json"; cp "$base" "$base.orig"
+out5=$( (trap '' XFSZ; ulimit -f 8; bash "$LIB/reconcile-vendored.sh" "$WORK/wf/b.json" "$WORK/wf/v.json" 2>/dev/null) )
+{ [ "$out5" = "0" ] && cmp -s "$WORK/wf/b.json" "$base.orig" && cmp -s "$WORK/wf/v.json" "$vend.orig" && [ "$(ls "$WORK/wf" | wc -l | tr -d ' ')" = "2" ]; } \
+  && pass "a write that fails leaves both files whole, leaves no temporary file and prints 0" || fail "write failure: out=$out5 files=$(ls "$WORK/wf" | tr '\n' ' ')"
+if [ "$(id -u)" != 0 ]; then
+    mkdir -p "$WORK/ro"; cp "$base" "$WORK/ro/b.json"; cp "$vend" "$WORK/ro/v.json"; chmod 555 "$WORK/ro"
+    out6=$(bash "$LIB/reconcile-vendored.sh" "$WORK/ro/b.json" "$WORK/ro/v.json" 2>/dev/null); chmod 755 "$WORK/ro"
+    { [ "$out6" = "0" ] && cmp -s "$WORK/ro/b.json" "$base.orig" && cmp -s "$WORK/ro/v.json" "$vend.orig"; } && pass "a folder that cannot be written to: nothing changes, 0 printed" || fail "read-only folder: $out6"
+fi
+
+echo "== reconcile: an entry with a subpath is filled, a qualified purl stays =="
+rbase '[{"name":"zlib","purl":"pkg:generic/zlib#third_party/zlib","bom-ref":"S"},{"name":"qq","purl":"pkg:generic/qq?vcs_url=git%2Bhttps://x/y","bom-ref":"Q"}]'
+rvend '[{"name":"zlib","version":"1.2.13","purl":"pkg:generic/zlib"},{"name":"qq","version":"1","purl":"pkg:generic/qq"}]'
+dropped=$(bash "$LIB/reconcile-vendored.sh" "$base" "$vend" 2>/dev/null)
+{ [ "$dropped" = "1" ] && [ "$(jq -r '.components[0]|.version+" "+.purl' "$base")" = "1.2.13 pkg:generic/zlib" ] && [ "$(jq -r '.components[1].version // "-"' "$base")" = "-" ]; } \
+  && pass "a subpath-only entry is filled, a qualified purl stays authoritative" || fail "subpath: dropped=$dropped $(jq -c '[.components[]|[.name,.version,.purl]]' "$base")"
+
+echo "== reconcile: the record holds no URL, no contact and no value =="
+rbase '[{"name":"nanomsg","purl":"pkg:generic/nanomsg#x/y","bom-ref":"A"}]'
+rvend '[{"name":"nanomsg","version":"1.2.1","purl":"pkg:generic/nanomsg","externalReferences":[{"type":"vcs","url":"https://user:secret@example.org/r.git"}],"supplier":{"name":"A","contact":[{"email":"a@b.org"}]},"properties":[{"name":"bomlens:scanoss:match","value":"100%"}]}]'
+bash "$LIB/reconcile-vendored.sh" "$base" "$vend" >/dev/null 2>&1
+REC=$(jq -r '.components[0].properties[]|select(.name=="bomlens:filledFrom")|.value' "$base")
+{ ! echo "$REC" | grep -q '://\|@[a-z]\|secret' && echo "$REC" | jq -e '.n=="nanomsg" and .p=="pkg%3Agenric%2Fnanomsg%23x%2Fy" or (.p|test("nanomsg"))' >/dev/null && echo "$REC" | jq -e '(.f|sort)==["externalReferences","supplier"] and (.a|index("bomlens:scanoss:match")!=null) and (.a|index("bomlens:layer")!=null)' >/dev/null; } \
+  && pass "filledFrom names the fields and properties added, and carries no URL, contact or value" || fail "record: $REC"
+
+echo "== reconcile: any cdx:vendored:path of the versioned copy counts =="
+rbase '[{"name":"copy-1.2.13","version":"1.2.13","purl":"pkg:generic/copy-1.2.13","bom-ref":"zv","properties":[{"name":"cdx:vendored","value":"true"},{"name":"cdx:vendored:path","value":"a/zlib-1.2.13"},{"name":"cdx:vendored:path","value":"b/zlib-1.2.13"}]},{"name":"zlib","purl":"pkg:generic/zlib","bom-ref":"ze","properties":[{"name":"cdx:cmake:subprojectDir","value":"b/zlib-1.2.13"}]}]'
+cp "$base" "$base.orig"; rvend '[{"name":"zlib","version":"1.2.13","purl":"pkg:generic/zlib"}]'
+dropped=$(bash "$LIB/reconcile-vendored.sh" "$base" "$vend" 2>/dev/null)
+{ [ "$dropped" = "1" ] && cmp -s "$base" "$base.orig"; } && pass "the second path of a copy found in two folders blocks the fill" || fail "multi path: dropped=$dropped"
+
+echo "== reconcile: the log counts fills with a version and candidates-only fills apart =="
+rbase '[{"name":"a","purl":"pkg:generic/a","bom-ref":"A"},{"name":"b","purl":"pkg:generic/b","bom-ref":"B"}]'
+rvend '[{"name":"a","version":"1","purl":"pkg:generic/a"},{"name":"b","purl":"pkg:generic/b","properties":[{"name":"bomlens:versionCandidates","value":"1,2"}]}]'
+bash "$LIB/reconcile-vendored.sh" "$base" "$vend" >/dev/null 2>"$WORK/rec2.err"
+{ grep -q "filled in the version of 1 component" "$WORK/rec2.err" && grep -q "version candidates of 1 component" "$WORK/rec2.err"; } \
+  && pass "one line for the version filled, one for the candidates" || fail "log: $(cat "$WORK/rec2.err")"
+
+echo "== reconcile: a base that cannot be written still loses the covered matches =="
+if [ "$(id -u)" != 0 ]; then
+    rm -rf "$WORK/rob" "$WORK/rw"; mkdir -p "$WORK/rob" "$WORK/rw"
+    jq -n '{components:[{name:"nanomsg",purl:"pkg:generic/nanomsg","bom-ref":"A"},{name:"left",version:"1",purl:"pkg:npm/left@1"}]}' > "$WORK/rob/b.json"
+    jq -n --argjson n "$NANO" '{components:[$n,{name:"left",version:"1",purl:"pkg:github/x/left@1"},{name:"other",version:"1",purl:"pkg:github/x/other@1"}]}' > "$WORK/rw/v.json"
+    cp "$WORK/rob/b.json" "$WORK/b.orig"; chmod 555 "$WORK/rob"
+    out7=$(bash "$LIB/reconcile-vendored.sh" "$WORK/rob/b.json" "$WORK/rw/v.json" 2>"$WORK/rec3.err"); chmod 755 "$WORK/rob"
+    { [ "$out7" = "1" ] && cmp -s "$WORK/rob/b.json" "$WORK/b.orig" && [ "$(jq -r '[.components[].name]|sort|join(",")' "$WORK/rw/v.json")" = "nanomsg,other" ] && grep -q "^\[WARN\].*could not be written" "$WORK/rec3.err"; } \
+      && pass "the covered match is dropped, the match for the name-only entry stays in the vendored set, a warning says so" || fail "unwritable base: out=$out7 $(cat "$WORK/rec3.err")"
+fi
+
+echo "== reconcile: with two entries of one folder the cdx:vendored one is filled, in either order =="
+CM='{"type":"library","name":"zlib","purl":"pkg:generic/zlib","bom-ref":"cm","properties":[{"name":"cdx:cmake:subprojectDir","value":"third_party/zlib"}]}'
+VD='{"type":"library","name":"zlib","purl":"pkg:generic/zlib#third_party/zlib","bom-ref":"vd","properties":[{"name":"cdx:vendored","value":"true"},{"name":"cdx:vendored:path","value":"third_party/zlib"}]}'
+for order in "$CM,$VD" "$VD,$CM"; do
+    rbase "[$order]"
+    rvend '[{"name":"zlib","version":"1.2.11","purl":"pkg:generic/zlib"}]'
+    bash "$LIB/reconcile-vendored.sh" "$base" "$vend" >/dev/null 2>&1
+    python3 "$LIB/vendored-upstream.py" "$base" >/dev/null 2>&1
+    { [ "$(jq '[.components[]|select(.name=="zlib")]|length' "$base")" = "1" ] && [ "$(jq -r '[.components[]|select(.name=="zlib")][0].version' "$base")" = "1.2.11" ]; } \
+      && pass "one zlib 1.2.11 after vendored-upstream.py (${order:0:14}... first)" || fail "folder entries: $(jq -c '[.components[]|[.name,.version,."bom-ref"]]' "$base")"
+done
+
+echo "== reconcile: the entry's own cdx:vendored:path or purl subpath is compared with the versioned copy =="
+ZC='{"name":"copy-1.2.13","version":"1.2.13","purl":"pkg:generic/copy-1.2.13","bom-ref":"zv","properties":[{"name":"cdx:vendored","value":"true"},{"name":"cdx:vendored:path","value":"t/z-1.2.13"}]}'
+for E in '{"name":"zz","purl":"pkg:generic/zz","bom-ref":"e","properties":[{"name":"cdx:vendored:path","value":"t/z-1.2.13"}]}' '{"name":"zz","purl":"pkg:generic/zz#t/z-1.2.13","bom-ref":"e"}'; do
+    rbase "[$ZC,$E]"; cp "$base" "$base.orig"
+    rvend '[{"name":"zz","version":"1","purl":"pkg:generic/zz"}]'
+    dropped=$(bash "$LIB/reconcile-vendored.sh" "$base" "$vend" 2>/dev/null)
+    { [ "$dropped" = "1" ] && cmp -s "$base" "$base.orig"; } && pass "same folder by the entry's own path or subpath: match dropped" || fail "own path: dropped=$dropped"
+done
+
+echo "== reconcile: a large SBOM is handled in linear time and without an argument limit =="
+jq -n '{bomFormat:"CycloneDX",specVersion:"1.6",version:1,components:([{name:"nanomsg",purl:"pkg:generic/nanomsg","bom-ref":"A"}] + [range(0;60000)|{name:("p\(.)"),version:"1",purl:("pkg:npm/p\(.)@1"),"bom-ref":("p\(.)"),properties:[{name:"k",value:("v" * 20)}]}]),dependencies:[range(0;60000)|{ref:("p\(.)"),dependsOn:["A"]}]}' > "$base"
+rvend "[$NANO]"
+t0=$(date +%s); dropped=$(bash "$LIB/reconcile-vendored.sh" "$base" "$vend" 2>/dev/null); t1=$(date +%s)
+{ [ "$(jq -r '.components[0].version' "$base")" = "1.2.1" ] && [ $((t1 - t0)) -lt 60 ]; } && pass "60000 components filled in $((t1 - t0)) s" || fail "large SBOM: $((t1 - t0)) s"
+
+echo "== entrypoint: a failed merge puts the scan's SBOM back as it was =="
+# The vendored step of docker/entrypoint.sh, run on its own with a merge that fails.
+EP="$ROOT_DIR/docker/entrypoint.sh"
+start=$(grep -n 'VEND_N=$(jq' "$EP" | head -1 | cut -d: -f1)
+end=$(grep -n '^        \[ -z "$PREFILL_SBOM" \] || rm -f "$PREFILL_SBOM"$' "$EP" | tail -1 | cut -d: -f1)
+if [ -n "$start" ] && [ -n "$end" ]; then
+    mkdir -p "$WORK/eplib"; cp "$LIB/reconcile-vendored.sh" "$WORK/eplib/"; printf '#!/bin/bash\nexit 1\n' > "$WORK/eplib/merge-sbom.sh"
+    sed -n "${start},${end}p" "$EP" > "$WORK/epblock.sh"
+    rbase '[{"name":"nanomsg","purl":"pkg:generic/nanomsg","bom-ref":"A"}]'; cp "$base" "$base.orig"
+    rvend "[$NANO,{\"name\":\"other\",\"version\":\"1\",\"purl\":\"pkg:github/x/other@1\"}]"
+    ( set -e; LIBDIR="$WORK/eplib"; OUTPUT_FILE="$base"; VEND_SBOM="$vend"; PROJECT_NAME=p; PROJECT_VERSION=1; _vend_status=ok
+      . "$WORK/epblock.sh" ) >/dev/null 2>&1
+    cmp -s "$base" "$base.orig" && [ ! -e "$base.prefill" ] && pass "the merge failed: the scan's SBOM is the one from before the fill, and no copy is left" || fail "failed merge left a filled SBOM"
+    rbase '[{"name":"nanomsg","purl":"pkg:generic/nanomsg","bom-ref":"A"}]'; rvend "[$NANO]"
+    # shellcheck disable=SC2034  # read by the extracted block
+    eplog=$( ( set -e; LIBDIR="$WORK/eplib"; OUTPUT_FILE="$base"; VEND_SBOM="$vend"; PROJECT_NAME=p; PROJECT_VERSION=1; _vend_status=ok
+      . "$WORK/epblock.sh" ) 2>&1 )
+    [ "$(jq -r '.components[0].version' "$base")" = "1.2.1" ] && pass "nothing left to merge after a fill: the filled SBOM stays" || fail "fill lost when no merge was needed"
+    { echo "$eplog" | grep -q "nothing is left to merge" && ! echo "$eplog" | grep -q "no new vendored open source"; } \
+      && pass "after a fill the log does not say that nothing was found" || fail "log after a fill: $eplog"
+    grep -q 'rm -f "${PREFILL_SBOM:-}"\|rm -f "$PREFILL_SBOM"' <(sed -n '/^entry_exit_trap()/,/^}/p' "$EP") \
+      && pass "the exit trap removes the kept copy of the SBOM" || fail "exit trap does not remove the kept copy"
+else fail "could not find the vendored step in entrypoint.sh"; fi
+
 echo "== suggest: boundary + non-trigger cases =="
 sb="$WORK/sug.json"; csrc="$WORK/csrc"; rm -rf "$csrc"; mkdir -p "$csrc"; echo 'int x;' > "$csrc/a.c"
 # headers-only C tree (only .h) still counts as C/C++

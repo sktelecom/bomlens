@@ -1943,13 +1943,26 @@ fi
 # powered off mid-scan) is left behind for good otherwise -- nothing else
 # ever cleans it up. Rather than the scan's own trap, which cannot run once
 # the process itself is gone, every run instead sweeps up what an EARLIER
-# one left behind: only ITS OWN exited containers (never a running one, so
-# two scans in flight at once never touch each other's), identified by a
-# label every scan container carries. Best-effort: a scan must still run
+# one left behind: only exited containers carrying a label every scan
+# container has, and only those that finished an hour or more ago. A scan that
+# is running keeps its own stage 1 container in the exited state between
+# cdxgen finishing and its own removal (minutes while a retry image is pulled),
+# so a container that finished seconds or minutes ago may belong to a scan that
+# is still running and is left alone. Best-effort: a scan must still run
 # with no Docker cleanup permissions or a daemon that rejects the filter.
-_stale_cli_containers="$("${DOCKER_ENV[@]}" docker ps -aq --filter "label=bomlens.scan=cli" --filter "status=exited" 2>/dev/null)"
+_stale_cli_containers=""
+while read -r _sw_id _sw_status; do
+    [ -n "$_sw_id" ] || continue
+    case "$_sw_status" in
+        *[Ss]econd*|*[Mm]inute*) continue ;;   # finished moments ago
+    esac
+    _stale_cli_containers="$_stale_cli_containers $_sw_id"
+done <<EOF_SWEEP
+$("${DOCKER_ENV[@]}" docker ps -a --filter "label=bomlens.scan=cli" --filter "status=exited" --format '{{.ID}} {{.Status}}' 2>/dev/null || true)
+EOF_SWEEP
 if [ -n "$_stale_cli_containers" ]; then
-    echo "$_stale_cli_containers" | xargs "${DOCKER_ENV[@]}" docker rm >/dev/null 2>&1 || true
+    # shellcheck disable=SC2086
+    "${DOCKER_ENV[@]}" docker rm $_stale_cli_containers >/dev/null 2>&1 || true
 fi
 
 # The scanner container names every output file with its own cleaning rule
@@ -4996,11 +5009,11 @@ GRADLE_USER_CACHE_EOF
                 fi ;;
         esac
         registry_failure_advice "$STAGE1_FAIL_REASON" "$(scan_input_kind "$OUTPUT_HOST_DIR/.scanmeta.json")" 2>&1
-        "${DOCKER_ENV[@]}" docker rm -f "$STAGE1_CONTAINER" >/dev/null 2>&1
+        "${DOCKER_ENV[@]}" docker rm -f "$STAGE1_CONTAINER" >/dev/null 2>&1 || true
         rm -f "$OUTPUT_HOST_DIR/$OUTPUT_FILE"
         STAGE1_FALLBACK_ENV="$STAGE1_FALLBACK_ENV -e BOMLENS_STAGE1_REASON=$STAGE1_FAIL_REASON"
     else
-        "${DOCKER_ENV[@]}" docker rm -f "$STAGE1_CONTAINER" >/dev/null 2>&1
+        "${DOCKER_ENV[@]}" docker rm -f "$STAGE1_CONTAINER" >/dev/null 2>&1 || true
         # An SBOM written although the registry refused some downloads
         # (401/403): one [WARN] with the advice for this input, once per run,
         # and stage 2 records it on the SBOM (bomlens:registry-refused).

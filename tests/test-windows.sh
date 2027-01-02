@@ -132,12 +132,13 @@ case "${1:-}" in
     esac
     exit 0 ;;
   ps)
-    # `docker ps -aq --filter label=bomlens.scan=cli --filter status=exited`:
-    # the startup sweep for a scan container an earlier, killed run left
-    # behind. DOCKER_STUB_EXITED_CLI_CONTAINERS models what that query finds;
-    # unset/empty means the ordinary no-leftover case, same as this stub's
-    # own silence for any other `docker ps` call (the name-lookup one
-    # elsewhere in bomlens.sh falls through here too, and must stay empty).
+    # `docker ps -a --filter label=bomlens.scan=cli --filter status=exited
+    # --format '{{.ID}} {{.Status}}'`: the startup sweep for a scan container
+    # an earlier, killed run left behind. DOCKER_STUB_EXITED_CLI_CONTAINERS
+    # models what that query finds, one "<id> <status text>" per line; unset/
+    # empty means the ordinary no-leftover case, same as this stub's own
+    # silence for any other `docker ps` call (the name-lookup one elsewhere
+    # in bomlens.sh falls through here too, and must stay empty).
     has_label=0; has_exited=0
     for a in "$@"; do
       case "$a" in
@@ -146,7 +147,7 @@ case "${1:-}" in
       esac
     done
     if [ "$has_label" = 1 ] && [ "$has_exited" = 1 ] && [ -n "${DOCKER_STUB_EXITED_CLI_CONTAINERS:-}" ]; then
-      printf '%s\n' $DOCKER_STUB_EXITED_CLI_CONTAINERS
+      printf '%s\n' "$DOCKER_STUB_EXITED_CLI_CONTAINERS"
     fi
     # DOCKER_STUB_RUNNING_DL_CONTAINERS: a licence scan an earlier run left
     # running, found by its output-file label.
@@ -774,17 +775,27 @@ done
 section "Startup sweep for a killed scan's leftover container"
 # --------------------------------------------------------
 # Every scan container carries a bomlens.scan=cli label; each run's startup
-# sweeps up only its own label's EXITED containers (a process killed before
-# its own cleanup could run leaves one behind for good otherwise), never a
-# still-running one -- the daemon's own --filter status=exited already keeps
-# this query from ever naming a running container in the first place.
+# sweeps up only its own label's EXITED containers that finished an hour or
+# more ago (a process killed before its own cleanup could run leaves one
+# behind for good otherwise). A container that finished seconds or minutes ago
+# may be a running scan's own stage 1 container, so it is left alone.
 d="$(new_proj sweepleftover)"; printf '{"name":"a"}' > "$d/package.json"
-DOCKER_STUB_EXITED_CLI_CONTAINERS="bomlens-scan-11111-1 bomlens-scan-22222-2" \
+DOCKER_STUB_EXITED_CLI_CONTAINERS="$(printf '%s\n' \
+  "oldcont1 Exited (0) 3 hours ago" \
+  "oldcont2 Exited (137) 2 days ago" \
+  "oldcont3 Exited (0) About an hour ago" \
+  "newcont1 Exited (0) 5 seconds ago" \
+  "newcont2 Exited (0) Less than a second ago" \
+  "newcont3 Exited (0) About a minute ago" \
+  "newcont4 Exited (0) 12 minutes ago")" \
   scan_in "$d" --project Psweep --version 1.0.0 --generate-only
-{ in_log "ps -aq --filter label=bomlens.scan=cli --filter status=exited" \
-    && in_log "rm bomlens-scan-11111-1 bomlens-scan-22222-2"; } \
+{ in_log "ps -a --filter label=bomlens.scan=cli --filter status=exited" \
+    && in_log "rm oldcont1 oldcont2 oldcont3"; } \
   && pass "an exited leftover from an earlier run is swept up at startup" \
   || { fail "an exited leftover from an earlier run is swept up at startup" "rc=$RC"; show; }
+! grep -E '^docker rm .*newcont' "$LOG" | grep -q . \
+  && pass "a container that finished moments ago (a running scan's own) is left alone" \
+  || { fail "a just-finished container was removed by the sweep" "rc=$RC"; grep '^docker rm' "$LOG"; }
 
 d="$(new_proj sweepnone)"; printf '{"name":"a"}' > "$d/package.json"
 scan_in "$d" --project Psweepnone --version 1.0.0 --generate-only
