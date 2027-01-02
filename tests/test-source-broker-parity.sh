@@ -27,8 +27,10 @@
 # Requirements: docker, jq, the scanner image (SBOM_E2E_IMAGE, default
 # bomlens-full:local) and the Node and Java build images (ghcr.io/cdxgen/...
 # at the tag source-detect.sh names) for the builds. Nothing is pulled unless
-# BOMLENS_PARITY_PULL=1 (CI). A case whose build image is missing is skipped
-# with the reason; with BOMLENS_PARITY_REQUIRE=1 (CI) any skip fails.
+# BOMLENS_PARITY_PULL is 1 (every build image a case needs) or a list of
+# build-images.txt rows as kind:key ("lang:node", CI on a pull request). A
+# case whose build image is missing is skipped with the reason; with
+# BOMLENS_PARITY_REQUIRE=1 (CI) any skip fails.
 #
 # BOMLENS_PARITY_M2=<folder> gives that Maven local repository to both sides
 # read-only (the maven-repository mount) and points the builds at a proxy
@@ -87,9 +89,12 @@ build_image() { # <lang|jdk> <key>
 DEFAULT_JDK="$(awk '$1 == "default-jdk" { print $2 }' "$ROOT_DIR/docker/lib/build-images.txt")"
 JAVA_IMAGE="$(build_image jdk "$DEFAULT_JDK")"
 NODE_IMAGE="$(build_image lang node)"
-image_ready() {
+image_ready() { # <image> <kind:key in build-images.txt>
     docker image inspect "$1" >/dev/null 2>&1 && return 0
-    [ "${BOMLENS_PARITY_PULL:-}" = 1 ] && docker pull -q "$1" >/dev/null 2>&1
+    case " ${BOMLENS_PARITY_PULL:-} " in
+        " 1 "|*" $2 "*) docker pull -q "$1" >/dev/null 2>&1 ;;
+        *) return 1 ;;
+    esac
 }
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/bomlens-brokerparity.XXXXXX")"
@@ -358,19 +363,19 @@ for case in $CASES; do
             # The lock file is read as it is: no build image is used.
             run_case node "$ROOT_DIR/examples/nodejs" ;;
         nodebuild)
-            if ! image_ready "$NODE_IMAGE"; then skip_case "nodebuild: $NODE_IMAGE is not present"; continue; fi
+            if ! image_ready "$NODE_IMAGE" lang:node; then skip_case "nodebuild: $NODE_IMAGE is not present"; continue; fi
             run_case nodebuild "$ROOT_DIR/examples/nodejs" detection=build
             compare_builds nodebuild ;;
         maven)
-            if ! image_ready "$JAVA_IMAGE"; then skip_case "maven: $JAVA_IMAGE is not present"; continue; fi
+            if ! image_ready "$JAVA_IMAGE" "jdk:$DEFAULT_JDK"; then skip_case "maven: $JAVA_IMAGE is not present"; continue; fi
             run_case maven "$ROOT_DIR/examples/java-maven"
             compare_builds maven ;;
         deepcve)
-            if ! image_ready "$JAVA_IMAGE"; then skip_case "deepcve: $JAVA_IMAGE is not present"; continue; fi
+            if ! image_ready "$JAVA_IMAGE" "jdk:$DEFAULT_JDK"; then skip_case "deepcve: $JAVA_IMAGE is not present"; continue; fi
             run_case deepcve "$ROOT_DIR/examples/java-maven" deep_cve=true
             compare_builds deepcve ;;
         cancel)
-            if ! image_ready "$JAVA_IMAGE"; then skip_case "cancel: $JAVA_IMAGE is not present"; continue; fi
+            if ! image_ready "$JAVA_IMAGE" "jdk:$DEFAULT_JDK"; then skip_case "cancel: $JAVA_IMAGE is not present"; continue; fi
             cancel_case ;;
         *) fail "unknown case $case" ;;
     esac

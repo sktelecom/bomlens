@@ -138,17 +138,18 @@ jobs:
       # build container started by the web UI (BOMLENS_SOURCE_BROKER=1), finds
       # the same components and writes the same log as the same scan in the
       # web UI process. A pull request runs the Node cases (a lock file read
-      # as it is, a Node build) with the images the runner has; the nightly
-      # run and a dispatch also run a Maven build, a deep CVE scan with a
-      # Maven build and a cancel during the build, pulling the build images
-      # the runner does not have.
+      # as it is, a Node build through the broker), pulling only the Node
+      # build image (about 2.9 GB; ci.yml's disk step prunes it after every
+      # run); the nightly run and a dispatch also run a Maven build, a deep
+      # CVE scan with a Maven build and a cancel during the build, pulling
+      # every build image the runner does not have.
       - name: Source scan parity (build broker vs UI process)
         timeout-minutes: 30
         env:
           SBOM_E2E_IMAGE: bomlens-e2e:ci
           BOMLENS_PARITY_REQUIRE: "1"
           BOMLENS_PARITY_CASES: ${{ github.event_name == 'pull_request' && 'node nodebuild' || 'node nodebuild maven deepcve cancel' }}
-          BOMLENS_PARITY_PULL: ${{ github.event_name != 'pull_request' && '1' || '' }}
+          BOMLENS_PARITY_PULL: ${{ github.event_name == 'pull_request' && 'lang:node' || '1' }}
         run: bash tests/test-source-broker-parity.sh
 
       # What an interrupted source scan left is put back before the next scan
