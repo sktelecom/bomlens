@@ -24,9 +24,10 @@
 #     those of a scan with no record.
 #   - Two records (one under each key) are put back newest snapshot first.
 #   - A cleanup container left Created is removed before the next cleanup.
-#   - A record whose folder is gone and whose container does not run goes at
-#     the web UI's start and at the end of a scan; a scan of a copy the web
-#     UI made (--exclude) leaves none.
+#   - A record for a temporary copy that is gone and whose container does not
+#     run goes at the web UI's start and at the end of a scan; a record for a
+#     user folder that is gone stays; a scan of a copy the web UI made
+#     (--exclude) leaves none.
 #   - The second scan run from the command line (scripts/bomlens.sh) waits
 #     for the lock as well (BOMLENS_GUARD_CLI=1, needs the image to match this
 #     checkout's scripts).
@@ -350,28 +351,30 @@ if [ "${BOMLENS_GUARD_CLI:-}" = 1 ]; then
     fi
 fi
 
-# 6. A record whose folder is gone (a temporary copy a cancelled scan left)
+# 6. A record for a temporary copy that is gone (one a cancelled scan left)
 # and whose container does not run is removed at the end of the next scan
-# and at the web UI's start; one whose folder is there stays. The web UI
-# writes no record for a copy it makes itself (--exclude copies the folder).
+# and at the web UI's start; one whose folder is there stays, and so does one
+# for a user folder that is gone (a disk not plugged in). The web UI writes
+# no record for a copy it makes itself (--exclude copies the folder).
 HOSTDIR="$PROJ"
-KGONE="$(key_new "$WORK/out/.srccopy/srccopy-gone")"; KHERE="$(key_new "$WORK/out")"
+GONECOPY="$WORK/out/.srccopy/srccopy-00000000000000ff"
+KGONE="$(key_new "$GONECOPY")"; KHERE="$(key_new "$WORK/out")"; KUSER="$(key_new "$WORK/unplugged/proj")"
 orphan() {  # <key> <path>
     mkdir -p "$STATE/$1/snap"; : > "$STATE/$1/snap/files.before"
     echo "bomlens-sib-gone-$RANDOM" > "$STATE/$1/owner"; echo "$2" > "$STATE/$1/path"; echo "$IMAGE" > "$STATE/$1/image"
 }
-orphan "$KGONE" "$WORK/out/.srccopy/srccopy-gone"; orphan "$KHERE" "$WORK/out"
+orphan "$KGONE" "$GONECOPY"; orphan "$KHERE" "$WORK/out"; orphan "$KUSER" "$WORK/unplugged/proj"
 start_ui || fail "the web UI did not start (orphan records)"
 ui_start_swept=no; [ -e "$STATE/$KGONE" ] || ui_start_swept=yes
-orphan "$KGONE" "$WORK/out/.srccopy/srccopy-gone"
+orphan "$KGONE" "$GONECOPY"
 docker exec "$UI" curl -sN --max-time 300 "http://127.0.0.1:8080/scan-stream?project=g&version=x1&source=current-dir&exclude=index.js&security=false&notice=false" > "$WORK/out/x1.sse"
 if [ "$ui_start_swept" = yes ] && scan_ok x1 && [ ! -e "$STATE/$KGONE" ] && [ -d "$STATE/$KHERE" ] \
-   && ! grep -rqs --include=path "/.srccopy/" "$STATE"; then
-    pass "a record whose folder is gone goes at the web UI's start and at a scan's end, one whose folder is there stays, and a scan of a copy leaves none"
+   && [ -f "$STATE/$KUSER/snap/files.before" ] && ! grep -rqs --include=path "/.srccopy/" "$STATE"; then
+    pass "a record for a copy that is gone goes at the web UI's start and at a scan's end, one whose folder is there or for a user folder that is gone stays, and a scan of a copy leaves none"
 else
     fail "records whose folder is gone" "start=$ui_start_swept $(ls "$STATE"; grep -A1 'event: error' "$WORK/out/x1.sse" | head -2)"
 fi
-rm -rf "${STATE:?}/$KHERE"
+rm -rf "${STATE:?}/$KHERE" "${STATE:?}/$KUSER"
 
 docker rm -f "$UI" >/dev/null 2>&1
 left="$(docker ps -aq --filter "label=bomlens.guard=$KEY"; docker ps -aq --filter "name=^${RUN_PREFIX}-")"

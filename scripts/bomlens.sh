@@ -2736,58 +2736,6 @@ guard_remove_created() {
 # never took one (the container did not start, or stopped before
 # build-prep.sh ran), or it finished and emptied the folder. One stopped
 # after the snapshot keeps it for the next scan to finish.
-# sweep_orphan_guard_records: remove the leftover-cleanup records whose folder
-# no longer exists (a web UI scan of a temporary copy that was cancelled, a
-# folder the user deleted) and whose scan container no longer runs. A record
-# is kept while a scan of its folder holds its lock, when its path is not one
-# this shell can look at (a drive path on Windows, an absolute path
-# elsewhere, with a folder above it other than the root still there), or
-# when its container may still run. The same rules as
-# sweep_orphan_guard_records in docker/web/server.py.
-sweep_orphan_guard_records() {
-    [ -d "$GUARD_STATE_DIR" ] || return 0
-    command -v docker >/dev/null 2>&1 || return 0
-    local d key recorded local_path up owner ps_out
-    for d in "$GUARD_STATE_DIR"/*; do
-        key="${d##*/}"
-        case "$key" in *[!0-9a-f]*|"") continue ;; esac
-        [ "${#key}" -eq 64 ] || continue
-        [ -d "$d" ] && [ ! -L "$d" ] || continue
-        [ -e "$GUARD_STATE_DIR/$key.lock" ] || [ -L "$GUARD_STATE_DIR/$key.lock" ] && continue
-        [ -f "$d/path" ] && [ ! -L "$d/path" ] && [ ! -L "$d/owner" ] || continue
-        recorded=$(head -c 4096 "$d/path" 2>/dev/null | head -n 1)
-        case "$recorded" in
-            [A-Za-z]:[\\/]*)
-                command -v cygpath >/dev/null 2>&1 || continue
-                local_path=$(cygpath -u -- "$recorded" 2>/dev/null) || continue ;;
-            /*)
-                command -v cygpath >/dev/null 2>&1 && continue
-                local_path="$recorded" ;;
-            *) continue ;;
-        esac
-        [ -n "$local_path" ] || continue
-        { [ -e "$local_path" ] || [ -L "$local_path" ]; } && continue
-        # A folder above it, other than the root or a drive, still exists:
-        # the path is one this shell sees, and the folder itself is gone.
-        up="${local_path%/}"
-        while :; do
-            up="${up%/*}"
-            [ -n "$up" ] || break
-            [ -d "$up" ] && break
-        done
-        case "$up" in ""|/|/[A-Za-z]|/cygdrive|/cygdrive/[A-Za-z]) continue ;; esac
-        owner=$(head -c 256 "$d/owner" 2>/dev/null | head -n 1)
-        if [ -n "$owner" ]; then
-            case "$owner" in [A-Za-z0-9]*) ;; *) continue ;; esac
-            case "$owner" in *[!A-Za-z0-9_.-]*) continue ;; esac
-            ps_out=$("${DOCKER_ENV[@]}" docker ps --filter "name=^${owner}\$" --format '{{.Names}}' 2>/dev/null) || continue
-            [ -z "$ps_out" ] || continue
-        fi
-        rm -rf -- "$d" 2>/dev/null || true
-    done
-    return 0
-}
-
 drop_unused_guard_state() {
     [ -n "$GUARD_ID" ] || return 0
     local d="$GUARD_STATE_DIR/$GUARD_ID"
@@ -4815,7 +4763,6 @@ GRADLE_USER_CACHE_EOF
     # container from an earlier crashed run can still be named this if it was
     # never cleaned up.
     RUNNING_CONTAINER_NAME="bomlens-scan-$$-$RANDOM"
-    [ "$STAGE1_TRY" -gt 1 ] || sweep_orphan_guard_records
     setup_guard_state
     GUARD_STATE_ARGS=""
     if [ -n "$GUARD_ID" ]; then

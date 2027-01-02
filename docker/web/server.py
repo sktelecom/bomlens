@@ -7307,28 +7307,39 @@ def _guard_path_norm(path):
     return p, cmp
 
 
-def guard_record_local_path(recorded):
-    """The path in this container of the host folder a leftover-cleanup record
-    names, or None when it is not below a folder this server has mounted and
-    can see (the results folder, the launch folder, an added folder). Only
-    then can this server tell that the folder is gone."""
+def guard_record_temp_tree(recorded):
+    """The path here of the temporary tree a leftover-cleanup record names,
+    when its host path is, through the results folder's host path
+    (output_host_dir), exactly such a tree or a folder inside one:
+    .uploads/<token>/extracted, .uploads/git-<16hex>, .srccopy/srccopy-<16hex>
+    or .srccopy-<16hex>. None for every other path, whatever its state: a
+    user's folder may be gone for a while only (a disk not plugged in, an
+    empty mount point, a renamed folder), and its record holds the snapshot
+    that puts its files back."""
     if not recorded or not (recorded.startswith("/") or re.match(r"[A-Za-z]:[\\/]", recorded)):
         return None
+    host = output_host_dir()
+    if not host or not os.path.isdir(OUTPUT_DIR):
+        return None
     rec, rec_cmp = _guard_path_norm(recorded)
-    bases = [(OUTPUT_DIR, output_host_dir()), (SRC_DIR, os.environ.get("SBOM_UI_HOST_DIR", ""))]
-    bases += [(r.get("path") or "", r.get("hostPath") or "") for r in EXTRA_SCAN_ROOTS]
-    for local, host in bases:
-        if not local or not host or not os.path.isdir(local):
-            continue
-        h, h_cmp = _guard_path_norm(host)
-        if rec_cmp == h_cmp:
-            return local
-        if rec_cmp.startswith(h_cmp.rstrip("/") + "/"):
-            rest = rec[len(h.rstrip("/")) + 1:]
-            if any(part in ("", ".", "..") for part in rest.split("/")):
-                return None
-            return os.path.join(local, *rest.split("/"))
-    return None
+    h, h_cmp = _guard_path_norm(host)
+    if not rec_cmp.startswith(h_cmp.rstrip("/") + "/"):
+        return None
+    parts = rec[len(h.rstrip("/")) + 1:].split("/")
+    if any(part in ("", ".", "..") for part in parts):
+        return None
+    if len(parts) >= 3 and parts[0] == ".uploads" and re.fullmatch(r"[0-9a-f]{32}", parts[1]) \
+            and parts[2] == "extracted":
+        n = 3
+    elif len(parts) >= 2 and parts[0] == ".uploads" and re.fullmatch(r"git-[0-9a-f]{16}", parts[1]):
+        n = 2
+    elif len(parts) >= 2 and parts[0] == SOURCE_COPY_PARENT and re.fullmatch(r"srccopy-[0-9a-f]{16}", parts[1]):
+        n = 2
+    elif re.fullmatch(r"\.srccopy-[0-9a-f]{16}", parts[0]):
+        n = 1
+    else:
+        return None
+    return os.path.join(OUTPUT_DIR, *parts[:n])
 
 
 def _guard_owner_running(owner):
@@ -7348,13 +7359,13 @@ def _guard_owner_running(owner):
 
 
 def sweep_orphan_guard_records():
-    """Remove the leftover-cleanup records whose folder no longer exists (a
-    temporary tree removed after a cancelled scan, a folder the user deleted)
-    and whose scan container no longer runs. A record is kept when its folder
-    is not one this server can see (guard_record_local_path), while a scan of
-    it holds its lock, or when its container may still run. The same rules
-    as sweep_orphan_guard_records in scripts/bomlens.sh. Returns the paths of
-    the records removed."""
+    """Remove the leftover-cleanup records of this server's temporary trees
+    (guard_record_temp_tree) that are gone, left by a scan stopped before it
+    could clean up: a record written for a copy is never used again, since
+    the next scan of the same folder scans a new copy. A record is kept when
+    a scan holds the lock of either of its keys (guard_record_keys), when its
+    container may still run, and always when it names any other folder.
+    Returns the paths of the records removed."""
     state = guard_state_dir()
     removed = []
     if not state:
@@ -7367,15 +7378,16 @@ def sweep_orphan_guard_records():
         try:
             if not _SOURCE_LOCK_KEY_RE.fullmatch(e.name) or not e.is_dir(follow_symlinks=False):
                 continue
-            if os.path.lexists(os.path.join(state, e.name + ".lock")):
-                continue
             pf, of = os.path.join(e.path, "path"), os.path.join(e.path, "owner")
             if os.path.islink(pf) or os.path.islink(of) or not os.path.isfile(pf):
                 continue
             with open(pf, encoding="utf-8", errors="replace") as fh:
                 recorded = fh.read(4096).strip()
-            local = guard_record_local_path(recorded)
+            local = guard_record_temp_tree(recorded)
             if local is None or os.path.lexists(local):
+                continue
+            if any(os.path.lexists(os.path.join(state, key + ".lock"))
+                   for key in [e.name] + guard_record_keys(recorded)):
                 continue
             owner = ""
             if os.path.isfile(of):
@@ -16050,8 +16062,9 @@ class Handler(BaseHTTPRequestHandler):
             # while this rmtree above might still be the one doing it.
             with _scan_lock:
                 _active_upload_tokens.discard(token)
-            # A record whose folder is gone, such as one a scanner from before
-            # GUARD_NO_RECORD wrote for the tree just removed.
+            # A record for a temporary tree that is gone, such as one a
+            # scanner from before GUARD_NO_RECORD wrote for the tree just
+            # removed.
             if env.get("MODE") == "SOURCE":
                 try:
                     sweep_orphan_guard_records()

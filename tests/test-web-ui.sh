@@ -10441,12 +10441,13 @@ fi
 kill "$GP_PID" 2>/dev/null
 pkill -f gp-prep-hang-sleep 2>/dev/null
 
-# Records whose folder is gone: removed when the folder is one this server
-# can see and its container does not run (sweep_orphan_guard_records), kept
-# otherwise. The host paths map through the results folder, the launch
-# folder and an added folder, in a Windows drive form too.
+# Records whose folder is gone: removed only when the record names one of
+# this server's temporary trees under the results folder and its container
+# does not run (sweep_orphan_guard_records). A record for any other folder
+# stays with its snapshot, whatever its state: a disk not plugged in, an empty
+# mount point, a renamed folder.
 echo "== leftover-cleanup records whose folder is gone =="
-OG="$WORK/og"; mkdir -p "$OG/state" "$OG/out/.srccopy/srccopy-live" "$OG/src" "$OG/added/p" "$OG/bin"
+OG="$WORK/og"; mkdir -p "$OG/state" "$OG/out/.srccopy/srccopy-00000000000000aa" "$OG/src" "$OG/added" "$OG/bin"
 cat > "$OG/bin/docker" <<'OGDOCKER'
 #!/bin/sh
 echo "$*" >> "$OG_DIR/docker.log"
@@ -10463,13 +10464,17 @@ sys.path.insert(0, os.path.join(root, "docker", "web"))
 import server
 server.SRC_DIR = os.path.join(og, "src")
 out = os.path.join(og, "out")
-lp = server.guard_record_local_path
-assert lp("C:\\Users\\Dev\\sbom-output\\.srccopy\\srccopy-0a") == os.path.join(out, ".srccopy", "srccopy-0a")
-assert lp("c:/users/dev/SBOM-OUTPUT/.uploads/t/extracted") == os.path.join(out, ".uploads", "t", "extracted")
-assert lp("C:/Users/Dev/proj/sub") == os.path.join(og, "src", "sub")
-assert lp("/home/dev/added/p") == os.path.join(og, "added", "p")
-assert lp("/home/dev/elsewhere") is None and lp("D:/other") is None and lp("relative/x") is None
-assert lp("C:/Users/Dev/sbom-output/../x") is None
+H = "C:\\Users\\Dev\\sbom-output"
+T = "a" * 32
+tt = server.guard_record_temp_tree
+assert tt(H + "\\.srccopy\\srccopy-0123456789abcdef") == os.path.join(out, ".srccopy", "srccopy-0123456789abcdef")
+assert tt("c:/users/dev/SBOM-OUTPUT/.uploads/%s/extracted/proj" % T) == os.path.join(out, ".uploads", T, "extracted")
+assert tt(H + "/.uploads/git-0123456789abcdef/repo") == os.path.join(out, ".uploads", "git-0123456789abcdef")
+assert tt(H + "/.srccopy-0123456789abcdef/sub") == os.path.join(out, ".srccopy-0123456789abcdef")
+for p in (H, H + "/myproj", H + "/.srccopy", H + "/.srccopy/srccopy-live", H + "/.uploads/%s" % T,
+          H + "/.uploads/%s/other" % T, H + "/.uploads/git-xyz", H + "/.srccopy/../.srccopy/srccopy-0123456789abcdef",
+          "C:/Users/Dev/proj/sub", "/home/dev/added/p", "/Volumes/USB/proj", "D:/x", "relative/.srccopy-0123456789abcdef"):
+    assert tt(p) is None, p
 state = os.path.join(og, "state")
 def rec(key, path, owner):
     d = os.path.join(state, key); os.makedirs(os.path.join(d, "snap"), exist_ok=True)
@@ -10477,28 +10482,48 @@ def rec(key, path, owner):
     open(os.path.join(d, "path"), "w").write(path + "\n")
     if owner is not None:
         open(os.path.join(d, "owner"), "w").write(owner + "\n")
-k = lambda c: c * 64
-rec(k("1"), "C:\\Users\\Dev\\sbom-output\\.srccopy\\srccopy-gone", "bomlens-sib-dead")   # removed
-rec(k("2"), "C:/Users/Dev/sbom-output/.uploads/tok/extracted", None)                        # removed (no owner)
-rec(k("3"), "/home/dev/added/gone", "bomlens-sib-dead")                                       # removed
-rec(k("4"), "C:/Users/Dev/sbom-output/.srccopy/srccopy-live", "bomlens-sib-dead")             # folder there
-rec(k("5"), "C:/Users/Dev/sbom-output/.srccopy/srccopy-run", "bomlens-sib-run-live")          # container runs
-rec(k("6"), "C:/Users/Dev/sbom-output/.srccopy/srccopy-x", "bomlens-sib-fail-x")              # engine fails
-rec(k("7"), "/home/dev/elsewhere/p", "bomlens-sib-dead")                                      # not seen here
-rec(k("8"), "C:/Users/Dev/sbom-output/.srccopy/srccopy-lock", "bomlens-sib-dead")             # lock held
-os.mkdir(os.path.join(state, k("8") + ".lock"))
-rec(k("9"), "C:/Users/Dev/sbom-output/.srccopy/srccopy-odd", "bad name;x")                    # unknown owner form
-os.symlink(os.path.join(state, k("1")), os.path.join(state, "a" * 64))                        # a link
+k = lambda c: (c * 64)[:64]
+gone = [H + "\\.srccopy\\srccopy-00000000000000b1",
+        "C:/Users/Dev/sbom-output/.uploads/%s/extracted/proj" % T,
+        H + "\\.uploads\\git-00000000000000b3\\repo",
+        H + "\\.srccopy-00000000000000b4"]
+rec(k("1"), gone[0], "bomlens-sib-dead")                                  # removed
+rec(k("2"), gone[1], None)                                                # removed (no owner)
+rec(k("3"), gone[2], "bomlens-sib-dead")                                  # removed
+rec(k("4"), gone[3], "bomlens-sib-dead")                                  # removed (earlier layout)
+kept = {
+    "5": (H + "\\.srccopy\\srccopy-00000000000000aa", "bomlens-sib-dead"),       # tree there
+    "6": (H + "\\.srccopy\\srccopy-00000000000000c6", "bomlens-sib-run-live"),   # container runs
+    "7": (H + "\\.srccopy\\srccopy-00000000000000c7", "bomlens-sib-fail-x"),     # engine fails
+    "8": (H + "\\.srccopy\\srccopy-00000000000000c8", "bomlens-sib-dead"),       # lock, new key
+    "9": (H + "\\.srccopy\\srccopy-00000000000000c9", "bomlens-sib-dead"),       # lock, old key
+    "a": (H + "\\.srccopy\\srccopy-00000000000000ca", "bad name;x"),             # unknown owner form
+    "b": ("/Volumes/USB/proj", "bomlens-sib-dead"),                              # disk ejected
+    "c": ("/media/dev/disk/proj", "bomlens-sib-dead"),
+    "d": ("/mnt/e/proj", "bomlens-sib-dead"),
+    "e": ("/home/dev/added/p", "bomlens-sib-dead"),                              # empty mount point
+    "f": ("C:/Users/Dev/proj/renamed", "bomlens-sib-dead"),                      # renamed in the launch folder
+    "5a": (H + "\\myproj", "bomlens-sib-dead"),                                  # a user folder in the results folder
+    "5b": (H + "\\.uploads\\%s\\other" % T, "bomlens-sib-dead"),
+}
+for c, (path, owner) in kept.items():
+    rec(k(c), path, owner)
+os.mkdir(os.path.join(state, server.source_lock_key(kept["8"][0]) + ".lock"))
+keys9 = server.guard_record_keys(kept["9"][0])
+assert len(keys9) == 2
+os.mkdir(os.path.join(state, keys9[1] + ".lock"))
+os.symlink(os.path.join(state, k("1")), os.path.join(state, k("0")))             # a link
 removed = server.sweep_orphan_guard_records()
 left = sorted(n for n in os.listdir(state) if not n.endswith(".lock"))
-assert sorted(removed) == sorted(["C:\\Users\\Dev\\sbom-output\\.srccopy\\srccopy-gone",
-                                  "C:/Users/Dev/sbom-output/.uploads/tok/extracted", "/home/dev/added/gone"]), removed
-assert left == sorted([k("4"), k("5"), k("6"), k("7"), k("8"), k("9"), "a" * 64]), left
+assert sorted(removed) == sorted(gone), removed
+assert left == sorted([k(c) for c in kept] + [k("0")]), left
+for c in kept:
+    assert os.path.isfile(os.path.join(state, k(c), "snap", "files.before")), c
 os.environ["BOMLENS_STATE_DIR"] = os.path.join(og, "no-such")
 assert server.sweep_orphan_guard_records() == []
 PY
 then
-    pass "a record whose folder this server sees is gone and whose container does not run is removed; one whose folder is there, elsewhere or locked, whose container runs or cannot be asked about, or a link, stays"
+    pass "a record for one of the server's temporary trees that is gone and whose container does not run is removed; one for a user folder that is gone (a disk not plugged in, an empty mount point, a renamed folder) keeps its snapshot, as do a tree that is there, a lock of either key, a container that runs or cannot be asked about, and a link"
 else
     fail "the sweep of records whose folder is gone"
 fi
