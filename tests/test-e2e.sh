@@ -172,7 +172,7 @@ pp_out="$( set +e +u
     # The helpers pp_env calls are not under test here.
     stage2_network_env_args() { :; }; trivy_cache_args() { :; }
     go_vulndb_mount() { :; }; extra_ca_run() { :; }
-    eval "$(sed -n '/^pp_env() {/,/^}/p' "$SCAN")"
+    eval "$(sed -n -e '/^pp_env() {/,/^}/p' -e '/^_pp_env_words() {/,/^}/p' "$SCAN")"
     SECURITY_ENRICH=false pp_env )"
 if printf '%s' "$pp_out" | grep -q -- "-e SECURITY_ENRICH=false"; then
     pass "pp_env forwards SECURITY_ENRICH to the container"
