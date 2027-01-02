@@ -89,7 +89,7 @@ SCANOSS_API_URL=https://match.example.com ./scripts/bomlens.sh --project MyApp -
 - `NO_PROXY` has to name the server when the computer uses a proxy that does not reach it.
 - `SCANOSS_VERSION_INDEX` names a line index file on that computer, which corrects the version of a match. The engine alone names an early release that holds a file, so the version is usually too low. Unpack `bomlens-snippet-versions.sqlite3.xz` from the index bundle of the same version as the database (`xz -dk`, 8.6 GB) and give its path. It works with `bomlens.sh`, and not with `bomlens-ui.bat` or the desktop app.
 
-To check a computer, open `https://match.example.com/health` from it, then scan: the SBOM has `bomlens:scanoss:status` with the value `matched` or `no-match`. When the server cannot be reached, the scan gives up after about two minutes, the value is `unavailable` and the scan log says why. It never turns to another service.
+To check a computer, open `https://match.example.com/health` from it, then scan: `{Project}_{Version}_vendored.cdx.json` in the result folder has `bomlens:scanoss:status` with the value `matched` or `no-match`. When the server cannot be reached, the scan gives up after about two minutes, the value is `unavailable` and the scan log says why. It never turns to another service.
 
 ## How do I update it?
 

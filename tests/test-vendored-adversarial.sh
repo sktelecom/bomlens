@@ -300,6 +300,18 @@ fail_case "a retry warning naming api.osskb.org:443 reads as the suspension" "Wa
 $BARE_410" "$SUSPENDED_TEXT"
 fail_case_not "only the first status of the final error counts" "ERROR: The SCANOSS API returned the following error: HTTP 403, previous HTTP 410" "OSSKB service is suspended" "refused the request (HTTP 403). Check SCANOSS_API_KEY"
 
+echo "== the files of the identification belong to the user of the scan =="
+out="$( set +e
+    eval "$(sed -n '/^handback_vendored_files() {/,/^}/p' "$ROOT_DIR/docker/entrypoint.sh")"
+    chown() { echo "$1 ${2##*/}"; }
+    owner_handback_wanted() { [ "$WANTED" = yes ]; }
+    mkdir -p "$WORK/own"; : > "$WORK/own/p_1_vendored.cdx.json"; : > "$WORK/own/p_1_vendored_raw.json"; : > "$WORK/own/p_1_bom.json"
+    ln -s /etc/hostname "$WORK/own/p_1_vendored_link"
+    export OUT_PREFIX="$WORK/own/p_1" HOST_UID=1000 HOST_GID=1001
+    WANTED=no handback_vendored_files; WANTED=yes handback_vendored_files )"
+[ "$out" = "1000:1001 p_1_vendored.cdx.json
+1000:1001 p_1_vendored_raw.json" ] && pass "every file of the identification is handed over, never through a link" || fail "hand-over: $out"
+
 echo "== a settings file in the scan target or the working folder does not choose the endpoint =="
 # Mock of how scanoss-py 1.54.3 picks the address and the key (ScanossApi.__init__): without
 # --skip-settings-file it reads scanoss.json from the scanned folder, then the current folder, and its base_uri

@@ -89,7 +89,7 @@ SCANOSS_API_URL=https://match.example.com ./scripts/bomlens.sh --project MyApp -
 - `NO_PROXY`: 컴퓨터가 쓰는 프록시로는 서버에 닿지 않으면 서버 이름을 넣습니다.
 - `SCANOSS_VERSION_INDEX`: 그 컴퓨터에 둔 줄 색인 파일을 지정하면 일치한 버전을 바로잡습니다. 엔진은 그 파일이 들어 있는 릴리스 가운데 이른 것을 알려 주므로 버전이 대체로 낮게 나옵니다. DB와 같은 버전의 색인 묶음에서 `bomlens-snippet-versions.sqlite3.xz`를 풀어(`xz -dk`, 8.6GB) 그 경로를 지정하세요. `bomlens.sh`에서만 동작하며 `bomlens-ui.bat`과 데스크톱 앱에서는 쓸 수 없습니다.
 
-설정을 확인하려면 그 컴퓨터에서 `https://match.example.com/health`를 연 다음 스캔합니다. 정상이면 SBOM의 `bomlens:scanoss:status` 값이 `matched`나 `no-match`입니다. 서버에 닿지 않으면 스캔은 약 2분 뒤에 조회를 포기하고, 이 값을 `unavailable`로 기록하며, 스캔 로그에 이유를 적습니다. 다른 서비스로 바꿔 보내지 않습니다.
+설정을 확인하려면 그 컴퓨터에서 `https://match.example.com/health`를 연 다음 스캔합니다. 정상이면 결과 폴더에 있는 `{Project}_{Version}_vendored.cdx.json`의 `bomlens:scanoss:status` 값이 `matched`나 `no-match`입니다. 서버에 닿지 않으면 스캔은 약 2분 뒤에 조회를 포기하고, 이 값을 `unavailable`로 기록하며, 스캔 로그에 이유를 적습니다. 다른 서비스로 바꿔 보내지 않습니다.
 
 ## 어떻게 갱신하나요?
 
