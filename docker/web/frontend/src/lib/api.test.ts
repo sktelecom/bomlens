@@ -607,6 +607,13 @@ describe("startScan", () => {
     expect(qs.get("reachability")).toBe("false");
   });
 
+  it("sends as_source only when the scan keeps a root-filesystem-shaped folder as source", () => {
+    startScan(PARAMS, handlers());
+    expect(new URLSearchParams(FakeEventSource.last!.url.split("?")[1]).get("as_source")).toBe("");
+    startScan({ ...PARAMS, asSource: true }, handlers());
+    expect(new URLSearchParams(FakeEventSource.last!.url.split("?")[1]).get("as_source")).toBe("true");
+  });
+
   it("sends the Go reachability toggle as the reachability flag", () => {
     startScan({ ...PARAMS, reachability: true }, handlers());
     const qs = new URLSearchParams(FakeEventSource.last!.url.split("?")[1]);

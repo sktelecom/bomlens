@@ -157,8 +157,13 @@ result_folder_is() {
     if _result_marker_ok "$dir/.scanmeta.json" \
        && jq -e --arg prefix "$prefix" '
             def safe: gsub("[^a-zA-Z0-9.-]"; "_") | gsub("_+"; "_") | ltrimstr("_") | rtrimstr("_");
+            def cut($p; $v):
+              if ($p | length) + 1 + ($v | length) > 170
+              then ($v[0:64] | rtrimstr("_")) as $w | [($p[0:(169 - ($w | length))] | rtrimstr("_")), $w]
+              else [$p, $v] end;
             type == "object" and (.project | type) == "string" and (.version | type) == "string"
-            and ((.project | safe) + "_" + (.version | safe)) == $prefix
+            and ((cut(.project | safe; .version | safe) | join("_")) == $prefix
+                 or ((.project | safe) + "_" + (.version | safe)) == $prefix)
           ' "$dir/.scanmeta.json" >/dev/null 2>&1; then
         return 0
     fi

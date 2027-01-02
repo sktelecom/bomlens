@@ -512,6 +512,8 @@
     "securityHint": "Generate a Trivy vulnerability report",
     "deepSource": "Resolve transitive dependencies",
     "deepSourceHint": "Builds the folder in a container to resolve the full dependency tree with exact transitive versions, the same as scanning the current folder. Off falls back to a quick scan of declared packages only.",
+    "asSource": "Scan as source even if the folder looks like a root filesystem",
+    "asSourceHint": "A folder with etc/ and two of bin, sbin, usr, lib and var is scanned as a root filesystem, because a source scan of one finds nothing. The scan reads its package database, or identifies its binaries by signature with the firmware image when it has none. Turn this on for a source repository shaped like that, to resolve its dependencies from the source.",
     "deepLicense": "Per-file license scan",
     "deepLicenseHint": "Scans your own source files with ScanCode for per-file license text and headers, in addition to the licenses each package declares (slow).",
     "scanMethodHint": "Advanced analysis for source scanned without a package manager. If your project builds with one (Maven, npm, pip, Go modules…), the SBOM is already complete and these can stay off.",

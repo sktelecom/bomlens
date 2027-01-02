@@ -894,6 +894,9 @@ export interface ScanConfig {
   /** True when the scan was told not to read sbom-declared.cdx.json (the CLI's
    *  --no-components). Absent on scans that predate the option. */
   noComponents?: boolean;
+  /** True when the scan kept a root-filesystem-shaped folder as a source scan
+   *  (as_source). Absent on scans that predate the option. */
+  asSource?: boolean;
   /** Conformance check strictness this scan actually ran with ("default" or
    *  "skt-submission"). Absent on scans that predate the profile. */
   conformanceProfile?: string;
@@ -1143,6 +1146,10 @@ export interface ScanParams {
    *  Absent on scans that did not record it. */
   resolveModels?: boolean;
   byteStable: boolean;
+  /** Keep a picked folder that looks like a root filesystem as a source scan
+   *  (server as_source, the --as-source of the command line). Omitted or false:
+   *  such a folder is scanned as a root filesystem. */
+  asSource?: boolean;
   /** Also match the components of a submitted SBOM against the CPE index
    *  (server ANALYZE_CPE_INDEX). Analyze scans only; omitted means off. */
   analyzeCpeIndex?: boolean;
@@ -2775,6 +2782,7 @@ export function startScan(params: ScanParams, handlers: ScanHandlers): EventSour
     match_partial: String(params.matchPartial ?? false),
     resolve_models: String(params.resolveModels ?? false),
     byte_stable: String(params.byteStable),
+    as_source: params.asSource ? "true" : "",
     analyze_cpe_index: String(params.analyzeCpeIndex ?? false),
     detection: params.detection ?? "auto",
     build_tool: params.buildTool ?? "auto",

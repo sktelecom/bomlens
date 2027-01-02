@@ -437,9 +437,24 @@ scan_in() {
   N=$((N+1))
   LOG="$WORK/docker.$N.log"; : > "$LOG"
   OUT="$WORK/out.$N"
-  ( cd "$dir" && DOCKER_STUB_LOG="$LOG" bash "$SCAN" "$@" ) > "$OUT" 2>&1
+  # --ui listens on UI_PORT (default 8080) and refuses a busy port. With none given
+  # and 8080 busy on this machine, the run takes a free port, so it does not fail here.
+  local ui_port="${UI_PORT:-}"
+  case " $* " in
+    *" --ui "*) [ -n "$ui_port" ] || { ui_port_busy 8080 && ui_port="$(free_ui_port)"; } ;;
+  esac
+  ( cd "$dir" && { [ -z "$ui_port" ] || export UI_PORT="$ui_port"; } && DOCKER_STUB_LOG="$LOG" bash "$SCAN" "$@" ) > "$OUT" 2>&1
   RC=$?
   return 0
+}
+ui_port_busy() { (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null; }
+free_ui_port() {
+  local p
+  for _ in $(seq 1 50); do
+    p=$((20000 + RANDOM % 20000))
+    ui_port_busy "$p" || { echo "$p"; return 0; }
+  done
+  echo 39999
 }
 show() { [ "$VERBOSE" = "true" ] && sed 's/^/        /' "$OUT"; return 0; }
 in_out() { grep -qF -- "$1" "$OUT"; }

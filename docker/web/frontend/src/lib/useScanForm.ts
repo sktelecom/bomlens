@@ -77,6 +77,23 @@ export const TEXT_INPUT: Partial<
   "ai-model": { label: "source.aiModel", placeholder: "source.aiModelPlaceholder", hint: "source.aiModelHint" },
 };
 
+/** The "scan as source" choice a re-scan starts with: the one the earlier scan
+ *  recorded, off for a scan that did not record it. */
+export function asSourceFromConfig(config?: { asSource?: boolean } | null): boolean {
+  return config?.asSource === true;
+}
+
+/** Whether the request keeps a root-filesystem-shaped folder as a source scan:
+ *  only when the folder is offered the deep scan, that is on, and the choice is
+ *  made. Sent as true or left out, so a scan that does not use it is unchanged. */
+export function asSourceToSend(
+  showDeepSource: boolean,
+  deepSource: boolean,
+  asSource: boolean,
+): true | undefined {
+  return showDeepSource && deepSource && asSource ? true : undefined;
+}
+
 /** Rootfs-dir target to submit: with a mounted scan root selected, `target`
  *  is an optional subpath inside it and the result is the absolute container
  *  path (the server allow-lists the root); without one, `target` passes
@@ -210,6 +227,10 @@ export function useScanForm({
   // build (cdxgen), like the current folder does, instead of the shallow syft
   // directory scan. Default on — it is the point of scanning a project folder.
   const [deepSource, setDeepSource] = useState(true);
+  // A picked folder that looks like a root filesystem is scanned as one even with
+  // the switch above on. This keeps the source scan for a repository shaped like
+  // one (the command line's --as-source).
+  const [asSource, setAsSource] = useState(() => asSourceFromConfig(initialConfig));
   // Byte-stable (reproducible) output: identical SBOM when the same input is
   // re-scanned, so it can be diffed/checksummed.
   // Read a lock file that covers the tree instead of building (on by default; off
@@ -736,6 +757,7 @@ export function useScanForm({
       matchPartial: showVendored && identifyVendored && matchPartial,
       resolveModels: showResolveModels ? resolveModels : false,
       byteStable: showByteStable ? byteStable : false,
+      asSource: asSourceToSend(showDeepSource, deepSource, asSource),
       analyzeCpeIndex: showAnalyzeCpeIndex ? analyzeCpeIndex : false,
       detection: showDetection && !readLockFile ? "build" : "auto",
       buildTool: buildToolToSend(showBuildTool, buildTool),
@@ -786,6 +808,7 @@ export function useScanForm({
     target, setTarget,
     scanRoot: shownScanRoot, setScanRoot, scanRoots,
     deepSource, setDeepSource, showDeepSource,
+    asSource, setAsSource,
     gitToken, setGitToken,
     gitRef, setGitRef,
     exclude, setExclude, showExclude,
