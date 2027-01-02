@@ -3998,6 +3998,74 @@ else
     fail "the deep-scan copy source / nested-rootfs hint no longer come from find_scan_entry -- did it regress to the request-derived scan_dir?"
 fi
 
+echo "== long project names: the run folder and every file name fit 255 bytes =="
+LN="$WORK/longname"; mkdir -p "$LN"
+LN_ASCII="$(printf 'a%.0s' $(seq 1 300))"
+LN_KO="$(python3 -c "print('가' * 120)")"
+if python3 - "$ROOT_DIR" "$LN_ASCII" "$LN_KO" <<'PY'
+import os, sys
+sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
+import server
+longest = "_component-versions.template.csv"
+stamp = "_20261226-101010"
+for name, ver in ((sys.argv[2], "1.0"), (sys.argv[3] + "x", "1.0"), ("p" * 256, "v" * 256), (sys.argv[2], "1" * 250)):
+    idn = server.output_prefix(server._env_flag_value(name), server._env_flag_value(ver))
+    worst = idn + stamp
+    assert len((worst + longest + ".incomplete").encode("utf-8")) <= 255, (len(idn), idn)
+    assert len(worst.encode("utf-8")) <= 255 and not idn.endswith("_") and "__" not in idn, idn
+# under the limit: unchanged
+assert server.output_prefix("My App", "1.0") == "My_App_1.0"
+assert server.output_prefix("a" * 100, "2.0") == "a" * 100 + "_2.0"
+assert server.output_prefix("a" * 165, "1.0") == "a" * 165 + "_1.0"
+assert server.output_prefix("a" * 300, "1.0") == "a" * 166 + "_1.0"
+assert server.output_prefix(sys.argv[3], "1.0").endswith("_1.0") and len(server.output_prefix(sys.argv[3], "1.0")) <= 170
+PY
+then
+    pass "server.py cuts a long project/version id to fit 255 bytes per file name and keeps ordinary names"
+else
+    fail "server.py long project name id"
+fi
+# The container and the command line cut the same way (the same snippet, run here).
+ln_ids() { # <script> <name> <version>
+    ( export PROJECT_NAME="$2" PROJECT_VERSION="$3"
+      if [ "${1##*/}" = "bomlens.sh" ]; then
+          eval "$(grep -m1 '^container_safe()' "$1")"
+          eval "$(awk '/^SAFE_PROJECT=\$\(container_safe/ { i = 1 } i { print } /^OUTPUT_FILE=/ { exit }' "$1")"
+      else
+          eval "$(awk '/^SAFE_PROJECT=\$\(echo/ { i = 1 } i { print } /^OUT_PREFIX=/ { exit }' "$1")"
+      fi
+      printf '%s_%s' "$SAFE_PROJECT" "$SAFE_VERSION" )
+}
+ln_ok=1
+for _n in "$LN_ASCII" "${LN_KO}x" "Normal Project" "@acme/lib"; do
+    for _ver in 1.0 "$(printf '9%.0s' $(seq 1 120))"; do
+        _py="$(python3 -c "import sys,os; sys.path.insert(0,sys.argv[1]); import server; print(server.output_prefix(sys.argv[2], sys.argv[3]))" "$ROOT_DIR/docker/web" "$_n" "$_ver")"
+        for _s in "$ROOT_DIR/docker/entrypoint.sh" "$ROOT_DIR/scripts/bomlens.sh"; do
+            _sh="$(ln_ids "$_s" "$_n" "$_ver")"
+            [ "$_sh" = "$_py" ] || { ln_ok=0; echo "  ${_s##*/}: '$_sh' vs server '$_py'"; }
+        done
+        [ "${#_py}" -le 170 ] || ln_ok=0
+    done
+done
+[ "$(ln_ids "$ROOT_DIR/docker/entrypoint.sh" "Normal Project" 1.0)" = "Normal_Project_1.0" ] || ln_ok=0
+[ "$(ln_ids "$ROOT_DIR/docker/entrypoint.sh" "$LN_ASCII" 1.0)" = "$(printf 'a%.0s' $(seq 1 166))_1.0" ] || ln_ok=0
+if [ "$ln_ok" = 1 ]; then
+    pass "entrypoint.sh, bomlens.sh and server.py build the same id; 300 ASCII and 120 Korean names fit, ordinary names are unchanged"
+else
+    fail "project id differs between entrypoint.sh, bomlens.sh and server.py, or is too long"
+fi
+# A run folder named by a cut id is still recognised as a result folder.
+if ( . "$ROOT_DIR/docker/lib/result-folders.sh"
+     lp="$(python3 -c "import sys; sys.path.insert(0,sys.argv[1]); import server; print(server.output_prefix('a'*300, '1.0'))" "$ROOT_DIR/docker/web")"
+     mkdir -p "$LN/$lp"
+     printf '{"project":"%s","version":"1.0"}' "$LN_ASCII" > "$LN/$lp/.scanmeta.json"
+     echo '{}' > "$LN/$lp/${lp}_bom.json"
+     result_folder_is "$LN/$lp" ); then
+    pass "a run folder named by a cut id is still recognised as a result folder"
+else
+    fail "result-folders.sh does not recognise a run folder with a cut id"
+fi
+
 echo "== upload round-trip (the regression that shows as 'Failed to fetch') =="
 echo "hello" > "$WORK/payload.txt"
 ( cd "$WORK" && zip -q sample.zip payload.txt )
@@ -10063,6 +10131,8 @@ cat > "$WORK/bin/lk-run-scan" <<'LKSTUB'
 d="$LK_DIR/log/${PROJECT_VERSION}"
 { echo "HELD=${BOMLENS_SOURCE_LOCK_HELD:-}"
   echo "SOURCE_ROOT=${SOURCE_ROOT:-}"
+  echo "MODE=${MODE:-}"
+  echo "TARGET_DIR=${TARGET_DIR:-}"
   echo "CARGO_LOCK=$([ -e "${SOURCE_ROOT:-/nonexistent}/Cargo.lock" ] && echo yes || echo no)"
   echo "LOCK_PID=$(cat "$LK_DIR/state/${BOMLENS_SOURCE_LOCK_HELD:-none}.lock/pid" 2>/dev/null)"
 } > "$d.env"
@@ -10124,6 +10194,33 @@ then
     pass "the server, the command line and the scanner key one folder's lock the same way (Windows and POSIX forms), from the user's folder"
 else
     fail "source folder lock keys differ"
+fi
+
+# A root filesystem picked with the deep-scan toggle on (source=scan-target-src,
+# the form's default) is read as a root filesystem, as with the toggle off and as
+# the command line reads a folder of this shape. A source folder stays a source scan.
+echo "== deep-scan toggle on a root filesystem folder =="
+mkdir -p "$LK/added/rfs/etc" "$LK/added/rfs/usr/bin" "$LK/added/rfs/var/lib/dpkg" \
+    "$LK/added/notrfs/etc" "$LK/added/notrfs/lib"
+printf 'Package: bash\nStatus: install ok installed\nVersion: 5.2\n\n' > "$LK/added/rfs/var/lib/dpkg/status"
+printf '[package]\nname = "n"\nversion = "0.1.0"\n' > "$LK/added/notrfs/Cargo.toml"
+echo 0 > "$LK/secs"
+for _v in rfs-deep:scan-target-src:rfs rfs-plain:rootfs-dir:rfs src-deep:scan-target-src:notrfs; do
+    IFS=: read -r _ver _src _dir <<< "$_v"
+    curl -sN --max-time 30 "$LK_BASE/scan-stream?project=rfs&version=$_ver&source=$_src&target=$LK/added/$_dir" > "$LK/$_ver.sse" 2>/dev/null
+done
+if grep -qx "MODE=ROOTFS" "$LK/log/rfs-deep.env" && grep -qx "TARGET_DIR=$LK/added/rfs" "$LK/log/rfs-deep.env" \
+   && grep -qx "MODE=ROOTFS" "$LK/log/rfs-plain.env" \
+   && grep -q "this folder is a root filesystem" "$LK/rfs-deep.sse" \
+   && ! grep -q "this folder is a root filesystem" "$LK/rfs-plain.sse"; then
+    pass "a root filesystem folder scans as ROOTFS with the deep-scan toggle on, and says so"
+else
+    fail "deep-scan toggle on a root filesystem did not route to ROOTFS" "$(cat "$LK/log/rfs-deep.env" 2>/dev/null; head -c 600 "$LK/rfs-deep.sse")"
+fi
+if grep -qx "MODE=SOURCE" "$LK/log/src-deep.env"; then
+    pass "a source folder (etc/ and lib/ only) still scans as SOURCE with the toggle on"
+else
+    fail "a source folder no longer scans as SOURCE" "$(cat "$LK/log/src-deep.env" 2>/dev/null)"
 fi
 
 # A command-line scan holds the folder (and has a Cargo.lock of its build in

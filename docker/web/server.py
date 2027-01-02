@@ -366,9 +366,28 @@ def hf_dataset_ref(target):
     return True, "hf:" + ds_id
 
 
+# A file name holds at most 255 bytes. The longest name a scan writes after the
+# {project}_{version} prefix is about 60 bytes (a suffix such as
+# _component-versions.template.csv, a _YYYYMMDD-HHMMSS run stamp or .incomplete),
+# so the prefix is kept to 170. Mirrored in entrypoint.sh, bomlens.sh and
+# lib/result-folders.sh. safe_name output is ASCII, so a character is a byte.
+ID_MAX_BYTES = 170
+ID_VERSION_CAP_BYTES = 64
+
+
+def safe_id_parts(project, version):
+    """(project, version) as safe_name writes them, cut so that the two joined
+    by "_" fit ID_MAX_BYTES. Names that already fit are returned unchanged."""
+    p, v = safe_name(project), safe_name(version)
+    if len(p) + 1 + len(v) > ID_MAX_BYTES:
+        v = v[:ID_VERSION_CAP_BYTES].rstrip("_")
+        p = p[:ID_MAX_BYTES - 1 - len(v)].rstrip("_")
+    return p, v
+
+
 def output_prefix(project, version):
     """The {project}_{version} filename prefix every artifact of a scan shares."""
-    return "%s_%s" % (safe_name(project), safe_name(version))
+    return "%s_%s" % safe_id_parts(project, version)
 
 
 def safe_output_path(name):
@@ -8741,7 +8760,7 @@ def run_deep_license_first(source_root, out_dir, project, version, env, on_log, 
     process of the script's session is sent SIGTERM (deep-license.sh stops
     scancode on it) and SIGKILL once CANCEL_GRACE_SECONDS have passed.
     Returns the exit code, or None when cancelled."""
-    prefix = "%s_%s" % (safe_name(project), safe_name(version))
+    prefix = output_prefix(project, version)
     out = os.path.realpath(os.path.join(out_dir, prefix + "_scancode.json"))
     if not out.startswith(os.path.realpath(out_dir) + os.sep):
         on_log("[ERROR] The licence scan output path leaves the run folder; not running it.")
@@ -15064,7 +15083,19 @@ class Handler(BaseHTTPRequestHandler):
                         "the image SBOM the build published, pick this folder with the "
                         "Directory / rootfs input instead."))
 
-            elif source == "rootfs-dir":
+            elif source == "rootfs-dir" or (source == "scan-target-src"
+                                           and bool(safe_scan_dir(target))
+                                           and _is_rootfs_dir(safe_scan_dir(target))):
+                # A root filesystem picked with the deep-scan toggle on (the form's
+                # default) is read here too: it has no source to resolve, and
+                # the package database is what lists its components. A source scan
+                # of it finds nothing. bomlens.sh reads a folder of this shape
+                # the same way.
+                if source == "scan-target-src":
+                    sse("log", json.dumps(
+                        "▶ Note: this folder is a root filesystem, so it is read from its "
+                        "package database as a root filesystem scan. 'Resolve transitive "
+                        "dependencies' does not apply to it."))
                 # Scan an OS rootfs (or any subfolder) under /src — or under an
                 # extra --mount scan target — as a directory. The path is
                 # validated to stay inside an allowed mount so it can't reach
