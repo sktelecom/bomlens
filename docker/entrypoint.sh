@@ -186,6 +186,12 @@ fi
 
 SAFE_PROJECT=$(echo "${PROJECT_NAME}" | sed 's/[^a-zA-Z0-9.-]/_/g' | sed 's/__*/_/g' | sed 's/^_//; s/_$//')
 SAFE_VERSION=$(echo "${PROJECT_VERSION}" | sed 's/[^a-zA-Z0-9.-]/_/g' | sed 's/__*/_/g' | sed 's/^_//; s/_$//')
+# Keep "project_version" within 170 bytes so every file name of the run fits the
+# 255-byte limit (the sanitized names are ASCII). Mirrors server.py safe_id_parts.
+if [ $(( ${#SAFE_PROJECT} + 1 + ${#SAFE_VERSION} )) -gt 170 ]; then
+    SAFE_VERSION=$(printf '%s' "${SAFE_VERSION:0:64}" | sed 's/_*$//')
+    SAFE_PROJECT=$(printf '%s' "${SAFE_PROJECT:0:$((169 - ${#SAFE_VERSION}))}" | sed 's/_*$//')
+fi
 OUTPUT_FILE="${SAFE_PROJECT}_${SAFE_VERSION}_bom.json"
 OUT_PREFIX="${SAFE_PROJECT}_${SAFE_VERSION}"
 

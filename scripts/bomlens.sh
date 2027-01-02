@@ -1973,6 +1973,12 @@ container_safe() { printf '%s' "$1" | sed 's/[^a-zA-Z0-9.-]/_/g' | sed 's/__*/_/
 
 SAFE_PROJECT=$(container_safe "$PROJECT_NAME")
 SAFE_VERSION=$(container_safe "$PROJECT_VERSION")
+# Same cut as the container (entrypoint.sh): "project_version" stays within 170
+# bytes so every file name of the run fits the 255-byte limit.
+if [ $(( ${#SAFE_PROJECT} + 1 + ${#SAFE_VERSION} )) -gt 170 ]; then
+    SAFE_VERSION=$(printf '%s' "${SAFE_VERSION:0:64}" | sed 's/_*$//')
+    SAFE_PROJECT=$(printf '%s' "${SAFE_PROJECT:0:$((169 - ${#SAFE_VERSION}))}" | sed 's/_*$//')
+fi
 OUTPUT_FILE="${SAFE_PROJECT}_${SAFE_VERSION}_bom.json"
 SOURCE_DIR="$(pwd)"          # input anchor: the dir the user ran the tool in
 SCAN_INPUT_DIR="$SOURCE_DIR" # what cdxgen scans (overridden by git clone / zip extract)

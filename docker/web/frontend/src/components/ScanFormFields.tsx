@@ -279,6 +279,8 @@ export function SourceControls({ state }: { state: ScanFormState }) {
     deepSource,
     setDeepSource,
     showDeepSource,
+    asSource,
+    setAsSource,
     gitToken,
     setGitToken,
     gitRef,
@@ -401,6 +403,14 @@ export function SourceControls({ state }: { state: ScanFormState }) {
               labelKey="deepSource"
               checked={deepSource}
               onChange={setDeepSource}
+              disabled={busy}
+            />
+          )}
+          {showDeepSource && deepSource && (
+            <Toggle
+              labelKey="asSource"
+              checked={asSource}
+              onChange={setAsSource}
               disabled={busy}
             />
           )}
