@@ -7528,6 +7528,8 @@ def isolated_scan_sibling(mode, env):
         # Only with the build broker (SOURCE_BROKER_ENV).
         sib["source_root"] = env.get("SOURCE_ROOT")
         sib["broker"] = True
+        # Without the broker this scan runs in the web UI process, as before.
+        sib["broker_required"] = True
     return sib, None
 # The sibling modes whose scan talks to the Docker engine: SOURCE starts its
 # own cdxgen container (and the leftover-cleanup one) and IMAGE reads an image
@@ -8837,6 +8839,12 @@ def _ensure_sibling_image(image, own_image, on_log, on_progress=None, cancel=Non
     return True
 
 
+# run_sibling_scan's answer when a source scan asked for with
+# broker_required cannot use the build broker: nothing was started, and the
+# caller runs the scan in its own process as before.
+SIBLING_BROKER_UNAVAILABLE = -4
+
+
 def run_sibling_scan(image, mode, out_dir, on_log, **kwargs):
     """_run_sibling_scan, and then the end of the build broker it started
     for a source scan (SourceBrokerRun.finish), however it returned."""
@@ -8854,7 +8862,7 @@ def _run_sibling_scan(image, mode, out_dir, on_log, *, upload_file=None, model_i
                       extra_env=None, on_progress=None, on_deepcve_progress=None,
                       cancel=None, container_name=None, image_archive=None,
                       image_repo_digests=(), image_repo_tags=(), scan_id=None, broker=False,
-                      _broker_holder=None):
+                      broker_required=False, _broker_holder=None):
     """Run a firmware/aibom SBOM scan in a SIBLING container.
 
     The desktop app's base UI image is permissive-only (no GPL firmware tools,
@@ -9093,6 +9101,10 @@ def _run_sibling_scan(image, mode, out_dir, on_log, *, upload_file=None, model_i
     if broker and mode == "SOURCE" and source_root is not None:
         if own_image or image_has_build_broker(image):
             use_broker = True
+        elif broker_required:
+            on_log("[INFO] The build broker is not used for this scan (%s does not carry it); "
+                   "it runs in this container as before." % image)
+            return SIBLING_BROKER_UNAVAILABLE
         else:
             on_log("[INFO] %s does not carry the build broker, so this source scan container "
                    "is given the Docker socket as before." % image)
@@ -9196,6 +9208,10 @@ def _run_sibling_scan(image, mode, out_dir, on_log, *, upload_file=None, model_i
                    "scan": safe_scan_id}
         _brun, _bwhy = SourceBrokerRun.start(self_cid, source_root, out_dir, env,
                                              {k: v for k, v in _labels.items() if v}, on_log, cancel)
+        if _brun is None and broker_required:
+            on_log("[INFO] The build broker is not used for this scan (%s); it runs in this "
+                   "container as before." % _bwhy)
+            return SIBLING_BROKER_UNAVAILABLE
         if _brun is None:
             use_broker = False
             on_log("[INFO] The build broker is not used for this scan (%s), so the source scan "
@@ -10128,7 +10144,7 @@ class BuildBroker:
         if not probes:
             return None
         argv = ["run", "--rm", "--pull", "never", "--network", "none"]
-        for key in ("owner", "run", "scan"):
+        for key in ("owner", "run", "scan", "broker"):
             if self.ctx.labels.get(key):
                 argv += ["--label", "bomlens.%s=%s" % (key, self.ctx.labels[key])]
         r = self._quiet_docker(argv + ["--entrypoint", "df", probes[0], "-Pm", "/"], 60)
@@ -10243,7 +10259,7 @@ class BuildBroker:
         it, from this server's values and the three checked request fields."""
         c = self.ctx
         argv = c.docker + ["run", "-u", "0:0", "--name", name, "--cidfile", cidfile]
-        for key in ("owner", "run", "scan"):
+        for key in ("owner", "run", "scan", "broker"):
             if c.labels.get(key):
                 argv += ["--label", "bomlens.%s=%s" % (key, c.labels[key])]
         argv += c.mounts
@@ -10397,8 +10413,29 @@ def image_has_build_broker(image):
     return r.returncode == 0 and r.stdout.strip() == "1"
 
 
+# How often a run's folder is touched while its scan runs, so the sweep below
+# never takes it for one a stopped server left.
+BROKER_TOUCH_SECONDS = 600
+# The label the scan container and its build containers carry with the name
+# of their run folder.
+BROKER_RUN_LABEL = "bomlens.broker"
+
+
+def _broker_run_live(name):
+    """True when a container still carries the run folder's label, or when
+    the engine cannot say (the folder is then kept)."""
+    try:
+        r = subprocess.run(["docker", "ps", "-aq", "--filter", "label=%s=%s" % (BROKER_RUN_LABEL, name)],
+                           capture_output=True, text=True, timeout=20)
+    except (OSError, subprocess.SubprocessError):
+        return True
+    return r.returncode != 0 or bool(r.stdout.strip())
+
+
 def _sweep_broker_dirs(root):
-    """Remove run folders under `root` older than BROKER_MAX_AGE_SECONDS."""
+    """Remove run folders under `root` older than BROKER_MAX_AGE_SECONDS
+    (touched every BROKER_TOUCH_SECONDS while their scan runs) whose label no
+    container carries."""
     now = time.time()
     try:
         entries = list(os.scandir(root))
@@ -10407,7 +10444,8 @@ def _sweep_broker_dirs(root):
     for e in entries:
         try:
             if e.is_dir(follow_symlinks=False) and now - e.stat(follow_symlinks=False).st_mtime > BROKER_MAX_AGE_SECONDS:
-                shutil.rmtree(e.path, ignore_errors=True)
+                if not _broker_run_live(e.name):
+                    shutil.rmtree(e.path, ignore_errors=True)
             elif e.is_symlink():
                 os.unlink(e.path)
         except OSError:
@@ -10431,6 +10469,7 @@ class SourceBrokerRun:
         self.done = threading.Event()
         self.threads = []
         self.req_source = None
+        self.name = None
 
     @classmethod
     def start(cls, self_cid, source_root, out_dir, env, labels, on_log, cancel=None):
@@ -10447,10 +10486,9 @@ class SourceBrokerRun:
         t = threading.Thread(target=run.broker.serve, args=(run.stop,), daemon=True)
         t.start()
         run.threads.append(t)
-        if cancel is not None:
-            w = threading.Thread(target=run._watch_cancel, args=(cancel,), daemon=True)
-            w.start()
-            run.threads.append(w)
+        w = threading.Thread(target=run._watch, args=(cancel,), daemon=True)
+        w.start()
+        run.threads.append(w)
         return run, None
 
     def _setup(self, self_cid, source_root, out_dir, env, labels, on_log):
@@ -10464,6 +10502,8 @@ class SourceBrokerRun:
             return "the broker folder in the guard-state folder is not a folder"
         _sweep_broker_dirs(parent)
         name = "run-%s" % secrets.token_hex(8)
+        self.name = name
+        labels = dict(labels or {}, broker=name)
         self.root = os.path.join(parent, name)
         os.mkdir(self.root, 0o700)
         req, tools = os.path.join(self.root, "req"), os.path.join(self.root, "tools")
@@ -10486,20 +10526,33 @@ class SourceBrokerRun:
         self.broker = BuildBroker(ctx, on_log)
         return None
 
-    def _watch_cancel(self, cancel):
+    def _watch(self, cancel, touch_every=None):
+        """Until finish(): pass a cancel on to the broker, and touch the run
+        folder every BROKER_TOUCH_SECONDS (the serving thread can be busy with
+        one build for longer)."""
+        touch_every = BROKER_TOUCH_SECONDS if touch_every is None else touch_every
+        touched = time.monotonic()
+        cancelled = False
         while not self.done.is_set():
-            try:
-                cancelled = cancel()
-            except Exception:  # noqa: BLE001 - a broken callback is not a cancel
-                cancelled = False
-            if cancelled:
-                self.broker.cancel()
-                return
+            if time.monotonic() - touched >= touch_every:
+                touched = time.monotonic()
+                try:
+                    os.utime(self.root)
+                except OSError:
+                    pass
+            if cancel is not None and not cancelled:
+                try:
+                    cancelled = bool(cancel())
+                except Exception:  # noqa: BLE001 - a broken callback is not a cancel
+                    cancelled = False
+                if cancelled:
+                    self.broker.cancel()
             self.done.wait(0.2)
 
     def scan_args(self):
         """The scan container's broker folder and the variable that names it."""
-        return ["--mount", _mount_spec("bind", self.req_source, BROKER_SCAN_TARGET, False),
+        return ["--label", "%s=%s" % (BROKER_RUN_LABEL, self.name),
+                "--mount", _mount_spec("bind", self.req_source, BROKER_SCAN_TARGET, False),
                 "-e", "%s=%s" % (BUILD_BROKER_ENV, BROKER_SCAN_TARGET)]
 
     def finish(self):
@@ -14189,8 +14242,11 @@ class Handler(BaseHTTPRequestHandler):
         def g(k, d=""):
             return (qs.get(k) or [d])[0]
 
-        project = g("project").strip()
-        version = g("version").strip()
+        # Reduced once here to what reaches a scan container (_env_flag_value),
+        # so a scan in this process, in a sibling or through the build broker
+        # sees the same name and version, and names its files the same way.
+        project = _env_flag_value(g("project").strip()).strip()
+        version = _env_flag_value(g("version").strip()).strip()
         if not project or not version:
             self._send(400, json.dumps({"error": "project and version required"}))
             return
@@ -15580,6 +15636,7 @@ class Handler(BaseHTTPRequestHandler):
                     image_repo_tags=saved_image["repo_tags"] if saved_image else (),
                     scan_id=scan_id,
                     broker=bool(sibling.get("broker")),
+                    broker_required=bool(sibling.get("broker_required")),
                     extra_env=env,
                     on_progress=on_pull_progress,
                     on_deepcve_progress=on_deepcve_progress,
@@ -15588,11 +15645,15 @@ class Handler(BaseHTTPRequestHandler):
                     container_name="bomlens-sib-%s" % run_id,
                 )
                 ok = rc == 0
-                if rc == -1:
+                if rc == SIBLING_BROKER_UNAVAILABLE:
+                    # The build broker could not be set up: nothing was
+                    # started, and the scan runs below as before.
+                    sibling = None
+                elif rc == -1:
                     error_sent = True
                     error_detail = "Failed to launch the %s sibling container." % mode.lower()
                     sse("error", json.dumps({"detail": error_detail, "key": None}))
-            else:
+            if sibling is None:
                 try:
                     proc = subprocess.Popen(
                         [RUN_SCAN], env=env, cwd=cwd,

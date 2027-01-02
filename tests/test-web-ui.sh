@@ -2072,9 +2072,10 @@ ISO_DIR="$ISO" PATH="$ISO/bin:$PATH" SBOM_OUTPUT_DIR="$ISO/out" UI_PORT="$ISO_PO
     python3 "$SERVER" > "$WORK/server-iso.log" 2>&1 &
 ISO_PID=$!
 disown "$ISO_PID" 2>/dev/null || true
+# Up to 30 s for the server to answer: it starts slowly on a loaded host.
 iso_wait() {
     local _
-    for _ in $(seq 1 30); do
+    for _ in $(seq 1 100); do
         curl -fsS "$1/capabilities" >/dev/null 2>&1 && return 0
         sleep 0.3
     done
@@ -8902,6 +8903,36 @@ else
     fail "the scan's own Android check was not answered like the check before the scan" "$events"
 fi
 
+# The project name and version are reduced once, before the scan starts, to
+# what reaches a scan container, so a scan here, in a sibling or through the
+# build broker sees the same value and names its files the same way. An
+# ordinary name is unchanged.
+echo ok > "$STUB_MODE_FILE"
+_pq() { python3 -c 'import sys, urllib.parse; print(urllib.parse.urlencode({"project": sys.argv[1], "version": sys.argv[2], "source": "current-dir"}))' "$@"; }
+events=$(sse_events "$(_pq 'we#ird!na[me"x' '1.0#b')")
+# Over 256 characters: the rest is cut (here the b after 300 spaces, so the
+# name is "a"; a file name over the system's limit fails as before).
+events2=$(sse_events "$(_pq "a$(printf ' %.0s' $(seq 1 300))b" '1.0')")
+events3=$(sse_events "$(_pq "SK App (beta), Co.-1" '2.0+rc1')")
+if python3 - "$events" "$events2" "$events3" <<'PY'
+import sys, json
+evs, evs2, evs3 = (json.loads(a) for a in sys.argv[1:4])
+def logs(e):
+    return [x["data"] for x in e if x["event"] == "log" and isinstance(x["data"], str)]
+def done(e):
+    return [x["data"] for x in e if x["event"] == "done"][0]
+assert "[stub] scanning weirdnamex 1.0b (mode=ok)" in logs(evs), logs(evs)
+assert done(evs)["ok"] is True and done(evs)["id"].startswith("weirdnamex_1.0b"), done(evs)
+assert "[stub] scanning a 1.0 (mode=ok)" in logs(evs2) and done(evs2)["id"].startswith("a_1.0"), (logs(evs2), done(evs2)["id"])
+assert "[stub] scanning SK App (beta), Co.-1 2.0+rc1 (mode=ok)" in logs(evs3), logs(evs3)
+assert done(evs3)["ok"] is True and done(evs3)["id"].startswith("SK_App_beta_Co.-1_2.0_rc1"), done(evs3)
+PY
+then
+    pass "the project name and version are reduced once before the scan (the characters a scan container drops, 256 characters), an ordinary name is unchanged"
+else
+    fail "the project name and version were not reduced once before the scan" "$events"
+fi
+
 # Mirrors #109's Node fallback quality gate: an explanation block, then a
 # separate one-line block right before exit. Both must reach errorMessage in
 # order, not just the last ("see above") line.
@@ -15456,11 +15487,72 @@ server.engine_open_to_containers = lambda: True
 out("plain TCP" in (server.source_broker_problem(env) or ""), "source_broker_problem: an engine over plain TCP")
 server.engine_open_to_containers = lambda: False
 sib, why = server.isolated_scan_sibling("SOURCE", env)
-out(sib == {"image": "own:img", "own_image": True, "source_root": src, "broker": True}, "isolated_scan_sibling routes SOURCE to the broker", sib)
+out(sib == {"image": "own:img", "own_image": True, "source_root": src, "broker": True, "broker_required": True},
+    "isolated_scan_sibling routes SOURCE to the broker, which it needs", sib)
 os.environ[server.SOURCE_BROKER_ENV] = "1"
 on = server.source_broker_wanted()
 os.environ[server.SOURCE_BROKER_ENV] = "0"
 out(on and not server.source_broker_wanted(), "BOMLENS_SOURCE_BROKER=1 switches the broker on, 0 leaves it off")
+
+# A source scan sent to a sibling only for the broker (broker_required)
+# starts nothing when the broker cannot be used, and says it runs here.
+labels["has"] = False
+rc = run(own_image=False, broker_required=True)
+out(rc == server.SIBLING_BROKER_UNAVAILABLE and "args" not in seen
+    and any("it runs in this container as before" in l for l in logs),
+    "without the broker label a scan that needs the broker starts no container and runs in the web UI process", (rc, logs))
+labels["has"] = True
+rows[:] = [("bind", "", "/h/state", "/bomlens-state", False)]
+rc = run(broker_required=True)
+rows[:] = [("bind", "", "/h/state", "/bomlens-state", True)]
+out(rc == server.SIBLING_BROKER_UNAVAILABLE and "args" not in seen
+    and any("The build broker is not used for this scan (the guard-state folder is not a writable host folder); it runs in this container as before" in l for l in logs)
+    and not os.listdir(os.path.join(sb, "state", "broker")),
+    "a broker that cannot be set up for a scan that needs it starts no container, leaves no folder and runs in the web UI process", logs)
+hsrc = open(os.path.join(root, "docker", "web", "server.py")).read()
+out("if rc == SIBLING_BROKER_UNAVAILABLE:\n" in hsrc and "                    sibling = None\n" in hsrc
+    and "            if sibling is None:\n                try:\n                    proc = subprocess.Popen(\n                        [RUN_SCAN]" in hsrc,
+    "the scan handler runs the scan in its own process when run_sibling_scan says the broker was not there")
+
+# The scan container and the run's build containers carry the run folder's
+# name, and the folder is touched while the scan runs, so the sweep of old
+# folders never takes a live one.
+rc = run()
+a = seen.get("args", [])
+run_name = os.path.basename(os.path.dirname(seen["req"][0])) if seen.get("req") else None
+out(run_name and "bomlens.broker=%s" % run_name in flags(a, "--label"),
+    "the scan container carries its run folder's name as a label", (run_name, flags(a, "--label")))
+ctx = server.BrokerContext(os.path.join(sb, "src"), {}, src, run_out, tools_source="/h/tools",
+                           labels={"owner": "o", "broker": "run-x"})
+_bb = server.BuildBroker(ctx, lambda l: None)
+bargv = _bb.build_argv("n", "/c", "img", "1.6", None, [])
+_bb.close()
+out("bomlens.broker=run-x" in bargv, "the build container carries the run folder's label", bargv)
+tr = server.SourceBrokerRun()
+tr.root = os.path.join(sb, "touch"); os.mkdir(tr.root)
+os.utime(tr.root, (1, 1))
+tw = threading.Thread(target=tr._watch, args=(None, 0.1)); tw.start()
+time.sleep(0.6); tr.done.set(); tw.join(5)
+out(time.time() - os.stat(tr.root).st_mtime < 5, "a running broker touches its run folder", os.stat(tr.root).st_mtime)
+sweep = os.path.join(sb, "sweep"); os.mkdir(sweep)
+for n in ("run-dead", "run-live", "run-new"):
+    os.mkdir(os.path.join(sweep, n))
+for n in ("run-dead", "run-live"):
+    os.utime(os.path.join(sweep, n), (1, 1))
+_live = server._broker_run_live
+server._broker_run_live = lambda name: name == "run-live"
+server._sweep_broker_dirs(sweep)
+server._broker_run_live = _live
+out(sorted(os.listdir(sweep)) == ["run-live", "run-new"],
+    "the sweep removes an old run folder no container carries, and keeps a live or recent one", os.listdir(sweep))
+fbin = os.path.join(sb, "fbin"); os.mkdir(fbin)
+with open(os.path.join(fbin, "docker"), "w") as f:
+    f.write('#!/bin/sh\ncase "$*" in *fail*) exit 1 ;; *run-live*) echo abc ;; esac\nexit 0\n')
+os.chmod(os.path.join(fbin, "docker"), 0o755)
+_path = os.environ["PATH"]; os.environ["PATH"] = fbin + os.pathsep + _path
+live = [server._broker_run_live(n) for n in ("run-live", "run-dead", "run-fail")]
+os.environ["PATH"] = _path
+out(live == [True, False, True], "a run folder counts as live while a container carries its label, or when the engine cannot say", live)
 
 # The answer for a missing Android SDK image, from the image a scan named.
 a1 = server.android_missing_answer(image="bomlens-android-sdk34:latest")
