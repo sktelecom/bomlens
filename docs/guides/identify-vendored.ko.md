@@ -75,6 +75,8 @@ C/C++ 스캔 결과가 거의 비면 BomLens가 이 옵션을 권하는 한 줄 
 
 `--install-match-db`는 일치 DB를 이 컴퓨터의 Docker 볼륨으로 설치하고, `--remove-match-db`는 지웁니다. 두 명령은 단독으로 실행합니다. `--project`와 `--version`이 필요 없고, 스캔이나 UI 옵션과 섞으면 오류입니다.
 
+DB와 일치 엔진 이미지의 릴리스는 아직 공개되지 않아서, 지금은 내려받기가 오류로 끝납니다. 공개될 때까지는 엔진 이미지를 미리 불러온 뒤 `--match-db-from`으로 폴더에서 설치합니다.
+
 ```bash
 ./scripts/bomlens.sh --install-match-db                # 최신 릴리스, 파일 단위판, 줄 색인 포함
 ./scripts/bomlens.sh --install-match-db --no-match-index  # 줄 색인 없이 DB만
@@ -83,7 +85,7 @@ C/C++ 스캔 결과가 거의 비면 BomLens가 이 옵션을 권하는 한 줄 
 
 설치는 최신 릴리스를 준비용 볼륨에 내려받고, `SHA256SUMS`의 서명을 확인한 뒤 모든 파일의 해시를 확인합니다. 그다음 네트워크 없이 새 볼륨에 풀고, 그 볼륨으로 일치 엔진을 한 번 띄워 묶음에 적힌 몇 개 파일을 조회합니다. 답이 맞아야 설치된 것으로 칩니다. 확인이 하나라도 실패한 묶음은 설치하지 않고, 그 전에 설치된 것은 그대로 둡니다. DB와 줄 색인은 따로 된 묶음이라 차례로 설치합니다. 색인이 실패하면 새 DB는 색인 없이 설치된 채로 남습니다.
 
-다운로드 없이 설치하려면 인터넷이 되는 컴퓨터에서 묶음 폴더를 받아 옮기세요. 폴더에는 `SHA256SUMS`, `SHA256SUMS.sigstore.json`, `manifest.json`, 데이터 파일이 있습니다. 이 폴더를 `--match-db-from`으로 지정합니다. 그런 폴더가 `file`, `full`, `index` 하위 폴더로 들어 있는 상위 폴더도 되고, 옵션을 반복할 수 있습니다. 전체판은 이 방법으로만 설치합니다. 아직 공개된 DB 릴리스가 없으므로, 릴리스가 나오기 전에는 이 방법으로만 설치할 수 있습니다.
+다운로드 없이 설치하려면 인터넷이 되는 컴퓨터에서 묶음 폴더를 받아 옮기세요. 폴더에는 `SHA256SUMS`, `SHA256SUMS.sigstore.json`, `manifest.json`, 데이터 파일이 있습니다. 이 폴더를 `--match-db-from`으로 지정합니다. 그런 폴더가 `file`, `full`, `index` 하위 폴더로 들어 있는 상위 폴더도 되고, 옵션을 반복할 수 있습니다. 전체판은 이 방법으로만 설치합니다.
 
 ```bash
 ./scripts/bomlens.sh --install-match-db --match-db-from /media/usb/match-db-2027.01

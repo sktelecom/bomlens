@@ -75,6 +75,8 @@ By default only full-file matches become components. Partial matches are asked f
 
 `--install-match-db` installs a match database on this computer as Docker volumes, and `--remove-match-db` removes it. Both run on their own: they need no `--project` or `--version`, and combining them with scan or UI options is an error.
 
+No release of the database and the match engine image is published yet, so the download stops with an error for now. Until one is, install from a folder with `--match-db-from`, with the engine image already loaded.
+
 ```bash
 ./scripts/bomlens.sh --install-match-db                # latest release, file edition, with the line index
 ./scripts/bomlens.sh --install-match-db --no-match-index  # the database without the line index
@@ -83,7 +85,7 @@ By default only full-file matches become components. Partial matches are asked f
 
 The install downloads the latest release into a staging volume, checks the signature of its `SHA256SUMS` and then the hash of every file, unpacks it into a new volume with no network, and starts the match engine once on that volume to ask about a few files the bundle names. The database counts as installed only after that answer is right. A bundle that fails any check is not installed, and what was installed before it stays as it was. The database and the line index are two bundles, installed one after the other: when the index fails, the new database stays installed without it.
 
-To install without a download, fetch the bundle folder on a computer that has internet and copy it over. The folder holds `SHA256SUMS`, `SHA256SUMS.sigstore.json`, `manifest.json` and the data files. Give it with `--match-db-from`; a folder with `file`, `full` or `index` subfolders of that kind works too, and the option can be repeated. The full edition is installed this way only. No database release is published yet, so until one is this is the only way to install.
+To install without a download, fetch the bundle folder on a computer that has internet and copy it over. The folder holds `SHA256SUMS`, `SHA256SUMS.sigstore.json`, `manifest.json` and the data files. Give it with `--match-db-from`; a folder with `file`, `full` or `index` subfolders of that kind works too, and the option can be repeated. The full edition is installed this way only.
 
 ```bash
 ./scripts/bomlens.sh --install-match-db --match-db-from /media/usb/match-db-2027.01

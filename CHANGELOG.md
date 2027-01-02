@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- When the match engine image cannot be downloaded, `--install-match-db` says it may not be published yet, and the guide says so before the commands. (guides/identify-vendored.md)
 - With `--identify-vendored`, files that Autoconf, Automake, Libtool, gettext and texinfo copy unchanged into every project (`compile`, `depcomp`, `missing`, `install-sh`, `ltmain.sh`, `INSTALL`, the gettext `po/` files and the like) and the unchanged GNU licence texts (`COPYING`, `COPYING.LIB`) no longer count as evidence of a copied library: a component named only by them is not listed, and they add nothing to a component's file count, version or licence or to the source match review. The list is `docker/lib/build-tool-files.json`. The files are left out once, when the scan runs: a decision carried over to a rescan whose files include such a file asks for a recheck once.
 
 ## [v1.19.8] - 2027-01-02
