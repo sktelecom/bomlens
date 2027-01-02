@@ -7935,6 +7935,129 @@ if ma_start "$MA_OUT" "$MA_STATE"; then
 else
     fail "the adoption server did not start" "$(tail -5 "$WORK/mr-server.log")"
 fi
+# Adoption is once per results folder: a state folder first used with another
+# results folder (SBOM_OUTPUT_DIR) still adopts the earlier results of the
+# default one the first time it is used, and only those from before the first
+# adoption; a later start with it adopts nothing.
+MB_STATE="$WORK/mb-state"; MB_OTHER="$WORK/mb-other"; MB_OUT="$WORK/mb-out"
+mkdir -p "$MB_STATE" "$MB_OTHER"
+cp -r "$WORK/ma-out-nostate" "$MB_OUT"
+touch -d '2 days ago' "$MB_OUT"/*/*_bom.json
+if ma_start "$MB_OTHER" "$MB_STATE"; then
+    mr_stop
+    mkdir -p "$MB_OUT/malate_1.0"
+    cp "$WORK/malate.bom.json" "$MB_OUT/malate_1.0/malate_1.0_bom.json"
+    printf '%s' '{"source":"sbom-merge","mode":"MERGE"}' > "$MB_OUT/malate_1.0/.scanmeta.json"
+    touch -d '+1 minute' "$MB_OUT/malate_1.0/malate_1.0_bom.json"
+    if ma_start "$MB_OUT" "$MB_STATE"; then
+        mr_check maold_1.0 true hidden,lodash "layer-marks: trusted" && mr_check macli_1.0 true hidden,lodash "layer-marks: trusted" \
+            && mr_check malate_1.0 false evil,hidden,lodash \
+            && pass "a results folder used for the first time after another one adopts its results from before the first adoption, and not one added later" \
+            || fail "the earlier results of a second results folder were not adopted once"
+        mr_stop
+        cp -r "$MB_OUT/malate_1.0" "$MB_OUT/malate2_1.0"
+        mv "$MB_OUT/malate2_1.0/malate_1.0_bom.json" "$MB_OUT/malate2_1.0/malate2_1.0_bom.json"
+        sed -i 's/"malate"/"malate2"/' "$MB_OUT/malate2_1.0/malate2_1.0_bom.json"
+        touch -d '3 days ago' "$MB_OUT/malate2_1.0/malate2_1.0_bom.json"
+        if ma_start "$MB_OUT" "$MB_STATE"; then
+            mr_check malate2_1.0 false evil,hidden,lodash \
+                && pass "a later start with the same results folder adopts nothing" \
+                || fail "a results folder was adopted twice"
+            mr_stop
+        else
+            fail "the adoption server did not start again" "$(tail -5 "$WORK/mr-server.log")"
+        fi
+    else
+        fail "the adoption server did not start with the second results folder" "$(tail -5 "$WORK/mr-server.log")"
+    fi
+else
+    fail "the adoption server did not start with the first results folder" "$(tail -5 "$WORK/mr-server.log")"
+fi
+# Upgrade from the server that kept one marker per state folder: the folder
+# it adopted already has records (which name no folder), so it only gets its
+# own marker, and a
+# result copied in after that adoption with its old time kept (cp -p, unzip)
+# stays received. A results folder first seen later, where no SBOM has a
+# record, is adopted up to the first adoption's time.
+MC_STATE="$WORK/mc-state"; MC_OUT="$WORK/mc-out"; MC_NEW="$WORK/mc-new"
+mkdir -p "$MC_STATE"
+cp -r "$WORK/ma-out-nostate" "$MC_OUT"
+touch -d '5 days ago' "$MC_OUT"/*/*_bom.json
+if ma_start "$MC_OUT" "$MC_STATE"; then
+    mr_stop
+    rm -f "$MC_STATE"/run-records/.adopted-*
+    # Records as the server before them wrote them: without their folder.
+    for _rec in "$MC_STATE"/run-records/*.json; do
+        python3 -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d.pop("folder"); json.dump(d, open(p, "w"))' "$_rec"
+    done
+    printf '{"adopted": 2, "at": %s}' "$(date -d '4 days ago' +%s)" > "$MC_STATE/run-records/.adopted"
+    mkdir -p "$MC_OUT/malate_1.0"
+    cp "$WORK/malate.bom.json" "$MC_OUT/malate_1.0/malate_1.0_bom.json"
+    printf '%s' '{"source":"sbom-merge","mode":"MERGE"}' > "$MC_OUT/malate_1.0/.scanmeta.json"
+    touch -d '6 days ago' "$MC_OUT/malate_1.0/malate_1.0_bom.json"
+    if ma_start "$MC_OUT" "$MC_STATE"; then
+        mr_check malate_1.0 false evil,hidden,lodash && mr_check maold_1.0 true hidden,lodash "layer-marks: trusted" \
+            && [ "$(find "$MC_STATE/run-records" -name '.adopted-*' | wc -l)" = 1 ] \
+            && pass "on upgrade, a results folder that already has records without a folder gets its marker only: a result copied in later with its old time kept stays received" \
+            || fail "an upgrade adopted a results folder that already had records again"
+        mr_stop
+    else
+        fail "the adoption server did not start after the upgrade" "$(tail -5 "$WORK/mr-server.log")"
+    fi
+    mkdir -p "$MC_NEW"
+    cp -r "$WORK/ma-out-nostate/maold_1.0" "$MC_NEW/"
+    # Other bytes than the copy adopted above, so no record matches it.
+    printf '\n' >> "$MC_NEW/maold_1.0/maold_1.0_bom.json"
+    touch -d '5 days ago' "$MC_NEW/maold_1.0/maold_1.0_bom.json"
+    if ma_start "$MC_NEW" "$MC_STATE"; then
+        mr_check maold_1.0 true hidden,lodash "layer-marks: trusted" \
+            && pass "a results folder first seen later, with no record in it, is adopted" \
+            || fail "a new results folder with no records was not adopted"
+        mr_stop
+    else
+        fail "the adoption server did not start with a new results folder" "$(tail -5 "$WORK/mr-server.log")"
+    fi
+else
+    fail "the adoption server did not start (upgrade)" "$(tail -5 "$WORK/mr-server.log")"
+fi
+# A run record names the results folder it was made for. A results folder
+# first seen later that holds a copy of an SBOM recorded for another folder
+# still has its own older results adopted; one that already has a record made
+# for it gets its marker only.
+ME_STATE="$WORK/me-state"; ME_A="$WORK/me-a"; ME_B="$WORK/me-b"
+mkdir -p "$ME_STATE" "$ME_B"
+cp -r "$WORK/ma-out-nostate" "$ME_A"
+touch -d '5 days ago' "$ME_A"/*/*_bom.json
+if ma_start "$ME_A" "$ME_STATE"; then
+    mr_stop
+    cp -rp "$ME_A/maold_1.0" "$ME_B/"
+    cp -r "$WORK/ma-out-nostate/macli_1.0" "$ME_B/"
+    printf '\n' >> "$ME_B/macli_1.0/macli_1.0_bom.json"
+    touch -d '5 days ago' "$ME_B/macli_1.0/macli_1.0_bom.json"
+    if ma_start "$ME_B" "$ME_STATE"; then
+        mr_check macli_1.0 true hidden,lodash "layer-marks: trusted" && mr_check maold_1.0 true hidden,lodash "layer-marks: trusted" \
+            && pass "a results folder first seen later that holds a copy of an SBOM recorded for another folder has its own older results adopted" \
+            || fail "a copy of an SBOM recorded for another folder stopped the adoption of a new results folder"
+        mr_stop
+    else
+        fail "the adoption server did not start with the second folder (record identity)" "$(tail -5 "$WORK/mr-server.log")"
+    fi
+    rm -f "$ME_STATE"/run-records/.adopted-*
+    mkdir -p "$ME_A/malate_1.0"
+    cp "$WORK/malate.bom.json" "$ME_A/malate_1.0/malate_1.0_bom.json"
+    printf '%s' '{"source":"sbom-merge","mode":"MERGE"}' > "$ME_A/malate_1.0/.scanmeta.json"
+    touch -d '6 days ago' "$ME_A/malate_1.0/malate_1.0_bom.json"
+    if ma_start "$ME_A" "$ME_STATE"; then
+        mr_check malate_1.0 false evil,hidden,lodash \
+            && pass "a results folder that already has records made for it is not adopted again" \
+            || fail "a results folder with its own records was adopted again"
+        mr_stop
+    else
+        fail "the adoption server did not start again (record identity)" "$(tail -5 "$WORK/mr-server.log")"
+    fi
+else
+    fail "the adoption server did not start (record identity)" "$(tail -5 "$WORK/mr-server.log")"
+fi
 if ma_start "$WORK/ma-out-nostate" "$WORK/no-such-state"; then
     mr_check maold_1.0 false evil,hidden,lodash && [ ! -e "$WORK/no-such-state" ] \
         && [ ! -e "$WORK/ma-out-nostate/.adopted" ] \
@@ -10300,6 +10423,7 @@ gp_scan() {  # gp_scan <version> <record: yes|no> <max seconds>
         local key
         key="$(printf '%s' "/host/gp/.uploads/$token/extracted" | sha256sum | awk '{print $1}')"
         mkdir -p "$GP/state/$key/snap"; echo old-sib > "$GP/state/$key/owner"
+        echo "/host/gp/.uploads/$token/extracted" > "$GP/state/$key/path"
     fi
     curl -sN --max-time "$3" "$GP_BASE/scan-stream?project=gp&version=$1&source=zip-upload&token=$token" > "$GP/$1.sse"
 }
@@ -10354,8 +10478,10 @@ for v in ("norec", "done", "left", "none", "bogus"):
     assert sc["ONLY"] == "", (v, sc)
     assert not any("BOMLENS-GUARD-PREPARED" in ln for ln in logs(v)), (v, logs(v))
     assert logs(v).count("[INFO] the scan runs") == 1, (v, logs(v))
-# No record: nothing runs before the scan, which is told there is nothing left.
-assert kv("norec.prep") is None and kv("norec.scan")["PREPARED"] == "done"
+# No record: nothing runs before the scan. An extracted upload is removed
+# after its scan, so the scan is told to write no record of its own
+# (GUARD_NO_RECORD), whatever the prepare-only run answered.
+assert kv("norec.prep") is None and kv("norec.scan")["PREPARED"] == "left"
 # A record: the prepare-only run comes first, under the same lock, with the
 # folder's host path and no answer of its own handed in.
 for v in ("done", "left", "none", "bogus"):
@@ -10363,14 +10489,13 @@ for v in ("done", "left", "none", "bogus"):
     tok = open(os.path.join(d, v + ".token")).read().strip()
     assert pr == {"HOST": "/host/gp/.uploads/%s/extracted" % tok, "HELD": kv(v + ".scan")["HELD"],
                   "LOCK_PID": pid, "PREPARED": ""}, (v, pr)
-assert kv("done.scan")["PREPARED"] == "done"
+assert kv("done.scan")["PREPARED"] == "left"
 lg = logs("done")
 i = lg.index("[INFO] cleaning up build artifacts a previous, interrupted scan of this folder left behind...")
 assert i < lg.index("[INFO] the scan runs"), lg
 assert kv("left.scan")["PREPARED"] == "left"
 assert any(ln.startswith("[WARN] found a leftover-cleanup record") for ln in logs("left")), logs("left")
-# No answer, or one it does not know: the scan looks itself.
-assert kv("none.scan")["PREPARED"] == "" and kv("bogus.scan")["PREPARED"] == ""
+assert kv("none.scan")["PREPARED"] == "left" and kv("bogus.scan")["PREPARED"] == "left"
 # A cancel while it runs: the scan never starts, the run is recorded as
 # cancelled, and no lock, upload folder or process is left.
 assert kv("hang.prep") is not None and kv("hang.scan") is None
@@ -10389,14 +10514,104 @@ assert kv("restore.scan") is None
 assert os.path.exists(os.path.join(d, "out", ".cancelled", "gp_restore.json"))
 assert not [n for n in os.listdir(os.path.join(d, "state")) if n.endswith(".lock")]
 assert subprocess.run(["pgrep", "-f", "gp-prep-hang-sleep"], stdout=subprocess.DEVNULL).returncode != 0
+# The records planted for the uploads name folders removed with them, and
+# their containers do not run: each scan's end removed them.
+assert not [n for n in os.listdir(os.path.join(d, "state")) if re.fullmatch(r"[0-9a-f]{64}", n)], os.listdir(os.path.join(d, "state"))
 PY
 then
-    pass "SOURCE scan: the server holds an upload's lock, deals with the folder's leftovers first (done, left, no answer, a cancel, a cancel during the restore that holds the lock until the cleanup ends) and hands the answer on"
+    pass "SOURCE scan: the server holds an upload's lock, deals with the folder's leftovers first (done, left, no answer, a cancel, a cancel during the restore that holds the lock until the cleanup ends), and a scan of the extracted upload writes no record"
 else
     fail "server-side leftover cleanup (see assertion above)" "$(tail -5 "$WORK/server-gp.log")"
 fi
 kill "$GP_PID" 2>/dev/null
 pkill -f gp-prep-hang-sleep 2>/dev/null
+
+# Records whose folder is gone: removed only when the record names one of
+# this server's temporary trees under the results folder and its container
+# does not run (sweep_orphan_guard_records). A record for any other folder
+# stays with its snapshot, whatever its state: a disk not plugged in, an empty
+# mount point, a renamed folder.
+echo "== leftover-cleanup records whose folder is gone =="
+OG="$WORK/og"; mkdir -p "$OG/state" "$OG/out/.srccopy/srccopy-00000000000000aa" "$OG/src" "$OG/added" "$OG/bin"
+cat > "$OG/bin/docker" <<'OGDOCKER'
+#!/bin/sh
+echo "$*" >> "$OG_DIR/docker.log"
+case "$*" in *fail-*) exit 1 ;; *run-live*) echo bomlens-sib-run-live ;; esac
+exit 0
+OGDOCKER
+chmod +x "$OG/bin/docker"
+if OG_DIR="$OG" PATH="$OG/bin:$PATH" BOMLENS_STATE_DIR="$OG/state" SBOM_OUTPUT_DIR="$OG/out" SRC_DIR="$OG/src" \
+    SBOM_UI_HOST_DIR='C:\Users\Dev\proj' SBOM_UI_OUTPUT_HOST_DIR='C:\Users\Dev\sbom-output' \
+    SBOM_UI_SCAN_ROOTS="$OG/added|/home/dev/added" python3 - "$ROOT_DIR" "$OG" <<'PY'
+import os, sys
+root, og = sys.argv[1], sys.argv[2]
+sys.path.insert(0, os.path.join(root, "docker", "web"))
+import server
+server.SRC_DIR = os.path.join(og, "src")
+out = os.path.join(og, "out")
+H = "C:\\Users\\Dev\\sbom-output"
+T = "a" * 32
+tt = server.guard_record_temp_tree
+assert tt(H + "\\.srccopy\\srccopy-0123456789abcdef") == os.path.join(out, ".srccopy", "srccopy-0123456789abcdef")
+assert tt("c:/users/dev/SBOM-OUTPUT/.uploads/%s/extracted/proj" % T) == os.path.join(out, ".uploads", T, "extracted")
+assert tt(H + "/.uploads/git-0123456789abcdef/repo") == os.path.join(out, ".uploads", "git-0123456789abcdef")
+assert tt(H + "/.srccopy-0123456789abcdef/sub") == os.path.join(out, ".srccopy-0123456789abcdef")
+for p in (H, H + "/myproj", H + "/.srccopy", H + "/.srccopy/srccopy-live", H + "/.uploads/%s" % T,
+          H + "/.uploads/%s/other" % T, H + "/.uploads/git-xyz", H + "/.srccopy/../.srccopy/srccopy-0123456789abcdef",
+          "C:/Users/Dev/proj/sub", "/home/dev/added/p", "/Volumes/USB/proj", "D:/x", "relative/.srccopy-0123456789abcdef"):
+    assert tt(p) is None, p
+state = os.path.join(og, "state")
+def rec(key, path, owner):
+    d = os.path.join(state, key); os.makedirs(os.path.join(d, "snap"), exist_ok=True)
+    open(os.path.join(d, "snap", "files.before"), "w").close()
+    open(os.path.join(d, "path"), "w").write(path + "\n")
+    if owner is not None:
+        open(os.path.join(d, "owner"), "w").write(owner + "\n")
+k = lambda c: (c * 64)[:64]
+gone = [H + "\\.srccopy\\srccopy-00000000000000b1",
+        "C:/Users/Dev/sbom-output/.uploads/%s/extracted/proj" % T,
+        H + "\\.uploads\\git-00000000000000b3\\repo",
+        H + "\\.srccopy-00000000000000b4"]
+rec(k("1"), gone[0], "bomlens-sib-dead")                                  # removed
+rec(k("2"), gone[1], None)                                                # removed (no owner)
+rec(k("3"), gone[2], "bomlens-sib-dead")                                  # removed
+rec(k("4"), gone[3], "bomlens-sib-dead")                                  # removed (earlier layout)
+kept = {
+    "5": (H + "\\.srccopy\\srccopy-00000000000000aa", "bomlens-sib-dead"),       # tree there
+    "6": (H + "\\.srccopy\\srccopy-00000000000000c6", "bomlens-sib-run-live"),   # container runs
+    "7": (H + "\\.srccopy\\srccopy-00000000000000c7", "bomlens-sib-fail-x"),     # engine fails
+    "8": (H + "\\.srccopy\\srccopy-00000000000000c8", "bomlens-sib-dead"),       # lock, new key
+    "9": (H + "\\.srccopy\\srccopy-00000000000000c9", "bomlens-sib-dead"),       # lock, old key
+    "a": (H + "\\.srccopy\\srccopy-00000000000000ca", "bad name;x"),             # unknown owner form
+    "b": ("/Volumes/USB/proj", "bomlens-sib-dead"),                              # disk ejected
+    "c": ("/media/dev/disk/proj", "bomlens-sib-dead"),
+    "d": ("/mnt/e/proj", "bomlens-sib-dead"),
+    "e": ("/home/dev/added/p", "bomlens-sib-dead"),                              # empty mount point
+    "f": ("C:/Users/Dev/proj/renamed", "bomlens-sib-dead"),                      # renamed in the launch folder
+    "5a": (H + "\\myproj", "bomlens-sib-dead"),                                  # a user folder in the results folder
+    "5b": (H + "\\.uploads\\%s\\other" % T, "bomlens-sib-dead"),
+}
+for c, (path, owner) in kept.items():
+    rec(k(c), path, owner)
+os.mkdir(os.path.join(state, server.source_lock_key(kept["8"][0]) + ".lock"))
+keys9 = server.guard_record_keys(kept["9"][0])
+assert len(keys9) == 2
+os.mkdir(os.path.join(state, keys9[1] + ".lock"))
+os.symlink(os.path.join(state, k("1")), os.path.join(state, k("0")))             # a link
+removed = server.sweep_orphan_guard_records()
+left = sorted(n for n in os.listdir(state) if not n.endswith(".lock"))
+assert sorted(removed) == sorted(gone), removed
+assert left == sorted([k(c) for c in kept] + [k("0")]), left
+for c in kept:
+    assert os.path.isfile(os.path.join(state, k(c), "snap", "files.before")), c
+os.environ["BOMLENS_STATE_DIR"] = os.path.join(og, "no-such")
+assert server.sweep_orphan_guard_records() == []
+PY
+then
+    pass "a record for one of the server's temporary trees that is gone and whose container does not run is removed; one for a user folder that is gone (a disk not plugged in, an empty mount point, a renamed folder) keeps its snapshot, as do a tree that is there, a lock of either key, a container that runs or cannot be asked about, and a link"
+else
+    fail "the sweep of records whose folder is gone"
+fi
 
 # prepare_guard_state itself: no guard-state folder or no host path runs
 # nothing and sets nothing.

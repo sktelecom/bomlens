@@ -3169,9 +3169,20 @@ def _run_record_path(digest, create=False):
     return os.path.join(d, digest + ".json") if d else None
 
 
+def results_folder_id():
+    """The identity of the results folder this server writes to: 16 hex of
+    its host path (the folder as the launcher named it, the same from one
+    start to the next) and its path here. Names its adoption marker
+    (adoption_marker) and is kept in each run record written for it."""
+    ident = "%s\n%s" % (_guard_path_norm(output_host_dir())[1] if output_host_dir() else "",
+                         os.path.realpath(OUTPUT_DIR))
+    return hashlib.sha256(ident.encode("utf-8", "surrogateescape")).hexdigest()[:16]
+
+
 def record_file_mode(path, mode):
     """Record that the SBOM file at `path`, as it is now, was written by a
-    scan in `mode`. Best effort: True when the record was kept."""
+    scan in `mode`, for this server's results folder (results_folder_id).
+    Best effort: True when the record was kept."""
     if not (isinstance(mode, str) and _RUN_RECORD_MODE_RE.fullmatch(mode)):
         return False
     digest = _sbom_digest(path)
@@ -3185,7 +3196,7 @@ def record_file_mode(path, mode):
     tmp = "%s.%s.tmp" % (rec, secrets.token_hex(4))
     try:
         with open(tmp, "w", encoding="utf-8") as fh:
-            json.dump({"mode": mode}, fh)
+            json.dump({"mode": mode, "folder": results_folder_id()}, fh)
         os.replace(tmp, rec)
         return True
     except OSError:
@@ -3196,31 +3207,73 @@ def record_file_mode(path, mode):
         return False
 
 
+def _read_run_record(path):
+    """The run record of the SBOM file at `path` as stored in the guard-state
+    folder, a dict with a valid "mode", or None."""
+    digest = _sbom_digest(path)
+    rec = _run_record_path(digest) if digest else None
+    if rec is None:
+        return None
+    try:
+        with open(rec, encoding="utf-8") as fh:
+            data = _as_dict(json.loads(fh.read(_RUN_RECORD_MAX_BYTES)))
+    except (OSError, ValueError, RecursionError):
+        return None
+    mode = data.get("mode")
+    return data if isinstance(mode, str) and _RUN_RECORD_MODE_RE.fullmatch(mode) else None
+
+
 def recorded_file_mode(path):
     """The mode recorded for the SBOM file at `path` (record_file_mode), or
     None when no scan on this computer recorded these bytes."""
     digest = _sbom_digest(path)
     if not digest:
         return None
-    rec = _run_record_path(digest)
-    if rec is not None:
-        try:
-            with open(rec, encoding="utf-8") as fh:
-                data = json.loads(fh.read(_RUN_RECORD_MAX_BYTES))
-        except (OSError, ValueError, RecursionError):
-            data = None
-        mode = _as_dict(data).get("mode")
-        if isinstance(mode, str) and _RUN_RECORD_MODE_RE.fullmatch(mode):
-            return mode
+    data = _read_run_record(path)
+    if data is not None:
+        return data["mode"]
     with _run_record_lock:
         return _run_records_mem.get(digest)
 
 
-# Written in the run-records folder once the results that were already in the
-# output folder when this version first started with a guard-state folder
-# have been adopted (adopt_existing_runs). Its presence stops any later start
-# from adopting again.
+def _recorded_for_this_folder(path):
+    """True when the SBOM file at `path` has a run record made for this
+    server's results folder, or one written before the records named their
+    folder (which cannot tell which folder it was made for)."""
+    data = _read_run_record(path)
+    if data is None:
+        return False
+    folder = data.get("folder")
+    if not (isinstance(folder, str) and re.fullmatch(r"[0-9a-f]{16}", folder)):
+        return True
+    return folder == results_folder_id()
+
+
+# Written in the run-records folder the first time the results already in a
+# results folder are adopted (adopt_existing_runs); its time is the cutoff for
+# every results folder adopted later. Each results folder adopted also gets
+# its own marker (adoption_marker), whose presence stops any later start with
+# that folder from adopting again.
 RUN_RECORD_ADOPTED = ".adopted"
+
+
+def adoption_marker(d):
+    """The marker in run-records folder `d` of the results folder this server
+    writes to: .adopted-<results_folder_id>."""
+    return os.path.join(d, "%s-%s" % (RUN_RECORD_ADOPTED, results_folder_id()))
+
+
+def _adoption_cutoff(d):
+    """The time of the first adoption in run-records folder `d`, or None when
+    there has been none."""
+    try:
+        with open(os.path.join(d, RUN_RECORD_ADOPTED), encoding="utf-8") as fh:
+            at = _as_dict(json.loads(fh.read(4096))).get("at")
+        if isinstance(at, (int, float)) and not isinstance(at, bool):
+            return float(at)
+        return os.stat(os.path.join(d, RUN_RECORD_ADOPTED)).st_mtime
+    except (OSError, ValueError, RecursionError):
+        return None
 # Set while no adoption is under way. The server adopts in the background so
 # it answers at once (the launchers wait for it to answer), and reading a
 # run's mode waits for this, so no answer or cache ever holds the mode a run
@@ -3247,19 +3300,28 @@ def _legacy_scan_mode(run_id):
 
 
 def adopt_existing_runs():
-    """Once per guard-state folder: record the mode of every result already in
+    """Once per results folder: record the mode of every result already in
     the output folder, as the server before the run records read it, so an
     upgrade does not change how those results open. Runs only with a
-    guard-state folder and when it holds no RUN_RECORD_ADOPTED marker, which
-    it writes at the end; a result put in the output folder after that has no
-    record and opens as received. An SBOM that already has a record keeps it.
-    Returns the number of SBOM files recorded, or None when it did not run."""
+    guard-state folder and when it holds no marker for this results folder
+    (adoption_marker), which it writes at the end; a result put in the folder
+    after that has no record and opens as received. A results folder used for
+    the first time after another one was adopted (the UI was started with
+    another SBOM_OUTPUT_DIR first) has only its SBOMs from before that first
+    adoption (RUN_RECORD_ADOPTED) recorded. A results folder where any SBOM
+    already has a record made for it (_recorded_for_this_folder: a server
+    that writes records used it, such as the one before the per-folder
+    markers) gets its marker and nothing else: a
+    result copied into it since, even with its old time kept, stays received.
+    Returns the number of SBOM files recorded, or None when it did
+    not run."""
     d = run_record_dir(create=True)
     if d is None:
         return None
-    marker = os.path.join(d, RUN_RECORD_ADOPTED)
+    marker = adoption_marker(d)
     if os.path.exists(marker):
         return None
+    cutoff = _adoption_cutoff(d)
     count = 0
     try:
         names = [n for n in sorted(os.listdir(OUTPUT_DIR)) if not n.startswith(".") and scan_id_ok(n)]
@@ -3271,31 +3333,53 @@ def adopt_existing_runs():
         delay = float(os.environ.get("BOMLENS_ADOPT_DELAY", "") or 0)
     except ValueError:
         delay = 0
-    if names:
-        print("[ui] recording the scan mode of the results already in the output folder (%d folder(s))"
-              % len(names), flush=True)
-    for i, name in enumerate(names, 1):
-        if delay > 0:
-            time.sleep(delay)
-        if i % 100 == 0:
-            print("[ui] recording the scan mode of earlier results: %d of %d" % (i, len(names)), flush=True)
+    files = []
+    for name in names:
         rd = run_dir(name)
         if not rd or not os.path.isdir(rd):
             continue
-        mode = _legacy_scan_mode(name)
-        if mode is None:
-            continue
         for suffix in ("_bom.json", "_bom.reviewed.json"):
             p = run_file(name, suffix)
-            if not p or not os.path.isfile(p) or os.path.dirname(p) != rd:
+            if p and os.path.isfile(p) and os.path.dirname(p) == rd:
+                files.append((name, p))
+    # A results folder where a scan already recorded an SBOM for it was used
+    # by a server that writes records: every result put in it since is one
+    # that server left unrecorded on purpose (received), even one copied in
+    # with its old time kept. Only the marker is written for it. A record made
+    # for another results folder (a copy of one of its SBOMs) does not count;
+    # one from before the records named their folder does.
+    seen_by_recorder = any(_recorded_for_this_folder(p) for _, p in files)
+    if names and not seen_by_recorder:
+        print("[ui] recording the scan mode of the results already in the output folder (%d folder(s))"
+              % len(names), flush=True)
+    modes = {}
+    done_names = set()
+    for name, p in ([] if seen_by_recorder else files):
+        if name not in done_names:
+            done_names.add(name)
+            if delay > 0:
+                time.sleep(delay)
+            if len(done_names) % 100 == 0:
+                print("[ui] recording the scan mode of earlier results: %d of %d" % (len(done_names), len(names)),
+                      flush=True)
+            modes[name] = _legacy_scan_mode(name)
+        mode = modes[name]
+        if mode is None:
+            continue
+        try:
+            if cutoff is not None and os.stat(p).st_mtime > cutoff:
                 continue
-            if recorded_file_mode(p) is None and record_file_mode(p, mode):
-                count += 1
-    try:
-        with open(marker, "w", encoding="utf-8") as fh:
-            json.dump({"adopted": count, "at": int(time.time())}, fh)
-    except OSError:
-        pass
+        except OSError:
+            continue
+        if recorded_file_mode(p) is None and record_file_mode(p, mode):
+            count += 1
+    now = int(time.time())
+    for path in ([os.path.join(d, RUN_RECORD_ADOPTED)] if cutoff is None else []) + [marker]:
+        try:
+            with open(path, "w", encoding="utf-8") as fh:
+                json.dump({"adopted": count, "at": now}, fh)
+        except OSError:
+            pass
     return count
 
 
@@ -7248,6 +7332,123 @@ def prepare_guard_state(env, on_log, cancel):
     if answer[0]:
         env[GUARD_PREPARED_ENV] = answer[0]
     return True
+
+
+# GUARD_PREPARED_ENV for a scan of a tree this server made for it and removes
+# after it (a copy of a picked folder or of the launch folder without the
+# excluded paths, an extracted upload, a clone): "left" makes every scanner
+# version write no leftover-cleanup record and start no cleanup container. A
+# record for such a tree could never be used, since the next scan of the same
+# folder scans a new copy, and the user's own folder is never built in. The
+# command line writes none for its clones, archives and copies either
+# (setup_guard_state in scripts/bomlens.sh).
+GUARD_NO_RECORD = "left"
+
+
+def _guard_path_norm(path):
+    """A recorded host path in the form source_lock_key compares (slashes,
+    no trailing slash), with the letters of a Windows drive path lowered only
+    for the comparison: (as written with slashes, as compared)."""
+    p = path.replace("\\", "/")
+    while len(p) > 1 and p.endswith("/") and not re.fullmatch(r"[A-Za-z]:/", p):
+        p = p[:-1]
+    cmp = p.translate(_ASCII_LOWER) if re.match(r"[A-Za-z]:(/|$)", p) else p
+    return p, cmp
+
+
+def guard_record_temp_tree(recorded):
+    """The path here of the temporary tree a leftover-cleanup record names,
+    when its host path is, through the results folder's host path
+    (output_host_dir), exactly such a tree or a folder inside one:
+    .uploads/<token>/extracted, .uploads/git-<16hex>, .srccopy/srccopy-<16hex>
+    or .srccopy-<16hex>. None for every other path, whatever its state: a
+    user's folder may be gone for a while only (a disk not plugged in, an
+    empty mount point, a renamed folder), and its record holds the snapshot
+    that puts its files back."""
+    if not recorded or not (recorded.startswith("/") or re.match(r"[A-Za-z]:[\\/]", recorded)):
+        return None
+    host = output_host_dir()
+    if not host or not os.path.isdir(OUTPUT_DIR):
+        return None
+    rec, rec_cmp = _guard_path_norm(recorded)
+    h, h_cmp = _guard_path_norm(host)
+    if not rec_cmp.startswith(h_cmp.rstrip("/") + "/"):
+        return None
+    parts = rec[len(h.rstrip("/")) + 1:].split("/")
+    if any(part in ("", ".", "..") for part in parts):
+        return None
+    if len(parts) >= 3 and parts[0] == ".uploads" and re.fullmatch(r"[0-9a-f]{32}", parts[1]) \
+            and parts[2] == "extracted":
+        n = 3
+    elif len(parts) >= 2 and parts[0] == ".uploads" and re.fullmatch(r"git-[0-9a-f]{16}", parts[1]):
+        n = 2
+    elif len(parts) >= 2 and parts[0] == SOURCE_COPY_PARENT and re.fullmatch(r"srccopy-[0-9a-f]{16}", parts[1]):
+        n = 2
+    elif re.fullmatch(r"\.srccopy-[0-9a-f]{16}", parts[0]):
+        n = 1
+    else:
+        return None
+    return os.path.join(OUTPUT_DIR, *parts[:n])
+
+
+def _guard_owner_running(owner):
+    """True when the container a record names runs, or when that cannot be
+    told (no docker command, the engine does not answer, a name this tool
+    does not write)."""
+    if not owner:
+        return False
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", owner):
+        return True
+    try:
+        r = subprocess.run(["docker", "ps", "--filter", "name=^%s$" % owner, "--format", "{{.Names}}"],
+                           capture_output=True, text=True, timeout=20)
+    except (OSError, subprocess.SubprocessError):
+        return True
+    return r.returncode != 0 or bool(r.stdout.strip())
+
+
+def sweep_orphan_guard_records():
+    """Remove the leftover-cleanup records of this server's temporary trees
+    (guard_record_temp_tree) that are gone, left by a scan stopped before it
+    could clean up: a record written for a copy is never used again, since
+    the next scan of the same folder scans a new copy. A record is kept when
+    a scan holds the lock of either of its keys (guard_record_keys), when its
+    container may still run, and always when it names any other folder.
+    Returns the paths of the records removed."""
+    state = guard_state_dir()
+    removed = []
+    if not state:
+        return removed
+    try:
+        entries = list(os.scandir(state))
+    except OSError:
+        return removed
+    for e in entries:
+        try:
+            if not _SOURCE_LOCK_KEY_RE.fullmatch(e.name) or not e.is_dir(follow_symlinks=False):
+                continue
+            pf, of = os.path.join(e.path, "path"), os.path.join(e.path, "owner")
+            if os.path.islink(pf) or os.path.islink(of) or not os.path.isfile(pf):
+                continue
+            with open(pf, encoding="utf-8", errors="replace") as fh:
+                recorded = fh.read(4096).strip()
+            local = guard_record_temp_tree(recorded)
+            if local is None or os.path.lexists(local):
+                continue
+            if any(os.path.lexists(os.path.join(state, key + ".lock"))
+                   for key in [e.name] + guard_record_keys(recorded)):
+                continue
+            owner = ""
+            if os.path.isfile(of):
+                with open(of, encoding="utf-8", errors="replace") as fh:
+                    owner = fh.read(256).strip()
+            if _guard_owner_running(owner):
+                continue
+            shutil.rmtree(e.path, ignore_errors=True)
+            removed.append(recorded)
+        except OSError:
+            continue
+    return removed
 
 
 def release_source_lock(lock_dir):
@@ -15620,6 +15821,11 @@ class Handler(BaseHTTPRequestHandler):
                 if source_lock_ref[0] and not prepare_guard_state(env, note_log, lambda: disconnected[0]):
                     stop_cancelled()
                     return
+                if cleanup_dir and (os.path.realpath(env["SOURCE_ROOT"]) + os.sep).startswith(
+                        os.path.realpath(cleanup_dir) + os.sep):
+                    # A tree made for this scan and removed after it: the scan
+                    # writes no record (GUARD_NO_RECORD), so none is left behind.
+                    env[GUARD_PREPARED_ENV] = GUARD_NO_RECORD
             if (sibling is not None and env.get("MODE") == "SOURCE" and sibling.get("source_root")
                     and not sibling.get("own_image")
                     and env.get("DEEP_LICENSE") == "true" and deep_license_capable()):
@@ -15905,6 +16111,14 @@ class Handler(BaseHTTPRequestHandler):
             # while this rmtree above might still be the one doing it.
             with _scan_lock:
                 _active_upload_tokens.discard(token)
+            # A record for a temporary tree that is gone, such as one a
+            # scanner from before GUARD_NO_RECORD wrote for the tree just
+            # removed.
+            if env.get("MODE") == "SOURCE":
+                try:
+                    sweep_orphan_guard_records()
+                except Exception:  # noqa: BLE001 - tidying must not break the stream's end
+                    pass
             # Last, so nothing above waits on it: a container the engine was
             # still creating when the cancel stopped its docker run client.
             # The run id stays claimed until this ends, so no new scan of the
@@ -15943,7 +16157,7 @@ if __name__ == "__main__":
         finally:
             _adoption_done.set()
     _adrd = run_record_dir(create=True)
-    if _adrd is not None and not os.path.exists(os.path.join(_adrd, RUN_RECORD_ADOPTED)):
+    if _adrd is not None and not os.path.exists(adoption_marker(_adrd)):
         _adoption_done.clear()
         try:
             threading.Thread(target=_adopt, name="adopt-runs", daemon=True).start()
@@ -15955,5 +16169,6 @@ if __name__ == "__main__":
     remove_labeled_containers()
     sweep_orphaned_image_saves()
     sweep_image_saves()
+    sweep_orphan_guard_records()
     print("[ui] BomLens Web UI listening on 0.0.0.0:%d" % PORT, flush=True)
     ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()
