@@ -7974,7 +7974,8 @@ else
     fail "the adoption server did not start with the first results folder" "$(tail -5 "$WORK/mr-server.log")"
 fi
 # Upgrade from the server that kept one marker per state folder: the folder
-# it adopted already has records, so it only gets its own marker, and a
+# it adopted already has records (which name no folder), so it only gets its
+# own marker, and a
 # result copied in after that adoption with its old time kept (cp -p, unzip)
 # stays received. A results folder first seen later, where no SBOM has a
 # record, is adopted up to the first adoption's time.
@@ -7985,6 +7986,10 @@ touch -d '5 days ago' "$MC_OUT"/*/*_bom.json
 if ma_start "$MC_OUT" "$MC_STATE"; then
     mr_stop
     rm -f "$MC_STATE"/run-records/.adopted-*
+    # Records as the server before them wrote them: without their folder.
+    for _rec in "$MC_STATE"/run-records/*.json; do
+        python3 -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d.pop("folder"); json.dump(d, open(p, "w"))' "$_rec"
+    done
     printf '{"adopted": 2, "at": %s}' "$(date -d '4 days ago' +%s)" > "$MC_STATE/run-records/.adopted"
     mkdir -p "$MC_OUT/malate_1.0"
     cp "$WORK/malate.bom.json" "$MC_OUT/malate_1.0/malate_1.0_bom.json"
@@ -7993,7 +7998,7 @@ if ma_start "$MC_OUT" "$MC_STATE"; then
     if ma_start "$MC_OUT" "$MC_STATE"; then
         mr_check malate_1.0 false evil,hidden,lodash && mr_check maold_1.0 true hidden,lodash "layer-marks: trusted" \
             && [ "$(find "$MC_STATE/run-records" -name '.adopted-*' | wc -l)" = 1 ] \
-            && pass "on upgrade, a results folder that already has records gets its marker only: a result copied in later with its old time kept stays received" \
+            && pass "on upgrade, a results folder that already has records without a folder gets its marker only: a result copied in later with its old time kept stays received" \
             || fail "an upgrade adopted a results folder that already had records again"
         mr_stop
     else
@@ -8014,6 +8019,44 @@ if ma_start "$MC_OUT" "$MC_STATE"; then
     fi
 else
     fail "the adoption server did not start (upgrade)" "$(tail -5 "$WORK/mr-server.log")"
+fi
+# A run record names the results folder it was made for. A results folder
+# first seen later that holds a copy of an SBOM recorded for another folder
+# still has its own older results adopted; one that already has a record made
+# for it gets its marker only.
+ME_STATE="$WORK/me-state"; ME_A="$WORK/me-a"; ME_B="$WORK/me-b"
+mkdir -p "$ME_STATE" "$ME_B"
+cp -r "$WORK/ma-out-nostate" "$ME_A"
+touch -d '5 days ago' "$ME_A"/*/*_bom.json
+if ma_start "$ME_A" "$ME_STATE"; then
+    mr_stop
+    cp -rp "$ME_A/maold_1.0" "$ME_B/"
+    cp -r "$WORK/ma-out-nostate/macli_1.0" "$ME_B/"
+    printf '\n' >> "$ME_B/macli_1.0/macli_1.0_bom.json"
+    touch -d '5 days ago' "$ME_B/macli_1.0/macli_1.0_bom.json"
+    if ma_start "$ME_B" "$ME_STATE"; then
+        mr_check macli_1.0 true hidden,lodash "layer-marks: trusted" && mr_check maold_1.0 true hidden,lodash "layer-marks: trusted" \
+            && pass "a results folder first seen later that holds a copy of an SBOM recorded for another folder has its own older results adopted" \
+            || fail "a copy of an SBOM recorded for another folder stopped the adoption of a new results folder"
+        mr_stop
+    else
+        fail "the adoption server did not start with the second folder (record identity)" "$(tail -5 "$WORK/mr-server.log")"
+    fi
+    rm -f "$ME_STATE"/run-records/.adopted-*
+    mkdir -p "$ME_A/malate_1.0"
+    cp "$WORK/malate.bom.json" "$ME_A/malate_1.0/malate_1.0_bom.json"
+    printf '%s' '{"source":"sbom-merge","mode":"MERGE"}' > "$ME_A/malate_1.0/.scanmeta.json"
+    touch -d '6 days ago' "$ME_A/malate_1.0/malate_1.0_bom.json"
+    if ma_start "$ME_A" "$ME_STATE"; then
+        mr_check malate_1.0 false evil,hidden,lodash \
+            && pass "a results folder that already has records made for it is not adopted again" \
+            || fail "a results folder with its own records was adopted again"
+        mr_stop
+    else
+        fail "the adoption server did not start again (record identity)" "$(tail -5 "$WORK/mr-server.log")"
+    fi
+else
+    fail "the adoption server did not start (record identity)" "$(tail -5 "$WORK/mr-server.log")"
 fi
 if ma_start "$WORK/ma-out-nostate" "$WORK/no-such-state"; then
     mr_check maold_1.0 false evil,hidden,lodash && [ ! -e "$WORK/no-such-state" ] \

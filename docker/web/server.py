@@ -3169,9 +3169,20 @@ def _run_record_path(digest, create=False):
     return os.path.join(d, digest + ".json") if d else None
 
 
+def results_folder_id():
+    """The identity of the results folder this server writes to: 16 hex of
+    its host path (the folder as the launcher named it, the same from one
+    start to the next) and its path here. Names its adoption marker
+    (adoption_marker) and is kept in each run record written for it."""
+    ident = "%s\n%s" % (_guard_path_norm(output_host_dir())[1] if output_host_dir() else "",
+                         os.path.realpath(OUTPUT_DIR))
+    return hashlib.sha256(ident.encode("utf-8", "surrogateescape")).hexdigest()[:16]
+
+
 def record_file_mode(path, mode):
     """Record that the SBOM file at `path`, as it is now, was written by a
-    scan in `mode`. Best effort: True when the record was kept."""
+    scan in `mode`, for this server's results folder (results_folder_id).
+    Best effort: True when the record was kept."""
     if not (isinstance(mode, str) and _RUN_RECORD_MODE_RE.fullmatch(mode)):
         return False
     digest = _sbom_digest(path)
@@ -3185,7 +3196,7 @@ def record_file_mode(path, mode):
     tmp = "%s.%s.tmp" % (rec, secrets.token_hex(4))
     try:
         with open(tmp, "w", encoding="utf-8") as fh:
-            json.dump({"mode": mode}, fh)
+            json.dump({"mode": mode, "folder": results_folder_id()}, fh)
         os.replace(tmp, rec)
         return True
     except OSError:
@@ -3196,24 +3207,46 @@ def record_file_mode(path, mode):
         return False
 
 
+def _read_run_record(path):
+    """The run record of the SBOM file at `path` as stored in the guard-state
+    folder, a dict with a valid "mode", or None."""
+    digest = _sbom_digest(path)
+    rec = _run_record_path(digest) if digest else None
+    if rec is None:
+        return None
+    try:
+        with open(rec, encoding="utf-8") as fh:
+            data = _as_dict(json.loads(fh.read(_RUN_RECORD_MAX_BYTES)))
+    except (OSError, ValueError, RecursionError):
+        return None
+    mode = data.get("mode")
+    return data if isinstance(mode, str) and _RUN_RECORD_MODE_RE.fullmatch(mode) else None
+
+
 def recorded_file_mode(path):
     """The mode recorded for the SBOM file at `path` (record_file_mode), or
     None when no scan on this computer recorded these bytes."""
     digest = _sbom_digest(path)
     if not digest:
         return None
-    rec = _run_record_path(digest)
-    if rec is not None:
-        try:
-            with open(rec, encoding="utf-8") as fh:
-                data = json.loads(fh.read(_RUN_RECORD_MAX_BYTES))
-        except (OSError, ValueError, RecursionError):
-            data = None
-        mode = _as_dict(data).get("mode")
-        if isinstance(mode, str) and _RUN_RECORD_MODE_RE.fullmatch(mode):
-            return mode
+    data = _read_run_record(path)
+    if data is not None:
+        return data["mode"]
     with _run_record_lock:
         return _run_records_mem.get(digest)
+
+
+def _recorded_for_this_folder(path):
+    """True when the SBOM file at `path` has a run record made for this
+    server's results folder, or one written before the records named their
+    folder (which cannot tell which folder it was made for)."""
+    data = _read_run_record(path)
+    if data is None:
+        return False
+    folder = data.get("folder")
+    if not (isinstance(folder, str) and re.fullmatch(r"[0-9a-f]{16}", folder)):
+        return True
+    return folder == results_folder_id()
 
 
 # Written in the run-records folder the first time the results already in a
@@ -3226,11 +3259,8 @@ RUN_RECORD_ADOPTED = ".adopted"
 
 def adoption_marker(d):
     """The marker in run-records folder `d` of the results folder this server
-    writes to: .adopted-<16 hex> of its host path (the folder as the launcher
-    named it, the same from one start to the next) and its path here."""
-    ident = "%s\n%s" % (_guard_path_norm(output_host_dir())[1] if output_host_dir() else "",
-                         os.path.realpath(OUTPUT_DIR))
-    return os.path.join(d, "%s-%s" % (RUN_RECORD_ADOPTED, hashlib.sha256(ident.encode("utf-8", "surrogateescape")).hexdigest()[:16]))
+    writes to: .adopted-<results_folder_id>."""
+    return os.path.join(d, "%s-%s" % (RUN_RECORD_ADOPTED, results_folder_id()))
 
 
 def _adoption_cutoff(d):
@@ -3279,8 +3309,9 @@ def adopt_existing_runs():
     the first time after another one was adopted (the UI was started with
     another SBOM_OUTPUT_DIR first) has only its SBOMs from before that first
     adoption (RUN_RECORD_ADOPTED) recorded. A results folder where any SBOM
-    already has a record (a server that writes records used it, such as the
-    one before the per-folder markers) gets its marker and nothing else: a
+    already has a record made for it (_recorded_for_this_folder: a server
+    that writes records used it, such as the one before the per-folder
+    markers) gets its marker and nothing else: a
     result copied into it since, even with its old time kept, stays received.
     Returns the number of SBOM files recorded, or None when it did
     not run."""
@@ -3311,11 +3342,13 @@ def adopt_existing_runs():
             p = run_file(name, suffix)
             if p and os.path.isfile(p) and os.path.dirname(p) == rd:
                 files.append((name, p))
-    # A results folder where a scan already recorded an SBOM was used by a
-    # server that writes records: every result put in it since is one that
-    # server left unrecorded on purpose (received), even one copied in with
-    # its old time kept. Only the marker is written for it.
-    seen_by_recorder = any(recorded_file_mode(p) is not None for _, p in files)
+    # A results folder where a scan already recorded an SBOM for it was used
+    # by a server that writes records: every result put in it since is one
+    # that server left unrecorded on purpose (received), even one copied in
+    # with its old time kept. Only the marker is written for it. A record made
+    # for another results folder (a copy of one of its SBOMs) does not count;
+    # one from before the records named their folder does.
+    seen_by_recorder = any(_recorded_for_this_folder(p) for _, p in files)
     if names and not seen_by_recorder:
         print("[ui] recording the scan mode of the results already in the output folder (%d folder(s))"
               % len(names), flush=True)
