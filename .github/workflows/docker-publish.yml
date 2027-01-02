@@ -260,6 +260,7 @@ jobs:
             SBOM_SCANOSS=true
             BOMLENS_VERSION=${{ steps.version.outputs.value }}
             NVD_FEED_REF=${{ needs.build-cpe-index.outputs.feed_ref }}
+            TRUST_ROOT_REFRESH=${{ github.run_id }}
           tags: bomlens:publish-gate
           cache-from: |
             type=gha
@@ -307,6 +308,7 @@ jobs:
             SBOM_SCANOSS=true
             BOMLENS_VERSION=${{ steps.version.outputs.value }}
             NVD_FEED_REF=${{ needs.build-cpe-index.outputs.feed_ref }}
+            TRUST_ROOT_REFRESH=${{ github.run_id }}
           tags: ${{ steps.meta.outputs.tags }}
           # Override metadata-action's own image.version annotation (which
           # would otherwise say "latest") with the same resolved identifier.
@@ -492,6 +494,7 @@ jobs:
             SBOM_FIRMWARE=true
             BOMLENS_VERSION=${{ steps.version.outputs.value }}
             NVD_FEED_REF=${{ needs.build-cpe-index.outputs.feed_ref }}
+            TRUST_ROOT_REFRESH=${{ github.run_id }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: |
             ${{ steps.meta.outputs.labels }}
@@ -523,6 +526,7 @@ jobs:
             --build-arg SBOM_FIRMWARE=true \
             --build-arg BOMLENS_VERSION=${{ steps.version.outputs.value }} \
             --build-arg NVD_FEED_REF=${{ needs.build-cpe-index.outputs.feed_ref }} \
+            --build-arg TRUST_ROOT_REFRESH=${{ github.run_id }} \
             --cache-from type=gha,scope=cpe-index \
             --cache-from type=gha,scope=firmware \
             -t bomlens-firmware-arm64-smoke \
@@ -717,6 +721,7 @@ jobs:
             SBOM_AIBOM=true
             BOMLENS_VERSION=${{ steps.version.outputs.value }}
             NVD_FEED_REF=${{ needs.build-cpe-index.outputs.feed_ref }}
+            TRUST_ROOT_REFRESH=${{ github.run_id }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: |
             ${{ steps.meta.outputs.labels }}
@@ -863,6 +868,7 @@ jobs:
             SBOM_DEEP_CVE=true
             BOMLENS_VERSION=${{ steps.version.outputs.value }}
             NVD_FEED_REF=${{ needs.build-cpe-index.outputs.feed_ref }}
+            TRUST_ROOT_REFRESH=${{ github.run_id }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: |
             ${{ steps.meta.outputs.labels }}
@@ -890,6 +896,7 @@ jobs:
             --build-arg SBOM_DEEP_CVE=true \
             --build-arg BOMLENS_VERSION=${{ steps.version.outputs.value }} \
             --build-arg NVD_FEED_REF=${{ needs.build-cpe-index.outputs.feed_ref }} \
+            --build-arg TRUST_ROOT_REFRESH=${{ github.run_id }} \
             --cache-from type=gha,scope=cpe-index \
             --cache-from type=gha,scope=deep-cve \
             -t bomlens-deep-cve-arm64-smoke \
@@ -1043,6 +1050,7 @@ jobs:
             SBOM_DEEP_LICENSE=true
             BOMLENS_VERSION=${{ steps.version.outputs.value }}
             NVD_FEED_REF=${{ needs.build-cpe-index.outputs.feed_ref }}
+            TRUST_ROOT_REFRESH=${{ github.run_id }}
           tags: bomlens-deep-license-smoke
           cache-from: |
             type=gha,scope=deep-license
@@ -1057,6 +1065,7 @@ jobs:
           build-args: |
             BOMLENS_VERSION=${{ steps.version.outputs.value }}
             NVD_FEED_REF=${{ needs.build-cpe-index.outputs.feed_ref }}
+            TRUST_ROOT_REFRESH=${{ github.run_id }}
           tags: bomlens-base-smoke
           cache-from: |
             type=gha
@@ -1079,6 +1088,7 @@ jobs:
             SBOM_DEEP_LICENSE=true
             BOMLENS_VERSION=${{ steps.version.outputs.value }}
             NVD_FEED_REF=${{ needs.build-cpe-index.outputs.feed_ref }}
+            TRUST_ROOT_REFRESH=${{ github.run_id }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: |
             ${{ steps.meta.outputs.labels }}

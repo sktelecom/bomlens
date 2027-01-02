@@ -605,7 +605,7 @@ done
 
 # The documented switches are forwarded by name, so one that is not set stays
 # unset in the container and its default holds.
-ppenv="$(awk '/^pp_env\(\) \{/{on=1} on{print} on && /^}/{exit}' "$ROOT_DIR/scripts/bomlens.sh")"
+ppenv="$(awk '/^_pp_env_words\(\) \{/{on=1} on{print} on && /^}/{exit}' "$ROOT_DIR/scripts/bomlens.sh")"
 forwarded() {
     if printf '%s\n' "$ppenv" | grep -qE -- "-e $1( |'|\$)"; then
         pass "$1 reaches the container"

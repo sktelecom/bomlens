@@ -34,7 +34,7 @@ extract_fn() { # <file> <function>
 
 # --- 1) bash 3.2: patterns it cannot parse or run, in the scripts a user runs
 echo "== bash 3.2 guards"
-USER_SCRIPTS="$ROOT_DIR/scripts/bomlens.sh $ROOT_DIR/scripts/check-setup.sh $ROOT_DIR/scripts/verify-release.sh"
+USER_SCRIPTS="$ROOT_DIR/scripts/bomlens.sh $ROOT_DIR/scripts/check-setup.sh $ROOT_DIR/scripts/verify-release.sh $ROOT_DIR/docker/lib/match-db.sh $ROOT_DIR/docker/lib/match-engine.sh"
 # bash -n does not parse a command substitution until it runs, so a $(case ...)
 # inside a quoted string passes -n and fails at run time on 3.2. Look for it.
 if grep -nE '\$\([[:space:]]*case[[:space:]]' $USER_SCRIPTS >"$WORK/g1" 2>/dev/null \
@@ -48,6 +48,13 @@ if grep -nE '\$\{[A-Za-z_0-9]+(,,|\^\^)\}|declare -A|local -A|&>>|\bmapfile\b|\b
 else
     pass "no bash 4+ construct in the user-run scripts"
 fi
+# The release archives carry a fixed list of files: a file that bomlens.sh sources
+# and the list lacks would stop every command of an unpacked archive.
+MISSING=""
+for f in $(sed -n 's|^[[:space:]]*\. "$REPO_DIR/\([^"$]*\)".*|\1|p' "$ROOT_DIR/scripts/bomlens.sh" | sort -u); do
+    grep '^LIB_FILES=' "$ROOT_DIR/scripts/build-cli-bundles.sh" | tr '" ' '\n\n' | grep -qxF "$f" || MISSING="$MISSING $f"
+done
+if [ -z "$MISSING" ]; then pass "the release archives carry every file bomlens.sh sources"; else fail "files missing from LIB_FILES in build-cli-bundles.sh" "$MISSING"; fi
 OLD_BASH=""
 if [ -x /bin/bash ] && /bin/bash -c '[ "${BASH_VERSINFO[0]}" -le 3 ]' 2>/dev/null; then OLD_BASH=/bin/bash; fi
 if [ -n "$OLD_BASH" ]; then

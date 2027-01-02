@@ -765,6 +765,11 @@ export class UiContainer {
       "SCANOSS_API_URL",
       "-e",
       "SCANOSS_API_KEY",
+      // The local match engine of a scan with vendored identification: off, or the engine image.
+      "-e",
+      "BOMLENS_MATCH_ENGINE",
+      "-e",
+      "BOMLENS_MATCH_ENGINE_IMAGE",
       this.image,
     ];
     const r = await run(dockerBin, args);
@@ -796,6 +801,7 @@ export class UiContainer {
     const id = this.id;
     this.id = null;
     if (!id) return;
-    await run(dockerBin, ["stop", "-t", "3", id]);
+    // 웹 서버가 로컬 엔진을 치우는 시간. docker stop은 컨테이너가 끝나는 즉시 돌아온다.
+    await run(dockerBin, ["stop", "-t", "10", id]);
   }
 }

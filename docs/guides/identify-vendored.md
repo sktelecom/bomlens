@@ -71,9 +71,48 @@ By default only full-file matches become components. Partial matches are asked f
 
 ![Components table with vendored components tagged, with their version and license](../images/web-ui-vendored-badge-en.png)
 
+## Install the match database
+
+`--install-match-db` installs a match database on this computer as Docker volumes, and `--remove-match-db` removes it. Both run on their own: they need no `--project` or `--version`, and combining them with scan or UI options is an error.
+
+```bash
+./scripts/bomlens.sh --install-match-db                # latest release, file edition, with the line index
+./scripts/bomlens.sh --install-match-db --no-match-index  # the database without the line index
+./scripts/bomlens.sh --remove-match-db
+```
+
+The install downloads the latest release into a staging volume, checks the signature of its `SHA256SUMS` and then the hash of every file, unpacks it into a new volume with no network, and starts the match engine once on that volume to ask about a few files the bundle names. The database counts as installed only after that answer is right. A bundle that fails any check is not installed, and what was installed before it stays as it was. The database and the line index are two bundles, installed one after the other: when the index fails, the new database stays installed without it.
+
+To install without a download, fetch the bundle folder on a computer that has internet and copy it over. The folder holds `SHA256SUMS`, `SHA256SUMS.sigstore.json`, `manifest.json` and the data files. Give it with `--match-db-from`; a folder with `file`, `full` or `index` subfolders of that kind works too, and the option can be repeated. The full edition is installed this way only. No database release is published yet, so until one is this is the only way to install.
+
+```bash
+./scripts/bomlens.sh --install-match-db --match-db-from /media/usb/match-db-2027.01
+```
+
+The install needs about 32 GB free in Docker's storage, counted from the real 2027.01 bundles: the file edition is a 0.8 GB archive that unpacks to 19.8 GB, the line index a 1.2 GB archive that unpacks to 8.6 GB, and 1 GiB is kept as margin. The line index is installed with the database unless you add `--no-match-index`, and the room for it is not counted when it is already installed in that version or the release has none. The full edition (16.6 GB archive, 65.5 GB unpacked, from a folder only) needs about 93 GB with the index. An update keeps the installed version until the new one works, so it needs that much free in addition to the installed version. When there is not enough space, the command stops before it unpacks anything and says how many GB it needs and how many are free. Running `--remove-match-db` first frees the installed version, and the install then needs no more than a first one, at the cost of having no database if the update then fails.
+
+Installing the version that is already installed does nothing, and installing an older version than the installed one prints a warning. The line index must have the same version as the database. A folder without an index bundle installs the database only, and the command says so and exits 0; a folder that holds only the index adds it to the installed database. With `--no-match-index` an index that is already installed stays as it is. When the index fails its checks, the new database stays installed and usable, and the command exits with an error so that you can run it again for the index. The commands need a rootful Docker engine: rootless Docker and Podman are refused with the reason. `BOMLENS_MATCH_ENGINE_IMAGE` sets the engine image, for a copy on an internal registry.
+
+## Scan with the local match engine
+
+With `--identify-vendored` and none of `SCANOSS_API_URL` and `SCANOSS_API_KEY` set, a scan that finds an installed match database starts a match engine on it, asks it about the file fingerprints, and removes it when the scan ends. Nothing is sent over the network. The choice is made in this order:
+
+1. `SCANOSS_API_URL` set: that address only. No local engine starts, and a failing address is never replaced by another.
+2. Only `SCANOSS_API_KEY` set: the SCANOSS commercial service, as before.
+3. Neither set and a finished database installed: the local engine. The full edition is preferred over the file edition, and the newest version over older ones.
+4. Neither set and no database: the scan goes on as before, with one line on how to install the database.
+
+Each scan gets its own engine and its own Docker network (`bomlens-match-engine-<run id>` and `bomlens-match-<run id>`), with no published port, a read-only root and a read-only database volume. Only the container that runs the identification joins the network, and it keeps its access to the internet. The engine holds the database volume while the scan runs, so `--remove-match-db` reports it as in use instead of deleting it. An engine and network that a killed scan left behind are removed by the next scan that uses the local engine, never those of a scan that is still running.
+
+The engine must answer a check query before the scan container starts. When it does not (no engine image that can be pulled, an engine that stops, a database that was removed during the start, a database that cannot be read), the scan still finishes. The result records the identification as not done (`bomlens:scanoss:status` is `unavailable`), never as an empty result. Rootless Docker and Podman do not run the local engine; the scan says why.
+
+The line index that is installed with the database is used when it has the version of the database; the scan says so when there is none or it does not fit. A `SCANOSS_VERSION_INDEX` that you set is used instead. The file edition holds no partial-match data, so `SCANOSS_SNIPPETS=true` does not apply to it and the scan uses whole files only. Set `BOMLENS_MATCH_ENGINE=off` to never start the local engine; any other value except an empty one is an error.
+
+The web UI and the desktop app start the local engine in the same way for a source scan with **Detect copied-in open source**, when neither an address, a key in the environment nor a key typed on the screen is given. The screen says where the fingerprints will go, and why, when the option is turned on. The web UI's container needs the Docker socket for this, as for its other separate containers; without it, the scan is as it was. Over a plain TCP connection to the Docker engine the local engine is not started: with an installed database the result records the identification as not done, and without one the scan is as it was. The engine and its network belong to the scan and are removed when it ends, is cancelled or fails, and when the web UI stops. A stop (`docker stop`, or quitting the desktop app) removes the engines of all running scans at once; Docker allows 10 seconds by default, and the desktop app waits up to 10 seconds. One that a stop or a kill cut short is removed when the same web UI container starts again, and by the next web UI or command line scan once that web UI container is gone. `bomlens.sh --ui`, `bomlens-ui.bat` and the desktop app pass `BOMLENS_MATCH_ENGINE` and `BOMLENS_MATCH_ENGINE_IMAGE` to the web UI by name. A scan that runs inside the web UI's container cannot mount the line index, so it asks a short container of the same image that has no network, a read-only file system and the index volume mounted read only; the scan passes it the match result and hashes of the matched files and lines, never the source, and gets the versions back. When that fails, the scan log says so once and the versions are as the engine gives them. A scan that runs in a separate container (with deep CVE matching) mounts the index itself. After a scan with the local database, the screen fetches no original from a match service and sends no key; where the match names no other source, it says so.
+
 ## Endpoint and limits
 
-The public OSSKB API has been suspended by the Software Transparency Foundation. The endpoint is chosen from the environment only. With neither `SCANOSS_API_KEY` nor `SCANOSS_API_URL` set, the fingerprints are still sent to that public host, so the scan finds nothing and the result is marked as not completed. With only `SCANOSS_API_KEY` set, the SCANOSS client uses the SCANOSS commercial service (`api.scanoss.com`). For a self-hosted engine or another endpoint, set `SCANOSS_API_URL`, and `SCANOSS_API_KEY` if it needs one:
+The public OSSKB API has been suspended by the Software Transparency Foundation. The endpoint is chosen from the environment only. With neither `SCANOSS_API_KEY` nor `SCANOSS_API_URL` set and no installed match database, the fingerprints are still sent to that public host, so the scan finds nothing and the result is marked as not completed. With only `SCANOSS_API_KEY` set, the SCANOSS client uses the SCANOSS commercial service (`api.scanoss.com`). For a self-hosted engine or another endpoint, set `SCANOSS_API_URL`, and `SCANOSS_API_KEY` if it needs one:
 
 ```bash
 SCANOSS_API_URL=https://your-scanoss-endpoint \

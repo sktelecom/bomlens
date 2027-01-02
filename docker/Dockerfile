@@ -674,6 +674,18 @@ RUN timeout 1200 python3 /tmp/build-malicious-index.py \
 RUN timeout 300 python3 /usr/local/lib/sbom/scan-go-vulndb.py --fetch /usr/local/lib/sbom/go-vulndb.zip \
     || echo "[build] Go vulnerability database snapshot skipped; the go-vulndb step will be skipped at scan time"
 
+# The Sigstore trust root the match database's signature is checked with, offline (match-db-steps.sh).
+# cosign fetches it and checks it against the root of trust built into it. Readable by any user.
+# It is the last step and takes a build argument that changes with every publish (docker-publish.yml
+# passes the run id), so a cached layer never keeps an old root and only this step is rebuilt.
+ARG TRUST_ROOT_REFRESH=local
+RUN echo "trust root refresh: $TRUST_ROOT_REFRESH" >/dev/null \
+    && mkdir -p /usr/share/bomlens \
+    && HOME=/tmp/cosign-home cosign trusted-root create --with-default-services --out /usr/share/bomlens/sigstore-trusted-root.json \
+    && chmod 644 /usr/share/bomlens/sigstore-trusted-root.json \
+    && jq -e '(.certificateAuthorities | length) > 0 and (.tlogs | length) > 0' /usr/share/bomlens/sigstore-trusted-root.json >/dev/null \
+    && rm -rf /tmp/cosign-home
+
 WORKDIR /src
 
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \

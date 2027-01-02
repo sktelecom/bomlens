@@ -125,8 +125,10 @@ class Index:
 
     def resolve(self, data, component, path, lines):
         """{versions, share, lines} for the matched lines of `data`, or None when the index cannot tell."""
-        all_lines = data.split(b'\n')
-        region = set(line_hashes(b'\n'.join(all_lines[n - 1] for n in parse_ranges(lines, len(all_lines)))))
+        return self.resolve_region(region_of(data, lines), component, path)
+
+    def resolve_region(self, region, component, path):
+        """The same for the set of line hashes of the matched lines."""
         if len(region) < MIN_REGION:
             return None
         best = collections.Counter()      # release index -> most region lines one of its files holds
@@ -142,6 +144,12 @@ class Index:
                 'lines': len(region)}
 
 
+def region_of(data, lines):
+    """The set of line hashes of the matched lines (a range list such as `3-9,12`) of a file's bytes."""
+    all_lines = data.split(b'\n')
+    return set(line_hashes(b'\n'.join(all_lines[n - 1] for n in parse_ranges(lines, len(all_lines)))))
+
+
 def read_source(base, rel):
     """The bytes of a scanned file, None when it is not a regular file of the source tree or is too large."""
     try:
@@ -154,21 +162,41 @@ def read_source(base, rel):
         return None
 
 
-def annotate(index_path, raw_path, root):
-    """Add version_candidates to the partial matches the index can tell about; returns how many."""
-    index = Index(index_path)
-    with open(raw_path, encoding='utf-8-sig') as fh:
-        raw = json.load(fh)
-    base = os.path.realpath(root)
-    done = 0
+def snippet_regions(raw, base):
+    """(file key, {index of the partial match: line hashes}) for the partial matches of a raw scan result
+    whose source file can be read and whose matched lines are enough to tell by. One file at a time, so
+    the hashes of a large tree are never all in memory."""
     for rel, matches in raw.items():
         data = read_source(base, rel)
         if data is None:
             continue
-        for m in matches if isinstance(matches, list) else []:
+        by = {}
+        for i, m in enumerate(matches if isinstance(matches, list) else []):
             if not isinstance(m, dict) or m.get('id') != 'snippet':
                 continue
-            got = index.resolve(data, str(m.get('component') or ''), str(m.get('file') or ''), m.get('lines') or '')
+            region = region_of(data, m.get('lines') or '')
+            if len(region) >= MIN_REGION:
+                by[i] = region
+        if by:
+            yield rel, by
+
+
+def annotate(index_path, raw_path, root, regions=None):
+    """Add version_candidates to the partial matches the index can tell about; returns how many.
+    `regions` (snippet_regions of the same result) stands in for reading the source tree."""
+    index = Index(index_path)
+    with open(raw_path, encoding='utf-8-sig') as fh:
+        raw = json.load(fh)
+    if regions is None:
+        regions = snippet_regions(raw, os.path.realpath(root))
+    done = 0
+    for rel, by in regions:
+        matches = raw.get(rel)
+        for i, region in by.items():
+            m = matches[i] if isinstance(matches, list) and 0 <= i < len(matches) else None
+            if not isinstance(m, dict) or m.get('id') != 'snippet':
+                continue
+            got = index.resolve_region(region, str(m.get('component') or ''), str(m.get('file') or ''))
             if got:
                 m['version_candidates'] = got['versions']; done += 1
     with open(raw_path, 'w', encoding='utf-8') as fh:
@@ -176,14 +204,43 @@ def annotate(index_path, raw_path, root):
     return done
 
 
+def whole_match_name(m):
+    """The component name of a whole-file match record, None when it is not one."""
+    if not isinstance(m, dict) or m.get('id') != 'file':
+        return None
+    purl = m.get('purl')
+    name = m.get('component')
+    if not name and isinstance(purl, list) and purl and isinstance(purl[0], str):
+        name = re.sub('^pkg:[^/]+/', '', purl[0])
+    if not isinstance(name, str) or not name or not isinstance(m.get('file'), str):
+        return None
+    return name
+
+
+def file_digest(base, rel):
+    """The digest the index knows a file by, b'' when the file is not a readable regular file of the tree."""
+    data = read_source(base, rel)
+    return hashlib.sha256(data).digest()[:16] if data else b''
+
+
+def whole_digests(raw, base):
+    """{file key: digest} for every file of a raw result that has a whole-file match to look up."""
+    out = {}
+    for rel, matches in raw.items() if isinstance(raw, dict) else []:
+        if any(whole_match_name(m) for m in (matches if isinstance(matches, list) else [])):
+            out[rel] = file_digest(base, rel)
+    return out
+
+
 def ascii_lower(text):
     """The lower case `ascii_downcase` of jq gives."""
     return ''.join(c.lower() if c < '\x80' else c for c in text)
 
 
-def component_releases(index_path, raw_path, root):
+def component_releases(index_path, raw_path, root, digests=None):
     """{lower-cased component name: {versions, files, indexed}} for the whole-file matches of a raw scan
-    result. versions are the releases that hold the most of the component's files."""
+    result. versions are the releases that hold the most of the component's files. `digests`
+    (whole_digests of the same result) stands in for reading the source tree."""
     index = Index(index_path)
     with open(raw_path, encoding='utf-8-sig') as fh:
         raw = json.load(fh)
@@ -194,19 +251,13 @@ def component_releases(index_path, raw_path, root):
         holding = collections.defaultdict(set)         # group -> (component, release index) the file is in
         digest = None                                  # of the scanned file, b'' when it cannot be read
         for m in matches if isinstance(matches, list) else []:
-            if not isinstance(m, dict) or m.get('id') != 'file':
-                continue
-            purl = m.get('purl')
-            name = m.get('component')
-            if not name and isinstance(purl, list) and purl and isinstance(purl[0], str):
-                name = re.sub('^pkg:[^/]+/', '', purl[0])
-            if not isinstance(name, str) or not name or not isinstance(m.get('file'), str):
+            name = whole_match_name(m)
+            if name is None:
                 continue
             group = ascii_lower(name)
             holding[group]                             # a match counts as a file even when nothing is known of it
             if digest is None:
-                data = read_source(base, rel)
-                digest = hashlib.sha256(data).digest()[:16] if data else b''
+                digest = file_digest(base, rel) if digests is None else digests.get(rel, b'')
             if not digest:
                 continue
             for r in index.holders(name, m['file'], digest):

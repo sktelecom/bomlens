@@ -217,6 +217,12 @@ DEEP_LICENSE_IMAGE="${SBOM_DEEP_LICENSE_IMAGE:-$(optin_image_ref deep-license)}"
 # path (docker/entrypoint.sh) so both resolve transitive deps identically.
 # shellcheck source=docker/lib/source-detect.sh
 . "$REPO_DIR/docker/lib/source-detect.sh"
+# --install-match-db and --remove-match-db (host side; the container steps are in match-db-steps.sh).
+# shellcheck source=docker/lib/match-db.sh
+. "$REPO_DIR/docker/lib/match-db.sh"
+# The local match engine that --identify-vendored starts (host side).
+# shellcheck source=docker/lib/match-engine.sh
+. "$REPO_DIR/docker/lib/match-engine.sh"
 
 SERVER_URL="${API_URL:-http://host.docker.internal:8081}"
 DEFAULT_API_KEY="${API_KEY:-odt_YOUR_REAL_API_KEY_HERE}"
@@ -385,6 +391,15 @@ UI_MOUNTS=()
 # ========================================================
 # Parse arguments
 # ========================================================
+# Install and remove exclude each other and every scan option: checked first,
+# so a bad mix fails before anything is done.
+for _arg in "$@"; do
+    case "$_arg" in
+        --install-match-db|--remove-match-db|--no-match-index|--match-db-from)
+            match_db_prescan "$@" || exit $?
+            break ;;
+    esac
+done
 while [[ "$#" -gt 0 ]]; do
     case $1 in
         --project) PROJECT_NAME="$2"; shift ;;
@@ -451,6 +466,10 @@ while [[ "$#" -gt 0 ]]; do
         # The judgements mark rows of the security report, so it asks for that report too.
         --reachability) REACHABILITY="true"; GENERATE_SECURITY="true"; SECURITY_REQUESTED="true" ;;
         --identify-vendored) IDENTIFY_VENDORED="true" ;;
+        --install-match-db) MATCH_DB_ACTION="install" ;;
+        --remove-match-db) MATCH_DB_ACTION="remove" ;;
+        --match-db-from) MATCH_DB_FROM+=("$2"); shift ;;
+        --no-match-index) match_db_no_index ;;
         --verify-weights) VERIFY_WEIGHTS="true" ;;
         --sign) SIGN_SBOM="true" ;;
         --byte-stable) BYTE_STABLE="true" ;;
@@ -776,10 +795,40 @@ Options:
                          that has no package manager. Matches file fingerprints
                          against the engine set by SCANOSS_API_URL, or the
                          SCANOSS commercial service when only SCANOSS_API_KEY
-                         is set (the public OSSKB service, used when neither
-                         is set, is suspended; a scanoss.json in the target is
-                         not read; sends hashes, not source). See
+                         is set; with neither, against the local match
+                         database (--install-match-db) in an engine this
+                         command starts and removes. Without an installed
+                         database the public OSSKB service is contacted,
+                         which is suspended. A scanoss.json in the target is
+                         not read; sends hashes, not source. See
                          https://sktelecom.github.io/bomlens/guides/identify-vendored/
+  --install-match-db     Install the local match database for --identify-vendored
+                         into Docker volumes, with the line index of the same
+                         version. Downloads the latest release (file edition)
+                         and checks its signature and hashes; a bundle that fails
+                         a check is not installed. Needs about 32 GB free in
+                         Docker's storage (file edition: 0.8 GB archive and
+                         19.8 GB unpacked; line index: 1.2 GB archive and 8.6 GB
+                         unpacked; 1 GiB margin). An update keeps the installed
+                         version until the new one works, so it needs the same
+                         room on top of it; --remove-match-db first needs no
+                         more than a first install. Runs on its own, without scan options. Needs a
+                         rootful Docker engine (not rootless Docker or Podman).
+                         Until a release is published, install from a bundle
+                         folder with --match-db-from.
+  --match-db-from <folder>
+                         With --install-match-db: install from a bundle folder on
+                         this machine instead of downloading. The folder holds
+                         SHA256SUMS, SHA256SUMS.sigstore.json, manifest.json and
+                         the data files, or it has file, full or index subfolders
+                         of that kind. Repeat the option for several folders. A
+                         folder without the index bundle installs the database
+                         only, and says so.
+  --no-match-index       With --install-match-db: leave out the line index (about
+                         9 GB), which lets a match name the release it comes from.
+                         An index that is already installed stays.
+  --remove-match-db      Remove every installed match database edition, the line
+                         index and leftovers of an interrupted install.
   --verify-weights       With --model: download the repo's pickle-format weight
                          files (.bin/.pt/.pth/.ckpt — the ones that execute code
                          on load) and run the same local picklescan verification
@@ -1031,11 +1080,20 @@ Environment:
                          SYFT_REGISTRY_AUTH_PASSWORD (or _TOKEN, _AUTHORITY);
                          passed by name only
   SCANOSS_API_URL        Vendored-OSS endpoint for --identify-vendored
-                         (without it and SCANOSS_API_KEY, the suspended
-                         public OSSKB API is contacted; set a self-hosted
-                         SCANOSS engine)
+                         (without it, SCANOSS_API_KEY and an installed match
+                         database, the suspended public OSSKB API is
+                         contacted; set a self-hosted SCANOSS engine)
   SCANOSS_API_KEY        Credential for SCANOSS_API_URL (if the endpoint needs one);
                          alone, it selects the SCANOSS commercial service
+  BOMLENS_MATCH_ENGINE   With --identify-vendored: off never starts the local
+                         match engine (leave unset for automatic). Any other
+                         value is an error.
+  BOMLENS_MATCH_ENGINE_IMAGE
+                         With --install-match-db or the local engine: the
+                         match engine image (default:
+                         ghcr.io/sktelecom/bomlens-match-engine, the tag of this
+                         version). SBOM_SCANNER_IMAGE sets the image that checks
+                         the bundle; SBOM_PULL applies to both.
   API_URL                Upload server base URL (DT server, or TRUSCA base)
   API_KEY                Upload credential (DT: X-Api-Key; TRUSCA: Bearer token)
   UPLOAD_TARGET          dependency-track (default) | trusca
@@ -1062,6 +1120,12 @@ EOF
     esac
     shift
 done
+
+# The match database commands need no project, version or scan check.
+if [ -n "$MATCH_DB_ACTION" ]; then
+    match_db_main || exit $?
+    exit 0
+fi
 
 # A saved default for the SBOM author, so it need not be typed on every scan.
 # Read as data (one `sbom_author=<name>` line), never sourced. --sbom-author and
@@ -1636,6 +1700,8 @@ if [ "$UI_MODE" = "true" ]; then
     # The match service's address and key, by name only so the key stays off the
     # command line; docker skips one that is unset.
     ORIGIN_ENV_FLAGS+=(-e SCANOSS_API_URL -e SCANOSS_API_KEY)
+    # The local match engine for scans with vendored identification: off, or the engine image.
+    ORIGIN_ENV_FLAGS+=(-e BOMLENS_MATCH_ENGINE -e BOMLENS_MATCH_ENGINE_IMAGE)
     # The web UI's source scans pull the cdxgen images from the same mirror,
     # and follow SBOM_PULL when a Java rerun needs another image.
     CDXGEN_ENV_FLAGS=(-e CDXGEN_IMAGE_PREFIX -e CDXGEN_JAVA_IMAGE -e SBOM_PULL -e BOMLENS_OS_LICENSES -e BOMLENS_ROOTFS_INCLUDE_CONTAINER_STORES)
@@ -2495,6 +2561,8 @@ cleanup() {
         "${DOCKER_ENV[@]}" docker rm -f "$RUNNING_CONTAINER_NAME" >/dev/null 2>&1 || true
         RUNNING_CONTAINER_NAME=""
     fi
+    # The local match engine and its network, after the scan container is gone.
+    me_cleanup || true
     # Once no container can write to the result folder any more.
     restore_protected_inputs
     for d in "${CLEANUP_DIRS[@]}"; do
@@ -2921,6 +2989,13 @@ java_fingerprint_env() {
 # HOST_UID/HOST_GID let the (root) container chown artifacts back to the calling
 # user, so Linux hosts/CI runners can read them (macOS Docker maps UIDs already).
 pp_env() {
+    local _pp_words
+    _pp_words="$(_pp_env_words)"
+    # The local match engine needs no key: its name is not passed at all.
+    [ -z "${ME_FLAGS:-}" ] || _pp_words="${_pp_words// -e SCANOSS_API_KEY / }"
+    printf '%s' "$_pp_words"
+}
+_pp_env_words() {
     # SCANOSS_API_KEY and API_KEY are forwarded by NAME ONLY (no =value), so the
     # secret never lands on the `docker run` argv where a local `ps` could read
     # it. Their values ride the exported shell env (see the export before each
@@ -3848,6 +3923,7 @@ if [ "$IDENTIFY_VENDORED" = "true" ]; then
         [ -z "$f" ] || [ -f "$f" ] || { log_error "SCANOSS_VERSION_INDEX / SCANOSS_DECISIONS: file not found: $f"; exit 1; }
     done
     [ -z "${SCANOSS_RAW_OUT:-}" ] || [ -d "$(dirname "$SCANOSS_RAW_OUT")" ] || { log_error "SCANOSS_RAW_OUT: folder not found: $(dirname "$SCANOSS_RAW_OUT")"; exit 1; }
+    me_validate_setting || exit 1
 fi
 if [ -n "$BINARY_KB_DECISIONS" ]; then
     if [ -z "$BINARY_KB_PATH" ]; then
@@ -5160,6 +5236,8 @@ EOF
         "$SCAN_INPUT_DIR") STAGE1_FINGERPRINT_ENV="$STAGE1_FINGERPRINT_ENV -e BOMLENS_FINGERPRINT_EXCLUDE=." ;;
         "$SCAN_INPUT_DIR"/*) STAGE1_FINGERPRINT_ENV="$STAGE1_FINGERPRINT_ENV -e BOMLENS_FINGERPRINT_EXCLUDE=\"${OUTPUT_HOST_DIR#"$SCAN_INPUT_DIR"/}\"" ;;
     esac
+    # --identify-vendored: the local match engine, when that is the chosen address.
+    me_prepare "$PP_IMAGE" || true
     export_scan_secrets
     SCAN_LOG_TMP="$(mktemp)"
     _pp_rc=0
@@ -5168,14 +5246,14 @@ EOF
     HIDE_CONTAINER_STAGES=1
     # Named, so a Ctrl+C or a signal that ends this script stops it in
     # cleanup() before an input it read is put back (restore_protected_inputs).
-    RUNNING_CONTAINER_NAME="bomlens-scan-$$-$RANDOM"
+    RUNNING_CONTAINER_NAME="${ME_SCAN_NAME:-bomlens-scan-$$-$RANDOM}"
     # shellcheck disable=SC2046
     eval run_container_logged "\"$SCAN_LOG_TMP\"" "$DOCKER_MSYS"docker run --rm \
         --name "\"$RUNNING_CONTAINER_NAME\"" --label bomlens.scan=cli \
         -v "\"$(hostpath "$SCAN_INPUT_DIR")\"":/src -v "\"$(hostpath "$OUTPUT_HOST_DIR")\"":/host-output \
         -w /host-output \
         --add-host=host.docker.internal:host-gateway \
-        -e MODE=POSTPROCESS -e BOMLENS_RUN_INPUT="$OUTPUT_FILE" -e NESTED_ROOTFS_HINT="\"$NESTED_ROOTFS_HINT\"" -e BOMLENS_DEEP_LICENSE_FALLBACK="\"${DEEP_LICENSE_FALLBACK_FROM:-}\"" -e BOMLENS_DEEP_CVE_FALLBACK="\"${DEEP_CVE_FALLBACK_FROM:-}\"" -e BOMLENS_INCLUDE_NON_SHIPPED${STAGE1_FALLBACK_ENV}${STAGE1_FINGERPRINT_ENV}${PP_ENV} $(pp_env)$(cosign_run)$(vex_run)$(declare_run)$(components_run)$(exclude_run)$(model_sbom_run)$(gate_run) \
+        -e MODE=POSTPROCESS -e BOMLENS_RUN_INPUT="$OUTPUT_FILE" -e NESTED_ROOTFS_HINT="\"$NESTED_ROOTFS_HINT\"" -e BOMLENS_DEEP_LICENSE_FALLBACK="\"${DEEP_LICENSE_FALLBACK_FROM:-}\"" -e BOMLENS_DEEP_CVE_FALLBACK="\"${DEEP_CVE_FALLBACK_FROM:-}\"" -e BOMLENS_INCLUDE_NON_SHIPPED${STAGE1_FALLBACK_ENV}${STAGE1_FINGERPRINT_ENV}${PP_ENV} $(pp_env)$(cosign_run)$(vex_run)$(declare_run)$(components_run)$(exclude_run)$(model_sbom_run)$(gate_run)${ME_FLAGS} \
         "\"$PP_IMAGE\"" || _pp_rc=$?
     RUNNING_CONTAINER_NAME=""
     HIDE_CONTAINER_STAGES=0
@@ -5192,6 +5270,7 @@ EOF
                 log_warn "Static detection could not read the lock file; scanning again with a build."
                 # The rerun reads the inputs from where the user named them.
                 restore_protected_inputs
+                me_reset
                 exec "$0" "${ORIG_ARGS[@]}" --detection build
             fi
             log_error "Static detection failed. Scan again with --detection build."

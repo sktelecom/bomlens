@@ -999,6 +999,9 @@ export interface DoneEvent {
     reviewData?: boolean;
     /** Sources per review tier. Absent when the server could not count them. */
     counts?: MatchCounts;
+    /** What the identification used, when it did not use an address or a key:
+     *  the local match database (edition and version), or why it was not used. */
+    source?: { source: string; edition?: string; version?: string; why?: string };
   } | null;
   /** The settings this scan ran with, for the "Re-scan" action. Absent on
    *  older payloads / history that predate the field. */
@@ -1575,6 +1578,30 @@ export interface Capabilities {
    *  entry points and the `#/lookup` route entirely rather than offering a
    *  screen that always fails. */
   externalLookup?: boolean;
+}
+
+/** Where the fingerprints of a scan with vendored identification go (GET /match-engine). */
+export interface MatchEngineStatus {
+  /** SCANOSS_API_URL is set on the server. */
+  address: boolean;
+  /** SCANOSS_API_KEY is set on the server. */
+  envKey: boolean;
+  /** BOMLENS_MATCH_ENGINE: automatic, off, or a value that is not valid. */
+  engine: "auto" | "off" | "invalid";
+  /** The installed local match database, read from the volume labels; null when
+   *  the server does not look (an address, a key, off, or no Docker socket). */
+  local: { state: "local" | "none" | "unavailable"; edition?: string; version?: string; why?: string } | null;
+}
+
+/** The match source as the server sees it; null when it cannot be read. */
+export async function getMatchEngine(): Promise<MatchEngineStatus | null> {
+  try {
+    const res = await fetch(apiUrl("/match-engine"));
+    if (!res.ok) return null;
+    return (await res.json()) as MatchEngineStatus;
+  } catch {
+    return null;
+  }
 }
 
 /** Which input types this running image supports (firmware needs the fw image). */

@@ -546,6 +546,17 @@ jobs:
         run: |
           bash tests/test-snippet-review.sh
           bash tests/test-snippet-versions.sh
+          bash tests/test-match-index-lookup.sh
+
+      # No Docker (docker, cosign and curl are stubbed): the match database
+      # install and remove commands, their lock and the bundle checks.
+      - name: Match database install unit tests
+        run: bash tests/test-match-db.sh
+
+      # No Docker (docker and curl are stubbed): the local match engine that a
+      # scan with --identify-vendored starts, its cleanup and its key handling.
+      - name: Local match engine unit tests
+        run: bash tests/test-match-engine.sh
 
       # No Docker (docker itself is stubbed): guards SBOM_PULL/ensure_image_fresh.
       # `docker run` only auto-pulls a MISSING image, so a once-pulled :latest

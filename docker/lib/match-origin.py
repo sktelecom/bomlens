@@ -495,6 +495,11 @@ def fetch(match, env=os.environ, gone=None):
     tries = []
     # The engine writes a single space when it knows no address.
     file_url = str(match.get("file_url") or "").strip()
+    # A scan made with the local match database sent nothing to any service, and the originals are not fetched
+    # from one now: no key is sent, and the public and commercial services are not asked.
+    local = env.get("BOMLENS_MATCH_SOURCE") == "local"
+    if local and host_of(file_url) in (DEFAULT_SERVICE_HOST, COMMERCIAL_SERVICE_HOST):
+        file_url = ""
     if file_url:
         tries.append(("file_url", lambda g: plain(file_url, g, _service_headers(file_url, env))))
     url = match.get("url")
@@ -526,6 +531,9 @@ def fetch(match, env=os.environ, gone=None):
         finally:
             _SLOTS.release()
     if not failures:
+        if local:
+            raise OriginError("not_found", "this scan used the local match database, which holds no file contents, "
+                              "and the match names no other place to get the original from")
         raise OriginError("not_found", "the match result names no place to get the original from")
     raise min(failures, key=lambda e: e.rank)
 

@@ -729,6 +729,9 @@ in_log "-e CDXGEN_IMAGE_PREFIX" && in_log "-e CDXGEN_JAVA_IMAGE" && in_log "-e S
   && in_log "-e BOMLENS_ROOTFS_INCLUDE_CONTAINER_STORES" \
   && pass "CDXGEN_IMAGE_PREFIX, CDXGEN_JAVA_IMAGE, SBOM_PULL, BOMLENS_OS_LICENSES and BOMLENS_ROOTFS_INCLUDE_CONTAINER_STORES passed to the web UI container" \
   || { fail "CDXGEN_IMAGE_PREFIX passed to the web UI container" "rc=$RC"; show; }
+in_log "-e BOMLENS_MATCH_ENGINE " && in_log "-e BOMLENS_MATCH_ENGINE_IMAGE" && ! in_log "BOMLENS_MATCH_ENGINE=" \
+  && pass "BOMLENS_MATCH_ENGINE and BOMLENS_MATCH_ENGINE_IMAGE passed to the web UI container by name only" \
+  || { fail "BOMLENS_MATCH_ENGINE passed to the web UI container by name" "rc=$RC"; show; }
 
 # The UI's security scans keep Trivy's database in SBOM_TRIVY_CACHE too, and a
 # proxy at the host's loopback address is not passed into the container.
@@ -2984,6 +2987,9 @@ CHECK_SH="$REPO/scripts/check-setup.sh"
 [ -f "$SCAN_BAT" ] && pass "scripts/bomlens.bat present" || fail "scripts/bomlens.bat present"
 if [ -f "$UI_BAT" ]; then
   grep -q "MODE=UI" "$UI_BAT"            && pass "bomlens-ui.bat sets MODE=UI"               || fail "bomlens-ui.bat sets MODE=UI"
+  grep -qE '^ +-e BOMLENS_MATCH_ENGINE \^' "$UI_BAT" && grep -qE '^ +-e BOMLENS_MATCH_ENGINE_IMAGE \^' "$UI_BAT" \
+    && pass "bomlens-ui.bat passes BOMLENS_MATCH_ENGINE and BOMLENS_MATCH_ENGINE_IMAGE to the web UI by name" \
+    || fail "bomlens-ui.bat passes BOMLENS_MATCH_ENGINE and BOMLENS_MATCH_ENGINE_IMAGE to the web UI by name"
   { grep -q 'set "GUARD_DIR=%LOCALAPPDATA%\\bomlens\\scan-guard"' "$UI_BAT" && grep -q ':/bomlens-state"' "$UI_BAT" \
       && grep -q '%GUARD_V% ^' "$UI_BAT"; } \
     && pass "bomlens-ui.bat mounts the guard-state folder the CLI and the app use at /bomlens-state" \

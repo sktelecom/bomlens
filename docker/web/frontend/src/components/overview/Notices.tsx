@@ -9,6 +9,7 @@ import { useTranslation } from "react-i18next";
 import { type DoneEvent, fileUrl } from "@/lib/api";
 import { gradeLabel, isIncomplete } from "@/lib/completeness";
 import { companyNetworkGuideUrl, IS_STATIC_DEMO } from "@/lib/demo";
+import { usedLocalEngine } from "@/lib/matchEngine";
 import { hasIncompleteSteps, pipelineStepLabelKey, splitFailedSteps } from "@/lib/pipelineSteps";
 import { inputSbomFileName, isAiScan } from "@/lib/results";
 import { scanWarningText } from "@/lib/scanWarnings";
@@ -342,7 +343,7 @@ export function OverviewNotices({ result }: { result: DoneEvent }) {
     notices.push({ id: "graph", variant: "warning", title: t("result.sbomGraphEmptyTitle"), testId: "sbom-graph-empty", body: t("result.sbomGraphEmptyBody") });
 
   if (result.scanoss?.status === "unavailable")
-    notices.push({ id: "scanossUnavailable", variant: "warning", title: t("result.scanossUnavailableTitle"), testId: "scanoss-unavailable", body: t("result.scanossUnavailableBody") });
+    notices.push({ id: "scanossUnavailable", variant: "warning", title: t("result.scanossUnavailableTitle"), testId: "scanoss-unavailable", body: usedLocalEngine(result.scanoss.source?.source) ? t("result.scanossUnavailableLocalBody") : t("result.scanossUnavailableBody") });
 
   if (notices.length === 0) return null;
 

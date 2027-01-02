@@ -410,6 +410,21 @@ self_container_id() {
 # kill) share one number.
 BOMLENS_CANCEL_GRACE="${BOMLENS_CANCEL_GRACE:-30}"
 
+# The vendored identification runs in the background and is waited for, so a cancel (TERM or INT) is acted
+# on at once: identify-vendored.sh is told, and ends the lookup container it may have started. A foreground
+# child would delay the trap until it finished on its own.
+run_vendored_step() {
+    local pid rc=0
+    VENDORED_DECISIONS_APPLIED_FILE="$MD_MARK" bash "$LIBDIR/identify-vendored.sh" "$@" &
+    pid=$!
+    trap 'kill -TERM "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; exit 143' TERM
+    trap 'kill -TERM "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; exit 130' INT
+    wait "$pid" || rc=$?
+    trap 'exit 143' TERM
+    trap 'exit 130' INT
+    return "$rc"
+}
+
 # SIBLING_CID: the cdxgen sibling container id while generate_sbom_cdxgen is
 # waiting on it, empty otherwise. Read by stop_sibling (below), called from
 # the INT/TERM trap generate_sbom_cdxgen sets while it runs.
@@ -2890,7 +2905,7 @@ if [ "$SOURCE_SCAN" = "true" ] && [ "${IDENTIFY_VENDORED:-false}" = "true" ] && 
     fi
     # The decisions file given for this scan, for the vendored step (match-decisions.sh).
     match_decisions_begin
-    if VENDORED_DECISIONS_APPLIED_FILE="$MD_MARK" bash "$LIBDIR/identify-vendored.sh" "$VENDORED_SRC" "$VEND_SBOM" "$PROJECT_VERSION"; then
+    if run_vendored_step "$VENDORED_SRC" "$VEND_SBOM" "$PROJECT_VERSION"; then
         _vend_status=ok
         VEND_N=$(jq '[.components[]?] | length' "$VEND_SBOM" 2>/dev/null || echo 0)
         # Reconcile against the package-manager scan before merging: drop vendored
