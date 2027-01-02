@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 import type { SourceType } from "./api";
-import { ACCEPT, composeRootfsTarget, TEXT_INPUT, UPLOAD_KIND } from "./useScanForm";
+import { ACCEPT, asSourceToSend, composeRootfsTarget, TEXT_INPUT, UPLOAD_KIND } from "./useScanForm";
 
 // useScanForm is a React hook. This repo's Vitest runs in the "node"
 // environment with no @testing-library/react or jsdom installed, so the
@@ -75,6 +75,18 @@ describe("ACCEPT", () => {
       expect(parts.every((p) => p.length > 1)).toBe(true);
       expect(parts.every((p) => p.startsWith("."))).toBe(true);
     }
+  });
+});
+
+describe("asSourceToSend", () => {
+  it("sends true only when the deep scan is offered, on, and the choice is made", () => {
+    expect(asSourceToSend(true, true, true)).toBe(true);
+  });
+
+  it("leaves it out otherwise, so an unrelated scan carries no flag", () => {
+    expect(asSourceToSend(true, true, false)).toBeUndefined();
+    expect(asSourceToSend(true, false, true)).toBeUndefined();
+    expect(asSourceToSend(false, true, true)).toBeUndefined();
   });
 });
 
