@@ -1,0 +1,412 @@
+{
+  "contract": {
+    "name": "bomlens-engine",
+    "version": "1.7.0"
+  },
+  "engine": {
+    "version": "1.19.8",
+    "image": null,
+    "image_digest": null
+  },
+  "input": {
+    "kind": "firmware",
+    "mode": "FIRMWARE",
+    "target": null
+  },
+  "run": {
+    "status": "succeeded",
+    "reason": null,
+    "started_at": "2027-01-02T09:10:28Z",
+    "ended_at": "2027-01-02T09:40:53Z",
+    "exit_code": 0
+  },
+  "steps": [
+    {
+      "id": "generate",
+      "status": "ok",
+      "reason": null,
+      "detail": null,
+      "started_at": "2027-01-02T09:10:28Z",
+      "ended_at": "2027-01-02T09:34:37Z",
+      "counts": {
+        "components": 58738
+      },
+      "stage": 2
+    },
+    {
+      "id": "stamp-metadata",
+      "status": "ok",
+      "reason": null,
+      "detail": null,
+      "started_at": "2027-01-02T09:34:38Z",
+      "ended_at": "2027-01-02T09:34:43Z",
+      "stage": 2
+    },
+    {
+      "id": "delivered-files",
+      "status": "ok",
+      "reason": null,
+      "detail": null,
+      "started_at": "2027-01-02T09:34:45Z",
+      "ended_at": "2027-01-02T09:34:47Z",
+      "stage": 2
+    },
+    {
+      "id": "docmeta",
+      "status": "ok",
+      "reason": null,
+      "detail": null,
+      "started_at": "2027-01-02T09:34:47Z",
+      "ended_at": "2027-01-02T09:34:50Z",
+      "stage": 2
+    },
+    {
+      "id": "component-versions",
+      "status": "ok",
+      "reason": null,
+      "detail": null,
+      "started_at": "2027-01-02T09:34:51Z",
+      "ended_at": "2027-01-02T09:34:51Z",
+      "stage": 2
+    },
+    {
+      "id": "normalize",
+      "status": "ok",
+      "reason": null,
+      "detail": null,
+      "started_at": "2027-01-02T09:34:51Z",
+      "ended_at": "2027-01-02T09:37:09Z",
+      "stage": 2
+    },
+    {
+      "id": "license-registry",
+      "status": "disabled",
+      "reason": null,
+      "detail": null,
+      "started_at": "2027-01-02T09:37:09Z",
+      "ended_at": "2027-01-02T09:37:09Z",
+      "stage": 2
+    },
+    {
+      "id": "enrich-cpe",
+      "status": "ok",
+      "reason": null,
+      "detail": null,
+      "started_at": "2027-01-02T09:37:12Z",
+      "ended_at": "2027-01-02T09:37:21Z",
+      "stage": 2
+    },
+    {
+      "id": "upstream-purl",
+      "status": "ok",
+      "reason": null,
+      "detail": null,
+      "started_at": "2027-01-02T09:37:21Z",
+      "ended_at": "2027-01-02T09:37:23Z",
+      "stage": 2
+    },
+    {
+      "id": "enrich-os-context",
+      "status": "ok",
+      "reason": null,
+      "detail": null,
+      "started_at": "2027-01-02T09:37:23Z",
+      "ended_at": "2027-01-02T09:37:23Z",
+      "stage": 2
+    },
+    {
+      "id": "enrich-distro-supplier",
+      "status": "ok",
+      "reason": null,
+      "detail": null,
+      "started_at": "2027-01-02T09:37:23Z",
+      "ended_at": "2027-01-02T09:37:24Z",
+      "stage": 2
+    },
+    {
+      "id": "enrich-maven-cpe",
+      "status": "ok",
+      "reason": null,
+      "detail": null,
+      "started_at": "2027-01-02T09:37:24Z",
+      "ended_at": "2027-01-02T09:37:25Z",
+      "stage": 2
+    },
+    {
+      "id": "enrich-github-cpe",
+      "status": "ok",
+      "reason": null,
+      "detail": null,
+      "started_at": "2027-01-02T09:37:25Z",
+      "ended_at": "2027-01-02T09:37:25Z",
+      "stage": 2
+    },
+    {
+      "id": "enrich-interpreter-cpe",
+      "status": "ok",
+      "reason": null,
+      "detail": null,
+      "started_at": "2027-01-02T09:37:25Z",
+      "ended_at": "2027-01-02T09:37:25Z",
+      "stage": 2
+    },
+    {
+      "id": "enrich-eol",
+      "status": "ok",
+      "reason": null,
+      "detail": null,
+      "started_at": "2027-01-02T09:37:25Z",
+      "ended_at": "2027-01-02T09:37:30Z",
+      "stage": 2
+    },
+    {
+      "id": "enrich-malicious",
+      "status": "ok",
+      "reason": null,
+      "detail": null,
+      "started_at": "2027-01-02T09:37:30Z",
+      "ended_at": "2027-01-02T09:37:34Z",
+      "stage": 2
+    },
+    {
+      "id": "enrich-staleness",
+      "status": "disabled",
+      "reason": null,
+      "detail": null,
+      "started_at": "2027-01-02T09:37:34Z",
+      "ended_at": "2027-01-02T09:37:34Z",
+      "stage": 2
+    },
+    {
+      "id": "conformance",
+      "status": "ok",
+      "reason": null,
+      "detail": null,
+      "started_at": "2027-01-02T09:37:35Z",
+      "ended_at": "2027-01-02T09:38:11Z",
+      "stage": 2
+    },
+    {
+      "id": "match-cpe",
+      "status": "ok",
+      "reason": null,
+      "detail": null,
+      "started_at": "2027-01-02T09:38:29Z",
+      "ended_at": "2027-01-02T09:38:38Z",
+      "counts": {
+        "offered": 57789,
+        "components": 2,
+        "cves": 1216
+      },
+      "stage": 2
+    },
+    {
+      "id": "scan-security",
+      "status": "ok",
+      "reason": null,
+      "detail": null,
+      "started_at": "2027-01-02T09:38:38Z",
+      "ended_at": "2027-01-02T09:39:43Z",
+      "stage": 2
+    },
+    {
+      "id": "deep-cve",
+      "status": "disabled",
+      "reason": null,
+      "detail": null,
+      "started_at": "2027-01-02T09:39:44Z",
+      "ended_at": "2027-01-02T09:39:44Z",
+      "stage": 2
+    },
+    {
+      "id": "go-vulndb",
+      "status": "ok",
+      "reason": null,
+      "detail": null,
+      "started_at": "2027-01-02T09:39:45Z",
+      "ended_at": "2027-01-02T09:39:45Z",
+      "counts": {
+        "components": 53,
+        "findings": 0,
+        "already_reported": 51
+      },
+      "stage": 2
+    },
+    {
+      "id": "generate-notice",
+      "status": "ok",
+      "reason": null,
+      "detail": null,
+      "started_at": "2027-01-02T09:39:45Z",
+      "ended_at": "2027-01-02T09:40:08Z",
+      "stage": 2
+    },
+    {
+      "id": "generate-risk-report",
+      "status": "ok",
+      "reason": null,
+      "detail": null,
+      "started_at": "2027-01-02T09:40:10Z",
+      "ended_at": "2027-01-02T09:40:36Z",
+      "stage": 2
+    },
+    {
+      "id": "sign",
+      "status": "disabled",
+      "reason": null,
+      "detail": null,
+      "started_at": "2027-01-02T09:40:39Z",
+      "ended_at": "2027-01-02T09:40:39Z",
+      "stage": 2
+    }
+  ],
+  "tools": {
+    "unblob": "26.3.30",
+    "syft": "1.57.2",
+    "cve-bin-tool": "3.4",
+    "trivy": "0.77.0"
+  },
+  "engines": [
+    "trivy",
+    "cve-bin-tool",
+    "go-vulndb"
+  ],
+  "data_sources": {
+    "trivy_db": {
+      "schema_version": 2,
+      "updated_at": "2026-12-31T07:08:14.143578721Z",
+      "downloaded_at": "2027-01-02T09:07:36.421896692Z"
+    },
+    "go_vulndb": {
+      "updated_at": "2026-12-16T21:59:06Z"
+    }
+  },
+  "outputs": [
+    {
+      "role": "sbom.cyclonedx",
+      "path": "RaspberryPiOsLite_2026-06-18_bom.json",
+      "sha256": "2db240b38ae3d204ba79af716d1affa88adc6bd82570220eaef7bc59e3d38168",
+      "bytes": 38506823
+    },
+    {
+      "role": "other",
+      "path": "RaspberryPiOsLite_2026-06-18_component-versions.template.csv",
+      "sha256": "5039a2bebf102228924b97b779dd2ef0f9e6f9a3fcbe76e1fb4f96e57c64a94a",
+      "bytes": 584
+    },
+    {
+      "role": "other",
+      "path": "RaspberryPiOsLite_2026-06-18_files.json",
+      "sha256": "4ff10cf476bdfa04c6426b3a34573a5eb2efa92f1cc590c40fac0a4e0020610e",
+      "bytes": 2323296
+    },
+    {
+      "role": "other",
+      "path": "RaspberryPiOsLite_2026-06-18_source.json",
+      "sha256": "adb3d758c7e41d320b132e3087fecae44fed8f59a4f31aa64a2625cf0e995939",
+      "bytes": 9106933
+    },
+    {
+      "role": "other",
+      "path": "RaspberryPiOsLite_2026-06-18_completeness.json",
+      "sha256": "8f090a79d1df93d0caf7ed7afe5e72885e20fb508347f6c14f1e6557303bd2bf",
+      "bytes": 185
+    },
+    {
+      "role": "vulnerabilities.all",
+      "path": "RaspberryPiOsLite_2026-06-18_security.json",
+      "sha256": "58ff26b2f8d343f647691beae10d1273d20888dbdaa36e7b8738b657e26bdefa",
+      "bytes": 47961058
+    },
+    {
+      "role": "vulnerabilities.trivy",
+      "path": "RaspberryPiOsLite_2026-06-18_security_trivy.json",
+      "sha256": "c63aa273fde7bccd0ba1fe9b96feea8dce8d74e7ec8cf8bce9e63fe7e7fe8cac",
+      "bytes": 46978665
+    },
+    {
+      "role": "other",
+      "path": "RaspberryPiOsLite_2026-06-18_security.md",
+      "sha256": "c2f45a17fffbe84d84403bb67b824f5cb0122b993b2acfb7e436bd17ae1aad6e",
+      "bytes": 1167399
+    },
+    {
+      "role": "other",
+      "path": "RaspberryPiOsLite_2026-06-18_security.html",
+      "sha256": "0702fe9465df7021043be55b6dbfe1765274a2e60f7eeeeb86c3c71242ac131f",
+      "bytes": 7111493
+    },
+    {
+      "role": "other",
+      "path": "RaspberryPiOsLite_2026-06-18_security_epss.json",
+      "sha256": "f28a6e6b5b5898fb1e745d92f82314c0f4106acb3edb67860207d3323a8e726d",
+      "bytes": 112266
+    },
+    {
+      "role": "other",
+      "path": "RaspberryPiOsLite_2026-06-18_NOTICE.txt",
+      "sha256": "b4256e3380196a15a5f0de793bf53407869199ad0e91ea355872e45dcb26cfe8",
+      "bytes": 711962
+    },
+    {
+      "role": "other",
+      "path": "RaspberryPiOsLite_2026-06-18_NOTICE.html",
+      "sha256": "ab7478ca76efa1c6e3efe828f883000871b18c9f0ef253b4908522b7e80e5e21",
+      "bytes": 948365
+    },
+    {
+      "role": "conformance",
+      "path": "RaspberryPiOsLite_2026-06-18_conformance.json",
+      "sha256": "0405844d8ae7f56c97e4476a8a99263a02396eb9ee89bbba401bcea4b5da0370",
+      "bytes": 61960
+    },
+    {
+      "role": "other",
+      "path": "RaspberryPiOsLite_2026-06-18_conformance.md",
+      "sha256": "6fd0741221005c29098e0202bf9cac317c70495b58747844b4c52940ace3b423",
+      "bytes": 20398
+    },
+    {
+      "role": "other",
+      "path": "RaspberryPiOsLite_2026-06-18_conformance.html",
+      "sha256": "796c76746bef8658057c00c50cbf2355b521adcab04de8c49eb223d4d04e5788",
+      "bytes": 59504
+    },
+    {
+      "role": "other",
+      "path": "RaspberryPiOsLite_2026-06-18_conformance.result",
+      "sha256": "51280dabfbc880cdc5f92cc2f4f22c8032de5aba401c3268250a11eeb2df1f73",
+      "bytes": 4
+    },
+    {
+      "role": "other",
+      "path": "RaspberryPiOsLite_2026-06-18_summary.result",
+      "sha256": "b53b2cf3c66c69200e99ef8f9d918d5af3837e44311c38fbeed8aecda9d76a74",
+      "bytes": 221
+    },
+    {
+      "role": "other",
+      "path": "RaspberryPiOsLite_2026-06-18_risk-report.md",
+      "sha256": "7e5dd6fa3f1d80d4c23fc295a583e44e7ce0c85173144370914cb62b0d31a327",
+      "bytes": 1176373
+    },
+    {
+      "role": "other",
+      "path": "RaspberryPiOsLite_2026-06-18_risk-report.html",
+      "sha256": "f5f207c50f659ca53e3ea646c3d5ca3c80bdee3de497f7629261fba44d9c7dd0",
+      "bytes": 5493062
+    },
+    {
+      "role": "vulnerabilities.other",
+      "path": "RaspberryPiOsLite_2026-06-18_security_cvebintool.json",
+      "sha256": "f1bc21029609d3830aa80d952fad20e73c45addf13bcd790e33efb12f71e30ad",
+      "bytes": 478074
+    },
+    {
+      "role": "vulnerabilities.other",
+      "path": "RaspberryPiOsLite_2026-06-18_security_govulndb.json",
+      "sha256": "c18e49ee8eed782d2a69173e961b3b6756bcebf5a3193caea4562d2df0fafeaf",
+      "bytes": 315
+    }
+  ]
+}
