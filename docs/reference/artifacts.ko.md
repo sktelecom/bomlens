@@ -318,6 +318,7 @@ Go 표준 라이브러리는 스캐너가 쓰는 `pkg:golang/stdlib@<버전>` �
 | `bomlens:scanoss:match` | 같음 | 일치율. 예: `100%` |
 | `bomlens:scanoss:purl` | 같음 | 일치한 프로젝트의 purl(있을 때) |
 | `bomlens:scanoss:cpe` | 같음 | 엔진이 준 CPE. 맞는 릴리스가 여럿이라 컴포넌트에 버전을 쓰지 않았을 때 남깁니다 |
+| `bomlens:filledFrom` | `--identify-vendored`, 매칭 결과가 이름만 나열된 컴포넌트를 채워 넣었을 때 | 간략한 기록(컴포넌트가 원래 가졌던 이름과 purl을 퍼센트 인코딩한 값, 매칭 결과가 추가한 필드와 속성의 이름. URL과 연락처는 담지 않음). 소스 일치 검토에서 그 매칭 결과를 제외하면 컴포넌트를 원래대로 되돌리는 데 쓴다 |
 | `bomlens:versionBasis` | 바이너리 지식 베이스, 또는 소스 일치 검토 | 베이스의 문자열이 한 릴리스에 맞으면 `kb-release-strings`, 사람의 결정으로 버전을 정했으면 `review` |
 | `bomlens:dependencySource` | Conan 프로젝트(루트의 `conanfile.txt`) | `conan graph`. 레시피가 요구해 `conan graph info`로 더한 패키지 |
 | `bomlens:bundleIdentifier` | iOS 앱 패키지 | 프레임워크 `Info.plist`의 번들 식별자 |

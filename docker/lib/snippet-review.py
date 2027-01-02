@@ -1119,6 +1119,96 @@ def cmd_apply_bom(args):
     return 0
 
 
+FILLED_PROP = "bomlens:filledFrom"
+# Properties written after the fill from what the match gave (licence class, end-of-life and staleness
+# checks, CPE source), and the ones of the match itself, which a restored entry does not keep.
+AFTER_FILL_PREFIXES = ("bomlens:licenseClass", "bomlens:licenseSource", "bomlens:eol", "bomlens:currency",
+                       "bomlens:cpeSource", "bomlens:staleness", "bomlens:cpeAlternates", "bomlens:cpeUnmapped", "bomlens:scanoss:")
+FILLED_FIELDS = ("licenses", "externalReferences", "supplier", "hashes")
+
+
+def filled_mark(c):
+    """True when reconcile-vendored.sh filled this component from a match."""
+    return any(isinstance(p, dict) and p.get("name") == FILLED_PROP for p in c.get("properties") or [])
+
+
+def filled_record(c):
+    """The record reconcile-vendored.sh wrote (name and purl before the fill, the fields and properties it
+    added, percent-encoded, no URL or contact), or None when it cannot be read."""
+    for p in c.get("properties") or []:
+        if isinstance(p, dict) and p.get("name") == FILLED_PROP:
+            try:
+                rec = json.loads(p.get("value") or "")
+            except ValueError:
+                return None
+            if not isinstance(rec, dict) or not all(isinstance(rec.get(k), list) for k in ("f", "a", "k")):
+                return None
+            if not all(isinstance(rec.get(k), str) for k in ("n", "p")):
+                return None
+            return rec
+    return None
+
+
+def restore_filled(c):
+    """The component as it was before the match filled it, with what was derived from the fill removed."""
+    rec = filled_record(c)
+    out = dict(c)
+    for k in ("version", "cpe") + (tuple(f for f in rec["f"] if f in FILLED_FIELDS) if rec is not None else ()):
+        out.pop(k, None)
+    if rec is not None:
+        out["name"] = urllib.parse.unquote(rec["n"])
+        earlier = urllib.parse.unquote(rec["p"])
+        if earlier:
+            out["purl"] = earlier
+        else:
+            out.pop("purl", None)
+        added, kept = set(rec["a"]), set(rec["k"])
+    else:
+        out["purl"] = "pkg:generic/" + str(c.get("name", ""))
+        added, kept = set(), set()
+    props = []
+    for p in c.get("properties") or []:
+        if not isinstance(p, dict):
+            props.append(p)
+            continue
+        n = p.get("name")
+        if n == FILLED_PROP:
+            continue
+        if n == "bomlens:layer":
+            if p.get("value") == "vendored" and ("bomlens:layer" in added or rec is None):
+                continue
+        elif n in added:
+            continue
+        elif isinstance(n, str) and n not in kept and n.startswith(AFTER_FILL_PREFIXES):
+            continue
+        elif rec is None and n in ("bomlens:identifiedBy", "bomlens:versionCandidates"):
+            continue
+        props.append(p)
+    if props:
+        out["properties"] = props
+    else:
+        out.pop("properties", None)
+    return out
+
+
+def drop_vulnerability_refs(bom, refs):
+    """Take the component refs out of the vulnerabilities' affects, and drop one left affecting nothing."""
+    if not refs or not isinstance(bom.get("vulnerabilities"), list):
+        return
+    left = []
+    for v in bom["vulnerabilities"]:
+        if isinstance(v, dict) and isinstance(v.get("affects"), list) and v["affects"]:
+            v["affects"] = [x for x in v["affects"] if not (isinstance(x, dict) and x.get("ref") in refs)]
+            if not v["affects"]:
+                continue
+        left.append(v)
+    bom["vulnerabilities"] = left
+
+
+def component_key(c):
+    return c.get("bom-ref") if isinstance(c.get("bom-ref"), str) and c.get("bom-ref") else (str(c.get("name", "")).lower(), c.get("purl"))
+
+
 def apply_to_bom(bom, raw, done):
     """(SBOM, summary) with the decisions applied to the components the match scan added; `bom` is
     changed in place. (None, {decisions, matched: 0, later}) when no decision holds for this scan."""
@@ -1135,13 +1225,20 @@ def apply_to_bom(bom, raw, done):
     comps = [c for c in bom.get("components") or [] if isinstance(c, dict)]
     others = [c for c in comps if not from_match(c)]
     declared = {str(c.get("name", "")).lower() for c in others}
-    reviewed, dropped, pending = review_components([c for c in comps if from_match(c)], items, done)
+    matched_in = [c for c in comps if from_match(c)]
+    reviewed, dropped, pending = review_components(matched_in, items, done)
     added = []
     for c in reviewed:
-        if str(c.get("name", "")).lower() in declared:
+        if str(c.get("name", "")).lower() in declared and not filled_mark(c):
             continue        # the package manager already lists it
         c.setdefault("bom-ref", c.get("purl") or f"vendored:{c.get('name')}")
         added.append(c)
+    # A match that reconcile-vendored.sh filled into a component the scan listed by name only goes back to
+    # that component when the review leaves it out, so the component is not lost with the match.
+    kept_keys = {component_key(c) for c in added}
+    restored = [restore_filled(c) for c in matched_in if filled_mark(c) and component_key(c) not in kept_keys]
+    others = others + restored
+    drop_vulnerability_refs(bom, {c.get("bom-ref") for c in restored if c.get("bom-ref")})
     gone = refs_of(comps) - refs_of(others + added)
     bom["components"] = others + added
     drop_refs(bom, gone)

@@ -124,6 +124,8 @@ YOCTO_READER_REFS=""
 # out. Only a lock that still names this process is removed.
 SOURCE_LOCK_DIR=""
 SOURCE_LOCK_HELD=0
+# The copy of the scan's SBOM the vendored step keeps while it may be changed (removed by the exit trap).
+PREFILL_SBOM=""
 # The software component count the report heads share (report_bom_facts in
 # report-common.sh), kept for this run only and removed by the exit trap below.
 BOMLENS_NCOMP_CACHE_DIR="$(mktemp -d "${TMPDIR:-/tmp}/bomlens-ncomp.XXXXXX" 2>/dev/null)" || BOMLENS_NCOMP_CACHE_DIR=""
@@ -132,6 +134,7 @@ entry_exit_trap() {
     local rc=$?
     set +e
     [ -z "${BOMLENS_NCOMP_CACHE_DIR:-}" ] || rm -rf -- "$BOMLENS_NCOMP_CACHE_DIR"
+    [ -z "${PREFILL_SBOM:-}" ] || rm -f "$PREFILL_SBOM"
     [ -z "$YOCTO_FILES_LIST" ] || rm -f "$YOCTO_FILES_LIST"
     [ -z "$YOCTO_READER_REFS" ] || rm -f "$YOCTO_READER_REFS"
     if [ "$SOURCE_LOCK_HELD" = 1 ] && [ "$(cat "$SOURCE_LOCK_DIR/pid" 2>/dev/null)" = "$$" ]; then
@@ -2919,11 +2922,17 @@ if [ "$SOURCE_SCAN" = "true" ] && [ "${IDENTIFY_VENDORED:-false}" = "true" ] && 
         _vend_status=ok
         VEND_N=$(jq '[.components[]?] | length' "$VEND_SBOM" 2>/dev/null || echo 0)
         # Reconcile against the package-manager scan before merging: drop vendored
-        # matches whose name a cdxgen/syft component already carries (see
+        # matches whose name a cdxgen/syft component already carries, and fill in
+        # the version of one the scan had listed by name only (see
         # reconcile-vendored.sh). Prevents duplicate pkg:github components / false
-        # CVEs when this option is enabled on a normal managed project.
+        # CVEs when this option is enabled on a normal managed project. The scan's
+        # SBOM is copied first: the fill changes it, and a failed merge puts it back.
+        PREFILL_SBOM=""
         if [ "${VEND_N:-0}" -gt 0 ]; then
-            DROPPED_N=$(bash "$LIBDIR/reconcile-vendored.sh" "$OUTPUT_FILE" "$VEND_SBOM")
+            PREFILL_SBOM="${OUTPUT_FILE}.prefill"
+            cp -p "$OUTPUT_FILE" "$PREFILL_SBOM" 2>/dev/null || cp "$OUTPUT_FILE" "$PREFILL_SBOM" 2>/dev/null \
+                || { rm -f "$PREFILL_SBOM"; PREFILL_SBOM=""; }
+            DROPPED_N=$(bash "$LIBDIR/reconcile-vendored.sh" "$OUTPUT_FILE" "$VEND_SBOM") || DROPPED_N=0
             [ "${DROPPED_N:-0}" -gt 0 ] && echo "[INFO] vendored: reconciled ${DROPPED_N} match(es) already covered by the package-manager scan."
             VEND_N=$(jq '[.components[]?] | length' "$VEND_SBOM" 2>/dev/null || echo 0)
         fi
@@ -2935,10 +2944,15 @@ if [ "$SOURCE_SCAN" = "true" ] && [ "${IDENTIFY_VENDORED:-false}" = "true" ] && 
                 echo "[WARN] merge of vendored components failed; keeping the original SBOM." >&2
                 _vend_status=failed
                 rm -f "${OUTPUT_FILE}.merged"
+                [ -z "$PREFILL_SBOM" ] || [ ! -s "$PREFILL_SBOM" ] || mv -f "$PREFILL_SBOM" "$OUTPUT_FILE"
             fi
+        elif [ -n "$PREFILL_SBOM" ] && [ -s "$PREFILL_SBOM" ] && ! cmp -s "$PREFILL_SBOM" "$OUTPUT_FILE"; then
+            echo "[INFO] vendored: every match was filled into, or covered by, a component the scan already listed; nothing is left to merge."
         else
             echo "[INFO] no new vendored open source to add (after reconciliation)."
         fi
+        [ -z "$PREFILL_SBOM" ] || rm -f "$PREFILL_SBOM"
+        PREFILL_SBOM=""
     fi
     _vend_reason=""
     if [ "$_vend_status" = failed ]; then _vend_reason=failed; fi
