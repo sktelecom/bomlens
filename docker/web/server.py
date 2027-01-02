@@ -3278,8 +3278,11 @@ def adopt_existing_runs():
     after that has no record and opens as received. A results folder used for
     the first time after another one was adopted (the UI was started with
     another SBOM_OUTPUT_DIR first) has only its SBOMs from before that first
-    adoption (RUN_RECORD_ADOPTED) recorded. An SBOM that already has a record
-    keeps it. Returns the number of SBOM files recorded, or None when it did
+    adoption (RUN_RECORD_ADOPTED) recorded. A results folder where any SBOM
+    already has a record (a server that writes records used it, such as the
+    one before the per-folder markers) gets its marker and nothing else: a
+    result copied into it since, even with its old time kept, stays received.
+    Returns the number of SBOM files recorded, or None when it did
     not run."""
     d = run_record_dir(create=True)
     if d is None:
@@ -3299,31 +3302,44 @@ def adopt_existing_runs():
         delay = float(os.environ.get("BOMLENS_ADOPT_DELAY", "") or 0)
     except ValueError:
         delay = 0
-    if names:
-        print("[ui] recording the scan mode of the results already in the output folder (%d folder(s))"
-              % len(names), flush=True)
-    for i, name in enumerate(names, 1):
-        if delay > 0:
-            time.sleep(delay)
-        if i % 100 == 0:
-            print("[ui] recording the scan mode of earlier results: %d of %d" % (i, len(names)), flush=True)
+    files = []
+    for name in names:
         rd = run_dir(name)
         if not rd or not os.path.isdir(rd):
             continue
-        mode = _legacy_scan_mode(name)
-        if mode is None:
-            continue
         for suffix in ("_bom.json", "_bom.reviewed.json"):
             p = run_file(name, suffix)
-            if not p or not os.path.isfile(p) or os.path.dirname(p) != rd:
+            if p and os.path.isfile(p) and os.path.dirname(p) == rd:
+                files.append((name, p))
+    # A results folder where a scan already recorded an SBOM was used by a
+    # server that writes records: every result put in it since is one that
+    # server left unrecorded on purpose (received), even one copied in with
+    # its old time kept. Only the marker is written for it.
+    seen_by_recorder = any(recorded_file_mode(p) is not None for _, p in files)
+    if names and not seen_by_recorder:
+        print("[ui] recording the scan mode of the results already in the output folder (%d folder(s))"
+              % len(names), flush=True)
+    modes = {}
+    done_names = set()
+    for name, p in ([] if seen_by_recorder else files):
+        if name not in done_names:
+            done_names.add(name)
+            if delay > 0:
+                time.sleep(delay)
+            if len(done_names) % 100 == 0:
+                print("[ui] recording the scan mode of earlier results: %d of %d" % (len(done_names), len(names)),
+                      flush=True)
+            modes[name] = _legacy_scan_mode(name)
+        mode = modes[name]
+        if mode is None:
+            continue
+        try:
+            if cutoff is not None and os.stat(p).st_mtime > cutoff:
                 continue
-            try:
-                if cutoff is not None and os.stat(p).st_mtime > cutoff:
-                    continue
-            except OSError:
-                continue
-            if recorded_file_mode(p) is None and record_file_mode(p, mode):
-                count += 1
+        except OSError:
+            continue
+        if recorded_file_mode(p) is None and record_file_mode(p, mode):
+            count += 1
     now = int(time.time())
     for path in ([os.path.join(d, RUN_RECORD_ADOPTED)] if cutoff is None else []) + [marker]:
         try:

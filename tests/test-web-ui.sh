@@ -7973,6 +7973,48 @@ if ma_start "$MB_OTHER" "$MB_STATE"; then
 else
     fail "the adoption server did not start with the first results folder" "$(tail -5 "$WORK/mr-server.log")"
 fi
+# Upgrade from the server that kept one marker per state folder: the folder
+# it adopted already has records, so it only gets its own marker, and a
+# result copied in after that adoption with its old time kept (cp -p, unzip)
+# stays received. A results folder first seen later, where no SBOM has a
+# record, is adopted up to the first adoption's time.
+MC_STATE="$WORK/mc-state"; MC_OUT="$WORK/mc-out"; MC_NEW="$WORK/mc-new"
+mkdir -p "$MC_STATE"
+cp -r "$WORK/ma-out-nostate" "$MC_OUT"
+touch -d '5 days ago' "$MC_OUT"/*/*_bom.json
+if ma_start "$MC_OUT" "$MC_STATE"; then
+    mr_stop
+    rm -f "$MC_STATE"/run-records/.adopted-*
+    printf '{"adopted": 2, "at": %s}' "$(date -d '4 days ago' +%s)" > "$MC_STATE/run-records/.adopted"
+    mkdir -p "$MC_OUT/malate_1.0"
+    cp "$WORK/malate.bom.json" "$MC_OUT/malate_1.0/malate_1.0_bom.json"
+    printf '%s' '{"source":"sbom-merge","mode":"MERGE"}' > "$MC_OUT/malate_1.0/.scanmeta.json"
+    touch -d '6 days ago' "$MC_OUT/malate_1.0/malate_1.0_bom.json"
+    if ma_start "$MC_OUT" "$MC_STATE"; then
+        mr_check malate_1.0 false evil,hidden,lodash && mr_check maold_1.0 true hidden,lodash "layer-marks: trusted" \
+            && [ "$(find "$MC_STATE/run-records" -name '.adopted-*' | wc -l)" = 1 ] \
+            && pass "on upgrade, a results folder that already has records gets its marker only: a result copied in later with its old time kept stays received" \
+            || fail "an upgrade adopted a results folder that already had records again"
+        mr_stop
+    else
+        fail "the adoption server did not start after the upgrade" "$(tail -5 "$WORK/mr-server.log")"
+    fi
+    mkdir -p "$MC_NEW"
+    cp -r "$WORK/ma-out-nostate/maold_1.0" "$MC_NEW/"
+    # Other bytes than the copy adopted above, so no record matches it.
+    printf '\n' >> "$MC_NEW/maold_1.0/maold_1.0_bom.json"
+    touch -d '5 days ago' "$MC_NEW/maold_1.0/maold_1.0_bom.json"
+    if ma_start "$MC_NEW" "$MC_STATE"; then
+        mr_check maold_1.0 true hidden,lodash "layer-marks: trusted" \
+            && pass "a results folder first seen later, with no record in it, is adopted" \
+            || fail "a new results folder with no records was not adopted"
+        mr_stop
+    else
+        fail "the adoption server did not start with a new results folder" "$(tail -5 "$WORK/mr-server.log")"
+    fi
+else
+    fail "the adoption server did not start (upgrade)" "$(tail -5 "$WORK/mr-server.log")"
+fi
 if ma_start "$WORK/ma-out-nostate" "$WORK/no-such-state"; then
     mr_check maold_1.0 false evil,hidden,lodash && [ ! -e "$WORK/no-such-state" ] \
         && [ ! -e "$WORK/ma-out-nostate/.adopted" ] \
