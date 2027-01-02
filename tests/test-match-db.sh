@@ -60,7 +60,7 @@ case "$1" in
     image)
         [ -z "${STUB_NO_IMAGE:-}" ] || case "$3" in *$STUB_NO_IMAGE*) exit 1 ;; esac
         exit 0 ;;
-    pull) echo "pull $2" >> "$S/pulls.log"; exit 0 ;;
+    pull) echo "pull $2" >> "$S/pulls.log"; [ -z "${STUB_PULL_FAIL:-}" ] || { echo denied >&2; exit 1; }; exit 0 ;;
     volume)
         sub="$2"; shift 2
         [ "${STUB_VOLUME_FAIL:-}" != "$sub" ] || { echo "Cannot connect to the Docker daemon" >&2; exit 1; }
@@ -344,6 +344,10 @@ SBOM_PULL=never STUB_NO_IMAGE=bomlens-match-engine cli --install-match-db --matc
 newenv; mkbundle "$WORK/src/file" file 2027.01
 STUB_NO_IMAGE=bomlens-match-engine cli --install-match-db --match-db-from "$WORK/src/file"
 has "$FAKE_DOCKER_DIR/pulls.log" "bomlens-match-engine" && pass "a missing image is pulled (SBOM_PULL=missing)" || fail "pull of a missing image"
+STUB_PULL_FAIL=1 STUB_NO_IMAGE=bomlens-match-engine cli --install-match-db --match-db-from "$WORK/src/file"
+[ "$RC" -ne 0 ] && has "$WORK/err" "may not be published yet" && pass "a refused engine image download says it may not be published yet" || fail "refused engine image" "rc=$RC $(cat "$WORK/err")"
+STUB_PULL_FAIL=1 STUB_NO_IMAGE=mirror/engine BOMLENS_MATCH_ENGINE_IMAGE="registry.example/mirror/engine:9" cli --install-match-db --match-db-from "$WORK/src/file"
+[ "$RC" -ne 0 ] && has "$WORK/err" "Failed to pull" && ! has "$WORK/err" "may not be published yet" && pass "another image's refused download does not say so" || fail "refused mirror image" "rc=$RC $(cat "$WORK/err")"
 
 echo "== path with spaces, Korean characters and a comma"
 newenv; P="$WORK/src/번들 폴더, 하나"; mkbundle "$P" file 2027.01

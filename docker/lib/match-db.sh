@@ -143,6 +143,14 @@ _md_check_runtime() {
     return 0
 }
 
+# The match engine image of a version may not be published yet; the registry then answers "denied".
+_md_pull_hint() {
+    case "$1" in
+        ghcr.io/sktelecom/bomlens-match-engine:*)
+            printf '%s' "This image may not be published yet: see https://sktelecom.github.io/bomlens/guides/identify-vendored/. Otherwise: " ;;
+    esac
+}
+
 # _md_ensure_image <image>: SBOM_PULL as for the other images (missing, always, never).
 _md_ensure_image() {
     local img="$1"
@@ -152,11 +160,11 @@ _md_ensure_image() {
                 || { _md_fail "Image not found and SBOM_PULL=never (no network is touched): $img" "Pull it once first: docker pull $img"; return 1; } ;;
         always)
             echo "[INFO] Pulling $img (SBOM_PULL=always)..."
-            _md_docker pull "$img" >/dev/null || { _md_fail "Failed to pull $img." "Check the image name, the network and the registry sign-in, then run this again."; return 1; } ;;
+            _md_docker pull "$img" >/dev/null || { _md_fail "Failed to pull $img." "$(_md_pull_hint "$img")Check the image name, the network and the registry sign-in, then run this again."; return 1; } ;;
         *)
             if ! _md_docker image inspect "$img" >/dev/null 2>&1; then
                 echo "[INFO] Downloading $img (first use)..."
-                _md_docker pull "$img" >/dev/null || { _md_fail "Failed to pull $img." "Check the network and the registry sign-in, or set BOMLENS_MATCH_ENGINE_IMAGE / SBOM_SCANNER_IMAGE to an image you have."; return 1; }
+                _md_docker pull "$img" >/dev/null || { _md_fail "Failed to pull $img." "$(_md_pull_hint "$img")Check the network and the registry sign-in, or set BOMLENS_MATCH_ENGINE_IMAGE / SBOM_SCANNER_IMAGE to an image you have."; return 1; }
             fi ;;
     esac
 }
