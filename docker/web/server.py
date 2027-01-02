@@ -9933,7 +9933,7 @@ class BuildBroker:
         for _ in range(5):
             tmp = ".resp-%d-%s.tmp" % (n, secrets.token_hex(8))
             try:
-                fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o644,
+                fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600,
                              dir_fd=self.dir_fd)
             except FileExistsError:
                 continue
@@ -9951,7 +9951,7 @@ class BuildBroker:
 
     def _open_log(self, n):
         """log-<n>.txt, made here (O_EXCL, no link followed): a file object."""
-        fd = os.open("log-%d.txt" % n, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o644,
+        fd = os.open("log-%d.txt" % n, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600,
                      dir_fd=self.dir_fd)
         return os.fdopen(fd, "wb", buffering=0)
 
@@ -10099,7 +10099,7 @@ class BuildBroker:
         tool = shutil.which("govulncheck") if reachability else None
         if tool:
             shutil.copyfile(tool, os.path.join(d, "govulncheck"))
-            os.chmod(os.path.join(d, "govulncheck"), 0o755)
+            os.chmod(os.path.join(d, "govulncheck"), 0o700)
             nonce = secrets.token_hex(8)
             args += ["-e", "BOMLENS_REACHABILITY=true",
                      "-e", "BOMLENS_GOVULNCHECK=%s/govulncheck" % BROKER_TOOLS_TARGET,
