@@ -410,6 +410,16 @@ self_container_id() {
 # kill) share one number.
 BOMLENS_CANCEL_GRACE="${BOMLENS_CANCEL_GRACE:-30}"
 
+# The files of the vendored identification stay where they were written and are not in ARTIFACTS, so they
+# are handed to the host user here.
+handback_vendored_files() {
+    local f
+    owner_handback_wanted || return 0
+    for f in "${OUT_PREFIX}"_vendored*; do
+        [ ! -f "$f" ] || [ -L "$f" ] || chown "${HOST_UID}:${HOST_GID}" "$f" 2>/dev/null || true
+    done
+}
+
 # The vendored identification runs in the background and is waited for, so a cancel (TERM or INT) is acted
 # on at once: identify-vendored.sh is told, and ends the lookup container it may have started. A foreground
 # child would delay the trap until it finished on its own.
@@ -2938,6 +2948,7 @@ if [ "$SOURCE_SCAN" = "true" ] && [ "${IDENTIFY_VENDORED:-false}" = "true" ] && 
     if [ "${BOMLENS_KEEP_MATCHES:-}" = "true" ] && [ -s "${OUT_PREFIX}_vendored_raw.json" ]; then
         bash "$LIBDIR/write-match-review.sh" "$OUT_PREFIX" "$VENDORED_SRC"
     fi
+    handback_vendored_files
 elif [ "$SOURCE_SCAN" = "true" ] && [ "${IDENTIFY_VENDORED:-false}" = "true" ]; then
     er_record vendored skipped no_input "no source tree at $VENDORED_SRC"
 elif [ "$SOURCE_SCAN" = "true" ]; then

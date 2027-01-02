@@ -257,7 +257,7 @@ fail_case_not "HTTP 410 from a set endpoint is not the suspension" "$BARE_410" "
 fail_case_not "HTTP 410 from the commercial host chosen by a key alone is not the suspension" "$BARE_410" "OSSKB service is suspended" "scanoss-py said: ERROR: The SCANOSS API returned the following error: HTTP 410" SCANOSS_API_KEY=k
 fail_case_not "HTTP 410 with an unused SCANOSS_SCAN_URL and a key comes from the commercial host" "$BARE_410" "OSSKB service is suspended" "scanoss-py said: ERROR: The SCANOSS API returned the following error: HTTP 410" SCANOSS_SCAN_URL=https://engine.example.test SCANOSS_API_KEY=k
 fail_case_not "a final 403 is not hidden by an earlier OSSKB_SUSPENDED retry" "Warning: Error response code 410 ({\"error\":{\"code\":\"OSSKB_SUSPENDED\"}}) from https://engine.example.test/scan/direct. Retrying...
-ERROR: The SCANOSS API returned the following error: HTTP 403, x" "OSSKB service is suspended" "Check SCANOSS_API_KEY" SCANOSS_API_URL=https://engine.example.test
+ERROR: The SCANOSS API returned the following error: HTTP 403, x" "OSSKB service is suspended" "ask its operator whether this computer may use it" SCANOSS_API_URL=https://engine.example.test
 fail_case_not "the host named in the retry warning decides, not the settings" "Warning: Error response code 410 (x) from https://engine.example.test/scan/direct. Retrying...
 $BARE_410" "OSSKB service is suspended" "HTTP 410"
 out="$(run_fail "$BARE_410" SCANOSS_API_URL=https://engine.example.test >/dev/null; jq -r '.metadata.properties[] | select(.name == "bomlens:scanoss:status") | .value' "$WORK/fail-out.json")"
@@ -265,6 +265,33 @@ out="$(run_fail "$BARE_410" SCANOSS_API_URL=https://engine.example.test >/dev/nu
 fail_case "HTTP 504 reads as a busy service" "ERROR: The SCANOSS API returned the following error: HTTP 504, --" "busy or unavailable (HTTP 504)"
 fail_case "HTTP 429 reads as the request limit" "ERROR: The SCANOSS API returned the following error: HTTP 429, x" "request limit was reached"
 fail_case "HTTP 403 points at the key" "ERROR: The SCANOSS API returned the following error: HTTP 403, x" "Check SCANOSS_API_KEY"
+fail_case "HTTP 403 from a set address with a key points at the key" "ERROR: The SCANOSS API returned the following error: HTTP 403, x" "(HTTP 403). Check SCANOSS_API_KEY" SCANOSS_API_URL=https://engine.example.test SCANOSS_API_KEY=k
+fail_case "an address that does not answer is named" "Warning: ConnectTimeout communicating with https://engine.example.test/scan/direct. Retrying...
+ERROR: The SCANOSS API request timed out (ConnectTimeout) for https://engine.example.test/scan/direct" "no connection to engine.example.test" SCANOSS_API_URL=https://engine.example.test
+fail_case_not "an answer that takes too long is not a missing connection" "ERROR: The SCANOSS API request timed out (ReadTimeout) for https://engine.example.test/scan/direct" "no connection to" "timed out (ReadTimeout)" SCANOSS_API_URL=https://engine.example.test
+if python3 -c 'import requests' 2>/dev/null; then
+    out="$(PYTHONDONTWRITEBYTECODE=1 python3 - "$ROOT_DIR/docker/lib" 2>&1 <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1])
+import requests, scanoss_client
+seen = []
+def fake(self, request, **kwargs):
+    seen.append(kwargs["timeout"])
+    raise requests.exceptions.ConnectTimeout("x")
+requests.Session.send = fake
+scanoss_client.limit_connect()
+for value in (180, 3, None, (7, 60)):
+    try:
+        requests.Session().post("http://127.0.0.1:9/x", timeout=value)
+    except requests.exceptions.ConnectTimeout:
+        pass
+print(seen)
+PY
+)"
+    [ "$out" = "[(10, 180), (3, 3), (10, None), (7, 60)]" ] && pass "the connection has its own short limit and the answer keeps the client's" || fail "connection limit: $out"
+else
+    echo "  SKIP: no requests module for the connection limit"
+fi
 fail_case "a retried 504 does not hide a later error" "Warning: Error response code 504 (x). Retrying...
 ERROR: read timed out" "scanoss-py said: ERROR: read timed out"
 fail_case "another error is quoted, not the generic last line" "ERROR: name resolution failed" "scanoss-py said: ERROR: name resolution failed"
@@ -272,6 +299,18 @@ fail_case "a bare HTTP 410 from api.osskb.org written with case, port and traili
 fail_case "a retry warning naming api.osskb.org:443 reads as the suspension" "Warning: Error response code 410 (x) from https://api.osskb.org:443/scan/direct. Retrying...
 $BARE_410" "$SUSPENDED_TEXT"
 fail_case_not "only the first status of the final error counts" "ERROR: The SCANOSS API returned the following error: HTTP 403, previous HTTP 410" "OSSKB service is suspended" "refused the request (HTTP 403). Check SCANOSS_API_KEY"
+
+echo "== the files of the identification belong to the user of the scan =="
+out="$( set +e
+    eval "$(sed -n '/^handback_vendored_files() {/,/^}/p' "$ROOT_DIR/docker/entrypoint.sh")"
+    chown() { echo "$1 ${2##*/}"; }
+    owner_handback_wanted() { [ "$WANTED" = yes ]; }
+    mkdir -p "$WORK/own"; : > "$WORK/own/p_1_vendored.cdx.json"; : > "$WORK/own/p_1_vendored_raw.json"; : > "$WORK/own/p_1_bom.json"
+    ln -s /etc/hostname "$WORK/own/p_1_vendored_link"
+    export OUT_PREFIX="$WORK/own/p_1" HOST_UID=1000 HOST_GID=1001
+    WANTED=no handback_vendored_files; WANTED=yes handback_vendored_files )"
+[ "$out" = "1000:1001 p_1_vendored.cdx.json
+1000:1001 p_1_vendored_raw.json" ] && pass "every file of the identification is handed over, never through a link" || fail "hand-over: $out"
 
 echo "== a settings file in the scan target or the working folder does not choose the endpoint =="
 # Mock of how scanoss-py 1.54.3 picks the address and the key (ScanossApi.__init__): without

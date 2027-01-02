@@ -112,7 +112,7 @@ export default defineConfig({
             {
               label: 'Scan by language and environment',
               translations: { ko: '언어와 환경별 스캔' },
-              items: ['guides/java-maven', 'guides/android-gradle', 'guides/ios-swift', 'guides/identify-vendored', 'guides/company-network'],
+              items: ['guides/java-maven', 'guides/android-gradle', 'guides/ios-swift', 'guides/identify-vendored', 'guides/match-server', 'guides/company-network'],
             },
             {
               label: 'Reports and delivery',
