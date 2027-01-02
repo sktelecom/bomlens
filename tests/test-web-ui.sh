@@ -2821,6 +2821,24 @@ def check_common(out):
 run = OUT + "/run_1"
 RUN = spec("bind", "/home/u/proj/bomlens-output/run_1", run, False)
 
+# The build container the web UI starts for a source scan (build=True): of
+# the other mounts only the build settings and caches, each as it is; not
+# the guard-state folder, the Trivy cache, the CA bundle or a registry login.
+current[0] = rows(extra=[("bind", "", "/home/u/.m2/settings.xml", "/bomlens-settings/m2/settings.xml", False),
+                         ("bind", "", "/home/u/.gradle/caches", "/bomlens-user-cache/gradle", False),
+                         ("bind", "", "/home/u/cache/m2", "/tmp/sbomhome/.m2", True),
+                         ("bind", "", "/home/u/reg.json", "/bomlens-settings/registry/config.json", False)])
+out = smounts("cid", [(SRC + "/proj", False), (run, False)], build=True)
+assert out is not None, out
+bt = targets(out)
+assert bt[:3] == ["/bomlens-settings/m2/settings.xml", "/bomlens-user-cache/gradle", "/tmp/sbomhome/.m2"], bt
+assert out[1] == spec("bind", "/home/u/.m2/settings.xml", "/bomlens-settings/m2/settings.xml", True), out
+assert out[5] == spec("bind", "/home/u/cache/m2", "/tmp/sbomhome/.m2", False), out
+assert not {"/bomlens-state", "/trivy-cache", "/bomlens-ca/extra.pem", "/bomlens-settings/registry/config.json",
+            "/var/run/docker.sock"} & set(bt), bt
+assert SRC + "/proj" in bt and run in bt and SRC not in bt, bt
+current[0] = rows()
+
 # Firmware, binary and received-SBOM uploads: the run folder writable, the
 # upload's own token folder read-only, nothing else of the start folder, the
 # results folder or the added folder.
@@ -8590,6 +8608,14 @@ case "$mode" in
         ;;
     deepcve-progress) echo "[deep-cve-progress] 55%"; write_bom ;;
     fail) echo "[stub] scanner exploded" >&2; exit 1 ;;
+    # source-detect.sh's android_sdk_image_missing, then the scan stops.
+    android-missing)
+        echo "[ERROR] ANDROID_SDK_IMAGE_MISSING: Android SDK image not found: bomlens-android-sdk34:latest"
+        echo "        The scan stopped before building."
+        exit 1 ;;
+    android-other)
+        echo "[ERROR] ANDROID_SDK_IMAGE_MISSING: Android SDK image not found: other-image34:latest"
+        exit 1 ;;
     # entrypoint.sh's declared-components refusal: the step's reasons, its
     # [ERROR] lines, and the SBOM written so far kept as _bom.refused.json.
     declared-refused)
@@ -8848,6 +8874,32 @@ assert dones[0]['data'].get('errorMessage') is None, evs
     pass "scanner exit 1 ends the stream with done ok:false"
 else
     fail "failed scan did not report done ok:false" "$events"
+fi
+
+# The scan's own Android check (the only one when the server does not read
+# the tree, with the build broker): the same structured answer as the check
+# before the scan, made from the scan's line. An image the server would not
+# build under that name gives no such answer.
+echo android-missing > "$STUB_MODE_FILE"
+events=$(sse_events "project=andscan&version=1.0&source=current-dir")
+echo android-other > "$STUB_MODE_FILE"
+events2=$(sse_events "project=andscan2&version=1.0&source=current-dir")
+if python3 - "$events" "$events2" <<'PY'
+import sys, json
+evs, evs2 = json.loads(sys.argv[1]), json.loads(sys.argv[2])
+errs = [e["data"] for e in evs if e["event"] == "error"]
+assert len(errs) == 1, evs
+e = errs[0]
+assert e["key"] == "androidSdkImageMissing" and e["code"] == "ANDROID_SDK_IMAGE_MISSING" and e["api"] == 34, e
+assert e["image"] == "bomlens-android-sdk34:latest" and "consentRequired" in e and "termsUrl" in e, e
+d = [x for x in evs if x["event"] == "done"][0]["data"]
+assert d["ok"] is False and d["code"] == "ANDROID_SDK_IMAGE_MISSING" and d["errorMessage"] is None, d
+assert not [x for x in evs2 if x["event"] == "error"], evs2
+PY
+then
+    pass "a scan that stops for a missing Android SDK image gets the same structured answer as the check before the scan"
+else
+    fail "the scan's own Android check was not answered like the check before the scan" "$events"
 fi
 
 # Mirrors #109's Node fallback quality gate: an explanation block, then a
@@ -12973,7 +13025,7 @@ for bad in ("", "docker/android", "/a\nb", "/a\x1bb", "/" + "a" * 1100):
 host("/r/docker/android")
 assert server.android_status(34)["hostBuildDir"] == "/r/docker/android"
 src = open(server.__file__).read()
-assert '"hostBuildDir": android_host_build_dir(),\n                    }))' in src
+assert '"hostBuildDir": android_host_build_dir(),\n    }' in src and src.count('sse("error", json.dumps(_answer))') == 2
 print("ok")
 AHPY
 then
@@ -14991,8 +15043,8 @@ checks = [
     a == {"ok": True, "rc": 0, "oomKilled": False, "reachabilityNonce": ""},
     run[:3] == ["run", "-u", "0:0"] and run[-7:] == ["--entrypoint", "sh", NODE, "/bomlens-tools/prep.sh", "/work/src", "/work/out/" + server.BROKER_BOM_NAME, "1.7"],
     mounts == ["type=bind,source=/h/proj,target=/work/src", "type=bind,source=/h/out,target=/work/out",
-               "type=bind,source=/h/tools,target=/bomlens-tools,readonly",
-               "type=bind,source=/h/state/%s/snap,target=/bomlens-state/%s" % (key, key)],
+               'type=bind,"source=/h/tools","target=/bomlens-tools",readonly',
+               'type=bind,"source=/h/state/%s/snap","target=/bomlens-state/%s"' % (key, key)],
     not any(x in ("--volumes-from", "--privileged", "-v", "--volume", "--network", "--pid", "--cap-add", "--device", "--security-opt", "--env-file") for x in run),
     not any("docker.sock" in x for x in run),
     flags(run, "--label") == ["bomlens.owner=o1", "bomlens.run=r1", "bomlens.scan=" + "a" * 32],
@@ -15222,6 +15274,19 @@ for what, path, ok in (("a link to a file", "ca-link.pem", True), ("a FIFO", "ca
         and (ok or any("could not be handed to the cdxgen container" in l for l in logs)),
         "a CA bundle that is %s is %s" % (what, "copied" if ok else "not copied, with a warning"), (a, handed, logs))
 fresh().close()
+# The mount checks of the folders the server gives the build run first
+# (prep.sh starts with them), and the project name and version reach the
+# build as run_sibling_scan hands them to the scan (_env_flag_value).
+bc = server.BuildBroker(ctx(checks=[("/work/src", 11, 22, "strict"), ("/work/out", 33, 44, "warn")],
+                            env=dict(env, PROJECT_NAME="p$(x)\nq", FETCH_LICENSE="")), logs.append)
+argv = bc.build_argv("bomlens-sib-1-2", "/c", NODE, "1.6", None, [])
+envs = flags(argv, "-e"); bc.close()
+out("BOMLENS_MOUNT_CHECKS=2" in envs and "BOMLENS_MOUNT_CHECK_1=11:22:strict:/work/src" in envs
+    and "BOMLENS_MOUNT_CHECK_2=33:44:warn:/work/out" in envs
+    and argv.index("BOMLENS_MOUNT_CHECKS=2") < argv.index("--entrypoint"),
+    "the build container checks the folders it was given before build-prep.sh runs", envs)
+out("PROJECT_NAME=%s" % server._env_flag_value("p$(x)\nq") in envs and "FETCH_LICENSE=true" in envs,
+    "the build gets the project name as the scan has it, and FETCH_LICENSE=true when it is empty, as source-detect.sh makes it", envs)
 out(server.BrokerContext(broker, {server.BUILD_BROKER_ENV: "x"}, "/s", "/o").env == {}, "the broker never hands BOMLENS_BUILD_BROKER to the build")
 PY
 )
@@ -15234,6 +15299,187 @@ while IFS= read -r line; do
 done <<< "$BBR"
 grep -q "^PASS broker never\|^PASS the broker never" <<< "$BBR" || fail "broker: the test script did not finish" "$(tail -5 <<< "$BBR")"
 rm -rf "$BB"
+
+echo "== build broker: a source scan runs in a sibling without the socket when the broker is on =="
+# run_sibling_scan with broker=True against stubs: the scan container gets
+# the broker folder and no socket, the build container's mounts are asked for
+# with build=True, a request written while the scan runs is answered, a cancel
+# reaches BuildBroker.cancel(), and every way the broker cannot be used falls
+# back to the socket with the reason logged.
+SB="$(mktemp -d)"; mkdir -p "$SB/state" "$SB/out/run_1" "$SB/src"
+SBR=$(BOMLENS_STATE_DIR="$SB/state" SBOM_OUTPUT_DIR="$SB/out" python3 -I - "$ROOT_DIR" "$SB" <<'PY' 2>&1
+import glob, json, os, sys, threading, time
+root, sb = sys.argv[1], sys.argv[2]
+sys.path.insert(0, os.path.join(root, "docker", "web"))
+import server
+def out(ok, name, detail=""):
+    print(("PASS " if ok else "FAIL ") + name + ((" :: " + str(detail)) if not ok and detail else ""))
+
+run_out = os.path.join(sb, "out", "run_1")
+src = os.path.join(sb, "src")
+server.SRC_DIR = src
+server._self_container_id = lambda: "selfcid000000"
+rows = [("bind", "", "/h/state", "/bomlens-state", True)]
+server._container_mounts = lambda cid: rows
+server._sibling_image_present = lambda image: True
+server.refresh_sibling_image_quietly = lambda *a, **k: None
+calls = []
+def fake_mounts(cid, wanted, why=None, **kw):
+    calls.append((list(wanted), kw))
+    return server._SiblingMounts(["--mount", "m-%d" % len(calls)], [("/x", 1, 2, "strict")] if kw.get("build") else [])
+server._sibling_scan_mounts = fake_mounts
+labels = {"has": True}
+server.image_has_build_broker = lambda image: labels["has"]
+cancelled = []
+_orig_cancel = server.BuildBroker.cancel
+def rec_cancel(self):
+    cancelled.append(True)
+    return _orig_cancel(self)
+server.BuildBroker.cancel = rec_cancel
+seen = {}
+def fake_stream(args, on_log, cancel=None, container=None, env=None, on_deepcve_progress=None):
+    seen["args"] = args
+    reqs = glob.glob(os.path.join(sb, "state", "broker", "run-*", "req"))
+    seen["req"] = reqs
+    if reqs:
+        with open(os.path.join(reqs[0], "req-1.json"), "w") as f:
+            json.dump({"op": "nope"}, f)
+        for _ in range(50):
+            if os.path.exists(os.path.join(reqs[0], "resp-1.json")):
+                seen["resp"] = json.load(open(os.path.join(reqs[0], "resp-1.json")))
+                break
+            time.sleep(0.1)
+    if seen.get("cancel_test") and cancel is not None:
+        for _ in range(50):
+            if cancel():
+                break
+            time.sleep(0.05)
+        time.sleep(0.5)
+    return 0
+server._stream_cmd = fake_stream
+env = {"PROJECT_NAME": "p", "PROJECT_VERSION": "1", "SOURCE_ROOT": src, "SOURCE_ROOT_HOST": "/h/src"}
+logs = []
+def run(**kw):
+    del logs[:]; calls.clear(); seen.clear()
+    base = dict(source_root=src, extra_env=env, own_image=True, broker=True,
+                container_name="bomlens-sib-r1", scan_id="a" * 32)
+    base.update(kw)
+    return server.run_sibling_scan("own:img", "SOURCE", run_out, logs.append, **base)
+
+rc = run()
+a = seen.get("args", [])
+def flags(r, f):
+    return [r[i + 1] for i, x in enumerate(r[:-1]) if x == f]
+m = flags(a, "--mount")
+out(rc == 0 and "type=bind,source=/dev/null,target=/var/run/docker.sock" in m
+    and "/var/run/docker.sock:/var/run/docker.sock" not in a,
+    "the source scan container gets /dev/null where the socket was", a)
+bm = [x for x in m if x.startswith('type=bind,"source=/h/state/broker/run-')]
+out(len(bm) == 1 and bm[0].endswith('/req","target=/bomlens-broker"') and "BOMLENS_BUILD_BROKER=/bomlens-broker" in flags(a, "-e"),
+    "the scan container gets its broker folder, writable, and the variable that names it", m)
+scan_call = [c for c in calls if not c[1].get("build")]
+build_call = [c for c in calls if c[1].get("build")]
+out(scan_call and scan_call[0][1].get("guard_state") is False,
+    "the scan container is not given the guard-state folder (the server starts the build)", calls)
+out(build_call and build_call[0][0] == [(src, False), (run_out, False)],
+    "the build container's mounts are the scanned folder and the run folder, asked for with build=True", calls)
+out(seen.get("resp", {}).get("error") == "unknown operation",
+    "a request written while the scan runs is answered by the serving thread", seen)
+out(not os.listdir(os.path.join(sb, "state", "broker")),
+    "the run's broker folder is removed when the scan ends", os.listdir(os.path.join(sb, "state", "broker")))
+out(a.index("BOMLENS_BUILD_BROKER=/bomlens-broker") < a.index("own:img"), "the broker variable is a docker flag, before the image", a)
+rc = run(extra_env=dict(env, DETECTION="build", SBOM_PULL="never", ANDROID_IMAGE_PREFIX="my/android",
+                        ANDROID_API_DEFAULT="35"))
+e = flags(seen.get("args", []), "-e")
+rc2 = run(extra_env=dict(env, DETECTION="x; y", SBOM_PULL="sometimes", ANDROID_IMAGE_PREFIX="-bad", ANDROID_API_DEFAULT="3a"))
+e2 = flags(seen.get("args", []), "-e")
+out("DETECTION=build" in e and "SBOM_PULL=never" in e and "ANDROID_IMAGE_PREFIX" in e and "ANDROID_API_DEFAULT=35" in e
+    and "DETECTION=auto" in e2 and not [x for x in e2 if x.startswith(("SBOM_PULL", "ANDROID_"))],
+    "a source scan container gets the detection choice, the pull rule and the Android image settings a scan here had, each checked", (e, e2))
+
+# A cancel while the scan runs reaches BuildBroker.cancel(), on a thread of
+# its own.
+flag = {"c": False}
+def cancel_cb():
+    return flag["c"]
+seen_cancel = threading.Timer(0.3, lambda: flag.__setitem__("c", True)); seen_cancel.start()
+del cancelled[:]
+def run_cancel():
+    del logs[:]; calls.clear(); seen.clear(); seen["cancel_test"] = True
+    return server.run_sibling_scan("own:img", "SOURCE", run_out, logs.append, source_root=src, extra_env=env,
+                                   own_image=True, broker=True, cancel=cancel_cb, container_name="bomlens-sib-r1")
+run_cancel()
+out(cancelled, "a cancel of the scan reaches BuildBroker.cancel()")
+
+# Fallbacks: each leaves the socket and the guard-state folder, with the reason.
+labels["has"] = False
+rc = run(own_image=False)
+a = seen.get("args", [])
+out(rc == 0 and "/var/run/docker.sock:/var/run/docker.sock" in a and not any("bomlens-broker" in x for x in a)
+    and any("does not carry the build broker" in l for l in logs)
+    and [c for c in calls if c[1].get("guard_state")],
+    "an image without the broker label gets the socket as before, with the reason", (logs, a))
+labels["has"] = True
+rows[:] = [("bind", "", "/h/state", "/bomlens-state", False)]
+rc = run()
+a = seen.get("args", [])
+out(rc == 0 and "/var/run/docker.sock:/var/run/docker.sock" in a
+    and any("The build broker is not used for this scan (the guard-state folder is not a writable host folder)" in l for l in logs),
+    "a guard-state folder that is not writable falls back to the socket, with the reason", logs)
+rows[:] = [("bind", "", "/h/state", "/bomlens-state", True)]
+_fm = server._sibling_scan_mounts
+server._sibling_scan_mounts = lambda cid, wanted, why=None, **kw: (why.append("the path is reached through a link") or None) if kw.get("build") else _fm(cid, wanted, why, **kw)
+rc = run()
+a = seen.get("args", [])
+out(rc == 0 and "/var/run/docker.sock:/var/run/docker.sock" in a
+    and any("could not be limited to the scanned folder (the path is reached through a link)" in l for l in logs)
+    and not os.listdir(os.path.join(sb, "state", "broker")),
+    "build mounts that cannot be narrowed fall back to the socket and leave no folder behind", logs)
+server._sibling_scan_mounts = _fm
+rc = run(broker=False)
+out(rc == 0 and "/var/run/docker.sock:/var/run/docker.sock" in seen.get("args", []), "without broker=True nothing changes")
+
+# source_broker_problem names each missing piece; isolated_scan_sibling
+# routes SOURCE with the broker.
+server.engine_socket_held = lambda: True
+server.engine_open_to_containers = lambda: False
+server.docker_cli_present = lambda: True
+server._own_image_ref = lambda: "own:img"
+out(server.source_broker_problem(env) is None, "source_broker_problem: nothing missing", server.source_broker_problem(env))
+out("not in a folder shared" in server.source_broker_problem(dict(env, SOURCE_ROOT_HOST="")),
+    "source_broker_problem: a tree not on a shared folder")
+server._own_image_ref = lambda: None
+out("could not be read" in (server.source_broker_problem(env) or "") and server.source_broker_problem(env, own_image=False) is None,
+    "source_broker_problem: an unreadable own image matters only for the own image")
+server._own_image_ref = lambda: "own:img"
+server.engine_open_to_containers = lambda: True
+out("plain TCP" in (server.source_broker_problem(env) or ""), "source_broker_problem: an engine over plain TCP")
+server.engine_open_to_containers = lambda: False
+sib, why = server.isolated_scan_sibling("SOURCE", env)
+out(sib == {"image": "own:img", "own_image": True, "source_root": src, "broker": True}, "isolated_scan_sibling routes SOURCE to the broker", sib)
+os.environ[server.SOURCE_BROKER_ENV] = "1"
+on = server.source_broker_wanted()
+os.environ[server.SOURCE_BROKER_ENV] = "0"
+out(on and not server.source_broker_wanted(), "BOMLENS_SOURCE_BROKER=1 switches the broker on, 0 leaves it off")
+
+# The answer for a missing Android SDK image, from the image a scan named.
+a1 = server.android_missing_answer(image="bomlens-android-sdk34:latest")
+out(a1 and a1["api"] == 34 and a1["key"] == "androidSdkImageMissing" and server.android_missing_answer(image="x34:latest") is None
+    and server.android_missing_answer(image="bomlens-android-sdk2:latest") is None,
+    "android_missing_answer takes only an image android_image_ref gives", a1)
+print("END")
+PY
+)
+while IFS= read -r line; do
+    case "$line" in
+        "PASS "*) pass "source broker: ${line#PASS }" ;;
+        "FAIL "*) fail "source broker: ${line#FAIL }" ;;
+        END) ;;
+        *) [ -z "$line" ] || echo "    $line" ;;
+    esac
+done <<< "$SBR"
+grep -qx "END" <<< "$SBR" || fail "source broker: the test script did not finish" "$(tail -5 <<< "$SBR")"
+rm -rf "$SB"
 
 echo ""
 echo "Results: ${PASS} passed, ${FAIL} failed"

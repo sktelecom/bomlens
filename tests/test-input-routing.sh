@@ -1200,7 +1200,7 @@ bb_stop
     && grep -qF "[INFO] Gradle asked for Java 25; rerunning in $J25R" "$EPD/stdout" \
     && grep -qF "[build-prep] gradle-dependencies: Gradle asked for a Java 25 toolchain" "$EPD/stdout" \
     && [ ! -e "$EPD/scan-side-docker" ] && [ ! -e "$EPD/out/bomlens-build.cdx.json" ] && bb_clean \
-    && grep '^docker run' "$EPD/log" | grep -q -- "--mount type=bind,source=$EPD/tools,target=/bomlens-tools,readonly" \
+    && grep '^docker run' "$EPD/log" | grep -q -- "--mount type=bind,\"source=$EPD/tools\",\"target=/bomlens-tools\",readonly" \
     && ! grep '^docker run' "$EPD/log" | grep -q -- "--volumes-from"; } \
     && pass "broker: a Java build and its rerun run through the broker, with the build's output shown and no docker on the scan side" \
     || fail "broker: Java build through the broker" "$(cat "$EPD/res" "$EPD/stdout" "$EPD/bb.log" "$EPD/scan-side-docker" 2>/dev/null)"

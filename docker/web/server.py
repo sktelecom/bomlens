@@ -7524,6 +7524,10 @@ def isolated_scan_sibling(mode, env):
         sib["model_id"] = env.get("MODEL_ID")
     elif mode == "IMAGE":
         sib["target_image"] = env.get("TARGET_IMAGE")
+    elif mode == "SOURCE":
+        # Only with the build broker (SOURCE_BROKER_ENV).
+        sib["source_root"] = env.get("SOURCE_ROOT")
+        sib["broker"] = True
     return sib, None
 # The sibling modes whose scan talks to the Docker engine: SOURCE starts its
 # own cdxgen container (and the leftover-cleanup one) and IMAGE reads an image
@@ -8139,6 +8143,17 @@ _TOOL_MOUNT_PATHS = ("/trivy-cache", "/trivy-db", "/vendored-in", "/tmp/sbomhome
                      "/root/.cache", "/usr/local/cargo/registry")
 
 
+# The tool's own mounts a build container reads (BuildBroker): the user's
+# Maven, Gradle and npm settings and Maven local repository, the user's Gradle
+# cache and wrapper distributions, and the package caches the launchers may
+# give (bomlens.sh's CACHE_MOUNTS). Nothing else of this container's reaches a
+# build: not the guard-state folder, the Trivy cache, a registry login for
+# image scans or the extra CA bundle (BuildBroker hands it a copy).
+_BUILD_MOUNT_PATHS = ("/bomlens-settings/m2", "/bomlens-settings/gradle", "/bomlens-settings/npm",
+                      "/bomlens-user-cache", "/tmp/sbomhome", "/root/.gradle",
+                      "/usr/local/cargo/registry")
+
+
 def _tool_mount(dst):
     """True when the container path `dst` is one of the tool's own mounts."""
     if dst.startswith("/bomlens-"):
@@ -8454,7 +8469,7 @@ def _mount_spec(kind, source, target, readonly, opts=None):
 GUARD_STATE_MOUNT = "/bomlens-state"
 
 
-def _sibling_scan_mounts(self_cid, wanted, why=None, guard_state=False, keep_only=None):
+def _sibling_scan_mounts(self_cid, wanted, why=None, guard_state=False, keep_only=None, build=False):
     """The --mount flags for a sibling container that leave it, of the user's
     folders, only the paths in `wanted`, a list of (container path, read_only).
     Used in place of --volumes-from: every other mount of this container (the
@@ -8495,7 +8510,12 @@ def _sibling_scan_mounts(self_cid, wanted, why=None, guard_state=False, keep_onl
 
     With `keep_only` (a list of container paths), of the other mounts only
     those that hold one of these paths are given, read-only, and the
-    guard-state folder is not (the input container, prepare_input_in_sibling)."""
+    guard-state folder is not (the input container, prepare_input_in_sibling).
+
+    With `build`, of the other mounts only those at or below the settings and
+    cache folders a build reads (_BUILD_MOUNT_PATHS) are given, each as it
+    is, and the guard-state folder is not (the build container BuildBroker
+    starts for a source scan, which --volumes-from gave every mount)."""
     def _refuse(reason, path=None):
         if why is not None:
             why.append(reason if path is None else "%s: %s" % (
@@ -8527,6 +8547,9 @@ def _sibling_scan_mounts(self_cid, wanted, why=None, guard_state=False, keep_onl
             return _refuse(_mounted_odd, dst)
         if opts.get("level") and kind in ("bind", "volume"):
             level = opts["level"]
+        if build and not _user_mount(dst) and not any(
+                dst == b or dst.startswith(b + "/") for b in _BUILD_MOUNT_PATHS):
+            continue
         if keep_only is not None and not _user_mount(dst):
             if not any(k == dst or k.startswith(dst.rstrip("/") + "/") for k in keep_only):
                 continue
@@ -8787,12 +8810,51 @@ def run_deep_license_first(source_root, out_dir, project, version, env, on_log, 
     return rc
 
 
-def run_sibling_scan(image, mode, out_dir, on_log, *, upload_file=None, model_id=None,
-                     source_root=None, target_image=None, target_dir=None,
-                     yocto_build_dir=None, own_image=False, dataset_ref=None,
-                     extra_env=None, on_progress=None, on_deepcve_progress=None,
-                     cancel=None, container_name=None, image_archive=None,
-                     image_repo_digests=(), image_repo_tags=(), scan_id=None):
+def _ensure_sibling_image(image, own_image, on_log, on_progress=None, cancel=None):
+    """Make a sibling's image present. Pull progress goes to the live log so
+    the (heavy, one-time) firmware/aibom image download shows rather than a
+    silent stall. This container's own image is never pulled: it is here, and
+    an id has no registry; False when it is not in the engine."""
+    if own_image:
+        if not _sibling_image_present(image):
+            on_log("[ui] cannot launch sibling: this container's own image %s is not "
+                   "in the engine" % image)
+            return False
+    elif not _sibling_image_present(image):
+        on_log("[ui] pulling %s (first run is large; one-time download)..." % image)
+        # Through the same reader the pre-pull endpoint uses, so this path also
+        # reports layer counts instead of stalling with only raw pull lines.
+        _pull_image(image, on_log,
+                    on_progress=(lambda snap: on_progress({"phase": "pull", **snap}))
+                    if on_progress is not None else None,
+                    cancel=cancel)
+    else:
+        # Already present is not the same as current: a stale `:latest` layer
+        # from before a fix would otherwise run forever once cached. Bounded by
+        # a stall timeout (see refresh_sibling_image_quietly), so this never
+        # delays a scan by more than a few seconds on a normal or offline host.
+        refresh_sibling_image_quietly(image, on_log)
+    return True
+
+
+def run_sibling_scan(image, mode, out_dir, on_log, **kwargs):
+    """_run_sibling_scan, and then the end of the build broker it started
+    for a source scan (SourceBrokerRun.finish), however it returned."""
+    holder = []
+    try:
+        return _run_sibling_scan(image, mode, out_dir, on_log, _broker_holder=holder, **kwargs)
+    finally:
+        for run in holder:
+            run.finish()
+
+
+def _run_sibling_scan(image, mode, out_dir, on_log, *, upload_file=None, model_id=None,
+                      source_root=None, target_image=None, target_dir=None,
+                      yocto_build_dir=None, own_image=False, dataset_ref=None,
+                      extra_env=None, on_progress=None, on_deepcve_progress=None,
+                      cancel=None, container_name=None, image_archive=None,
+                      image_repo_digests=(), image_repo_tags=(), scan_id=None, broker=False,
+                      _broker_holder=None):
     """Run a firmware/aibom SBOM scan in a SIBLING container.
 
     The desktop app's base UI image is permissive-only (no GPL firmware tools,
@@ -8832,6 +8894,11 @@ def run_sibling_scan(image, mode, out_dir, on_log, *, upload_file=None, model_id
                    image_repo_tags (what the engine lists for it) as
                    TARGET_IMAGE_REPO_DIGESTS and TARGET_IMAGE_REPO_TAGS; the
                    sibling then gets no socket              [IMAGE]
+      broker       a source scan asks this server for its build container
+                   (SourceBrokerRun, BuildBroker) and gets no socket, when
+                   the image knows the broker (its own image, or one with
+                   BUILD_BROKER_LABEL) and the broker can be set up; else it
+                   runs as before, with the reason in the log  [SOURCE]
     The host socket is mounted only for SOURCE (which launches its own
     cdxgen-language sibling in turn) and IMAGE (which reads the image from the
     engine) unless its target is read without the engine; FIRMWARE, AIBOM,
@@ -9013,15 +9080,22 @@ def run_sibling_scan(image, mode, out_dir, on_log, *, upload_file=None, model_id
             docker_config_args = _SiblingMounts(list(_dmount) + ["-e", "DOCKER_CONFIG"],
                                                 _dmount.checks, _dmount.fds)
             _dmount.fds = []
-    why = []
-    # A source scan starts the build container itself and keeps its guard
-    # state for it (entrypoint.sh); no other mode is given the folder.
-    scan_mounts = _sibling_scan_mounts(self_cid, wanted, why, guard_state=source_root is not None)
-    if scan_mounts is None:
-        on_log("[ERROR] could not limit the %s container to the scanned input and its "
-               "result folder, so it is not started: %s."
-               % (mode.lower(), why[0] if why else "unknown reason"))
-        return -1
+    # The image is made present here (instead of just before the launch)
+    # only for a source scan that may use the build broker in an image not
+    # this container's own: its label says whether it knows the broker.
+    image_ready = False
+    if broker and mode == "SOURCE" and source_root is not None and not own_image:
+        _ensure_sibling_image(image, own_image, on_log, on_progress, cancel)
+        image_ready = True
+
+    # A source scan with the build broker: checked once the image is here.
+    use_broker = False
+    if broker and mode == "SOURCE" and source_root is not None:
+        if own_image or image_has_build_broker(image):
+            use_broker = True
+        else:
+            on_log("[INFO] %s does not carry the build broker, so this source scan container "
+                   "is given the Docker socket as before." % image)
     # Signing (SIGN_SBOM=true, an operator setting): the key reaches the sibling
     # only then. A key file in one of the user's folders is bound alone,
     # read-only; one on another mount comes with that mount; a KMS or env://
@@ -9112,6 +9186,35 @@ def run_sibling_scan(image, mode, out_dir, on_log, *, upload_file=None, model_id
         trivy_cache = ["--mount", "type=volume,source=%s,target=%s" % (TRIVY_CACHE_VOLUME, TRIVY_CACHE_TARGET),
                        "-e", "TRIVY_CACHE_DIR=%s" % TRIVY_CACHE_TARGET]
 
+    # The build broker for a source scan: set up now that the scan's
+    # environment and labels are known. When it cannot be, the scan runs as
+    # before (the socket and the guard-state folder), with the reason logged.
+    broker_args = []
+    if use_broker:
+        _labels = {"owner": sibling_owner(),
+                   "run": safe_name[len("bomlens-sib-"):] if safe_name and safe_name.startswith("bomlens-sib-") else None,
+                   "scan": safe_scan_id}
+        _brun, _bwhy = SourceBrokerRun.start(self_cid, source_root, out_dir, env,
+                                             {k: v for k, v in _labels.items() if v}, on_log, cancel)
+        if _brun is None:
+            use_broker = False
+            on_log("[INFO] The build broker is not used for this scan (%s), so the source scan "
+                   "container is given the Docker socket as before." % _bwhy)
+        else:
+            (_broker_holder if _broker_holder is not None else []).append(_brun)
+            broker_args = _brun.scan_args()
+    why = []
+    # A source scan that starts the build container itself keeps its guard
+    # state for it (entrypoint.sh); no other mode is given the folder, nor a
+    # source scan whose build this server starts (the broker).
+    scan_mounts = _sibling_scan_mounts(self_cid, wanted, why,
+                                       guard_state=source_root is not None and not use_broker)
+    if scan_mounts is None:
+        on_log("[ERROR] could not limit the %s container to the scanned input and its "
+               "result folder, so it is not started: %s."
+               % (mode.lower(), why[0] if why else "unknown reason"))
+        return -1
+
     args = [
         "docker", "run", "--rm",
         *(["--name", safe_name] if safe_name else []),
@@ -9130,8 +9233,9 @@ def run_sibling_scan(image, mode, out_dir, on_log, *, upload_file=None, model_id
         # The engine socket only for a mode that uses it. For the others the
         # socket path is covered with /dev/null, as for the SPDX export below.
         *(["-v", "/var/run/docker.sock:/var/run/docker.sock"]
-          if _sibling_needs_engine(mode, target_image) and image_archive is None
+          if _sibling_needs_engine(mode, target_image) and image_archive is None and not use_broker
           else ["--mount", "type=bind,source=/dev/null,target=/var/run/docker.sock"]),
+        *broker_args,
         *trivy_cache,
         *sign_args,
         *auth_args,
@@ -9378,6 +9482,18 @@ def run_sibling_scan(image, mode, out_dir, on_log, *, upload_file=None, model_id
     # a source scan; forward the flag and, when set, the credential by NAME ONLY
     # (mirrors API_KEY/HF_TOKEN below — the value stays out of the argv/`ps`).
     if mode == "SOURCE":
+        # The settings a source scan reads that a scan in this container had
+        # in its environment: the request's detection choice and the pull
+        # rule, each from a closed list, and the Android image name and
+        # default level by name when they are well formed.
+        args += ["-e", "DETECTION=%s" % ("build" if env.get("DETECTION") == "build" else "auto")]
+        if env.get("SBOM_PULL") in ("never", "missing", "always"):
+            args += ["-e", "SBOM_PULL=%s" % env["SBOM_PULL"]]
+        if env.get("ANDROID_IMAGE_PREFIX") and _ANDROID_PREFIX_RE.fullmatch(env["ANDROID_IMAGE_PREFIX"]):
+            args += ["-e", "ANDROID_IMAGE_PREFIX"]
+        _aad = re.fullmatch(r"[0-9]{1,3}", env.get("ANDROID_API_DEFAULT", ""))
+        if _aad:
+            args += ["-e", "ANDROID_API_DEFAULT=%s" % _aad.group(0)]
         # --no-components: leave the tree's sbom-declared.cdx.json unread.
         if env.get("DECLARED_COMPONENTS_SKIP") == "1":
             args += ["-e", "DECLARED_COMPONENTS_SKIP=1"]
@@ -9454,28 +9570,8 @@ def run_sibling_scan(image, mode, out_dir, on_log, *, upload_file=None, model_id
                     for c in getattr(part, "checks", ())]
     args += ["-w", out_dir, *_sibling_entry(mount_checks, image, "/usr/local/bin/run-scan")]
 
-    # Pull progress first so the (heavy, one-time) firmware/aibom image download
-    # shows up in the live log rather than as a silent stall. This container's
-    # own image is never pulled: it is here, and an id has no registry.
-    if own_image:
-        if not _sibling_image_present(image):
-            on_log("[ui] cannot launch sibling: this container's own image %s is not "
-                   "in the engine" % image)
-            return -1
-    elif not _sibling_image_present(image):
-        on_log("[ui] pulling %s (first run is large; one-time download)..." % image)
-        # Through the same reader the pre-pull endpoint uses, so this path also
-        # reports layer counts instead of stalling with only raw pull lines.
-        _pull_image(image, on_log,
-                    on_progress=(lambda snap: on_progress({"phase": "pull", **snap}))
-                    if on_progress is not None else None,
-                    cancel=cancel)
-    else:
-        # Already present is not the same as current: a stale `:latest` layer
-        # from before a fix would otherwise run forever once cached. Bounded by
-        # a stall timeout (see refresh_sibling_image_quietly), so this never
-        # delays a scan by more than a few seconds on a normal or offline host.
-        refresh_sibling_image_quietly(image, on_log)
+    if not image_ready and not _ensure_sibling_image(image, own_image, on_log, on_progress, cancel):
+        return -1
 
     on_log("[ui] launching %s in a sibling container (%s)..." % (mode.lower(), image))
     # Pass the assembled env (os.environ + extra_env) to the docker-run process so
@@ -9626,7 +9722,9 @@ class BrokerContext:
     src, out_dir    the scanned tree and the scan's working folder, as the build
                     container sees them
     mounts          the docker arguments that give the build container those
-                    folders (and the mount checks), made by the server
+                    folders, made by the server (_sibling_scan_mounts with build)
+    checks          the mount checks of those folders (_SiblingMounts.checks),
+                    run by prep.sh before build-prep.sh
     tools_dir, tools_source
                     a folder the scan cannot write (this server's path and its
                     host path): build-prep.sh and the readers are copied there
@@ -9640,13 +9738,14 @@ class BrokerContext:
 
     def __init__(self, broker_dir, env, src, out_dir, mounts=(), tools_dir=None, tools_source=None,
                  guard_state=None, guard_source=None, guard_key=None, guard_prepared=None,
-                 source_root_host=None, labels=None, docker=("docker",)):
+                 source_root_host=None, labels=None, docker=("docker",), checks=()):
         self.broker_dir = broker_dir
         self.env = dict(env)
         self.env.pop(BUILD_BROKER_ENV, None)
         self.src = src
         self.out_dir = out_dir
         self.mounts = list(mounts)
+        self.checks = list(checks)
         self.tools_dir = tools_dir
         self.tools_source = tools_source
         self.guard_state = guard_state
@@ -10148,17 +10247,21 @@ class BuildBroker:
             if c.labels.get(key):
                 argv += ["--label", "bomlens.%s=%s" % (key, c.labels[key])]
         argv += c.mounts
-        argv += ["--mount", "type=bind,source=%s,target=%s,readonly" % (c.tools_source, BROKER_TOOLS_TARGET)]
+        argv += ["--mount", _mount_spec("bind", c.tools_source, BROKER_TOOLS_TARGET, True)]
         if guard_key:
-            argv += ["--mount", "type=bind,source=%s/%s/snap,target=%s/%s" % (
-                c.guard_source, guard_key, GUARD_STATE_MOUNT, guard_key)]
+            argv += ["--mount", _mount_spec("bind", "%s/%s/snap" % (c.guard_source.rstrip("/\\"), guard_key),
+                                            "%s/%s" % (GUARD_STATE_MOUNT, guard_key), False)]
+        # FETCH_LICENSE, PROJECT_NAME and PROJECT_VERSION as the scan's
+        # entrypoint.sh has them: source-detect.sh turns an empty or unset
+        # FETCH_LICENSE into true, and run_sibling_scan hands the scan the
+        # project name and version through _env_flag_value.
         argv += ["-e", "HOME=/tmp/sbomhome",
                  "-e", "MAVEN_OPTS=-Duser.home=/tmp/sbomhome -Dmaven.repo.local=/tmp/sbomhome/.m2/repository",
                  "-e", "GOPATH=/tmp/sbomhome/go", "-e", "GOMODCACHE=/tmp/sbomhome/go/pkg/mod",
                  "-e", "GOCACHE=/tmp/sbomhome/go-build",
                  "-e", "FETCH_LICENSE=%s" % (c.env.get("FETCH_LICENSE") or "true"),
-                 "-e", "PROJECT_NAME=%s" % c.env.get("PROJECT_NAME", ""),
-                 "-e", "PROJECT_VERSION=%s" % c.env.get("PROJECT_VERSION", ""),
+                 "-e", "PROJECT_NAME=%s" % _env_flag_value(c.env.get("PROJECT_NAME", "")),
+                 "-e", "PROJECT_VERSION=%s" % _env_flag_value(c.env.get("PROJECT_VERSION", "")),
                  "-e", "HOST_GOTOOLCHAIN=%s" % c.env.get("GOTOOLCHAIN", ""), "-e", "GOPROXY", "-e", "GOSUMDB"]
         handed = {a.split("=", 1)[0] for a in tool_args if "=" in a}
         for n in self._prep_env_names():
@@ -10167,6 +10270,11 @@ class BuildBroker:
         if guard_key:
             argv += ["-e", "BOMLENS_GUARD_ID=%s" % guard_key]
         argv += tool_args
+        # prep.sh starts with _MOUNT_CHECK_SH (_hand_tools).
+        if c.checks:
+            argv += ["-e", "BOMLENS_MOUNT_CHECKS=%d" % len(c.checks)]
+            for i, (path, dev, ino, mode) in enumerate(c.checks, 1):
+                argv += ["-e", "BOMLENS_MOUNT_CHECK_%d=%d:%d:%s:%s" % (i, dev, ino, mode, path)]
         argv += ["--entrypoint", "sh", image, "%s/prep.sh" % BROKER_TOOLS_TARGET,
                  c.src, "%s/%s" % (c.out_dir.rstrip("/"), BROKER_BOM_NAME), spec]
         return argv
@@ -10216,6 +10324,206 @@ class BuildBroker:
             self._drop_guard_record(guard_key, name)
             shutil.rmtree(work, ignore_errors=True)
         return {"ok": True, "rc": rc, "oomKilled": oom, "reachabilityNonce": nonce}
+
+
+# The web UI's switch for running a source scan in a sibling with no engine
+# socket and the build broker (off unless set to 1 or true): the scan
+# container gets BROKER_SCAN_TARGET, a folder of this run in the guard-state
+# folder, and this server starts its build container. When the broker cannot
+# be set up (source_broker_problem) the scan runs as before, with the reason
+# in its log.
+SOURCE_BROKER_ENV = "BOMLENS_SOURCE_BROKER"
+BROKER_SCAN_TARGET = "/bomlens-broker"
+# Each run's request and tools folders, in the guard-state folder:
+# broker/<run>/req and broker/<run>/tools. A run's folder is removed when it
+# ends; one older than BROKER_MAX_AGE_SECONDS (a server that stopped
+# mid-scan) before the next run.
+BROKER_STATE_DIRNAME = "broker"
+BROKER_MAX_AGE_SECONDS = 24 * 3600
+# The label an image built from this Dockerfile carries when its run-scan
+# knows the broker (BOMLENS_BUILD_BROKER). A deep CVE image without it gets
+# the engine socket as before.
+BUILD_BROKER_LABEL = "com.sktelecom.sbom.build-broker"
+
+
+def source_broker_wanted():
+    """True when the operator switched the build broker on (SOURCE_BROKER_ENV)."""
+    return os.environ.get(SOURCE_BROKER_ENV, "").strip().lower() in ("1", "true")
+
+
+def _guard_state_host(self_cid):
+    """The host folder of this container's guard-state mount, when it is a
+    writable bind mount whose path a --mount can carry; else None."""
+    for row in _container_mounts(self_cid) or ():
+        kind, _name, src, dst, rw, _opts = _mount_row(row)
+        if ((dst or "").rstrip("/") == GUARD_STATE_MOUNT and kind == "bind" and src and rw
+                and not any(c in src for c in '"\n\r')):
+            return src
+    return None
+
+
+def source_broker_problem(env, own_image=True):
+    """Why the source scan with environment `env` cannot run in a sibling
+    with the build broker, or None when it can. `own_image`: the sibling runs
+    from this container's own image (not the deep CVE image)."""
+    if not engine_socket_held():
+        return "this web UI does not hold the Docker socket"
+    if engine_open_to_containers():
+        return "the Docker engine is reached over plain TCP"
+    if not docker_cli_present():
+        return "this web UI has no docker command"
+    if not env.get("SOURCE_ROOT") or not env.get("SOURCE_ROOT_HOST"):
+        return "the scanned folder is not in a folder shared with the Docker engine"
+    if guard_state_dir() is None:
+        return "the guard-state folder (%s) is not mounted" % GUARD_STATE_MOUNT
+    cid = _self_container_id()
+    if not cid:
+        return "this container's id could not be read"
+    if _guard_state_host(cid) is None:
+        return "the guard-state folder is not a writable host folder"
+    if own_image and _own_image_ref() is None:
+        return "the image this web UI runs from could not be read (docker inspect)"
+    return None
+
+
+def image_has_build_broker(image):
+    """True when `image` (present on the engine) carries BUILD_BROKER_LABEL."""
+    try:
+        r = subprocess.run(["docker", "image", "inspect", "--format",
+                            '{{index .Config.Labels "%s"}}' % BUILD_BROKER_LABEL, image],
+                           capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return r.returncode == 0 and r.stdout.strip() == "1"
+
+
+def _sweep_broker_dirs(root):
+    """Remove run folders under `root` older than BROKER_MAX_AGE_SECONDS."""
+    now = time.time()
+    try:
+        entries = list(os.scandir(root))
+    except OSError:
+        return
+    for e in entries:
+        try:
+            if e.is_dir(follow_symlinks=False) and now - e.stat(follow_symlinks=False).st_mtime > BROKER_MAX_AGE_SECONDS:
+                shutil.rmtree(e.path, ignore_errors=True)
+            elif e.is_symlink():
+                os.unlink(e.path)
+        except OSError:
+            pass
+
+
+class SourceBrokerRun:
+    """The build broker of one source scan that runs in a sibling: its
+    folders, the BuildBroker served on a thread of its own, and a thread that
+    passes a cancel on to BuildBroker.cancel() (which waits for the build's
+    restore, so it never runs on the serving thread, busy with that build).
+    start() sets it up or says why it cannot; scan_args() are the scan
+    container's docker arguments; finish() stops both threads, stops a build
+    still running, and removes the folders."""
+
+    def __init__(self):
+        self.root = None
+        self.broker = None
+        self.build_mounts = None
+        self.stop = threading.Event()
+        self.done = threading.Event()
+        self.threads = []
+        self.req_source = None
+
+    @classmethod
+    def start(cls, self_cid, source_root, out_dir, env, labels, on_log, cancel=None):
+        """(run, None), or (None, why the broker cannot be used). Nothing
+        is left behind when it cannot."""
+        run = cls()
+        try:
+            why = run._setup(self_cid, source_root, out_dir, env, labels, on_log)
+        except (OSError, ValueError) as e:
+            why = "its folders could not be made (%s)" % e.__class__.__name__
+        if why is not None:
+            run._cleanup()
+            return None, why
+        t = threading.Thread(target=run.broker.serve, args=(run.stop,), daemon=True)
+        t.start()
+        run.threads.append(t)
+        if cancel is not None:
+            w = threading.Thread(target=run._watch_cancel, args=(cancel,), daemon=True)
+            w.start()
+            run.threads.append(w)
+        return run, None
+
+    def _setup(self, self_cid, source_root, out_dir, env, labels, on_log):
+        state = guard_state_dir()
+        host = _guard_state_host(self_cid)
+        if not state or not host:
+            return "the guard-state folder is not a writable host folder"
+        parent = os.path.join(state, BROKER_STATE_DIRNAME)
+        os.makedirs(parent, mode=0o700, exist_ok=True)
+        if os.path.islink(parent) or not os.path.isdir(parent):
+            return "the broker folder in the guard-state folder is not a folder"
+        _sweep_broker_dirs(parent)
+        name = "run-%s" % secrets.token_hex(8)
+        self.root = os.path.join(parent, name)
+        os.mkdir(self.root, 0o700)
+        req, tools = os.path.join(self.root, "req"), os.path.join(self.root, "tools")
+        os.mkdir(req, 0o700)
+        os.mkdir(tools, 0o700)
+        base = "%s/%s/%s" % (host.rstrip("/\\"), BROKER_STATE_DIRNAME, name)
+        self.req_source = base + "/req"
+        why = []
+        self.build_mounts = _sibling_scan_mounts(self_cid, [(source_root, False), (out_dir, False)],
+                                                 why, build=True)
+        if self.build_mounts is None:
+            return "the build container could not be limited to the scanned folder (%s)" % (
+                why[0] if why else "unknown reason")
+        key = source_lock_key(env["SOURCE_ROOT_HOST"]) if env.get("SOURCE_ROOT_HOST") else None
+        ctx = BrokerContext(req, env, source_root, out_dir, mounts=list(self.build_mounts),
+                            checks=self.build_mounts.checks, tools_dir=tools, tools_source=base + "/tools",
+                            guard_state=state, guard_source=host, guard_key=key,
+                            guard_prepared=env.get(GUARD_PREPARED_ENV),
+                            source_root_host=env.get("SOURCE_ROOT_HOST"), labels=labels)
+        self.broker = BuildBroker(ctx, on_log)
+        return None
+
+    def _watch_cancel(self, cancel):
+        while not self.done.is_set():
+            try:
+                cancelled = cancel()
+            except Exception:  # noqa: BLE001 - a broken callback is not a cancel
+                cancelled = False
+            if cancelled:
+                self.broker.cancel()
+                return
+            self.done.wait(0.2)
+
+    def scan_args(self):
+        """The scan container's broker folder and the variable that names it."""
+        return ["--mount", _mount_spec("bind", self.req_source, BROKER_SCAN_TARGET, False),
+                "-e", "%s=%s" % (BUILD_BROKER_ENV, BROKER_SCAN_TARGET)]
+
+    def finish(self):
+        """Once the scan container has exited: answer what is left, stop a
+        build still running (the scan container is gone), and clean up."""
+        self.stop.set()
+        self.done.set()
+        serve = self.threads[0] if self.threads else None
+        if serve is not None:
+            serve.join(timeout=2)
+            if serve.is_alive():
+                self.broker.cancel()
+                serve.join()
+        for t in self.threads[1:]:
+            t.join(timeout=5)
+        self._cleanup()
+
+    def _cleanup(self):
+        if self.broker is not None:
+            self.broker.close()
+        if self.build_mounts is not None:
+            self.build_mounts.close()
+        if self.root:
+            shutil.rmtree(self.root, ignore_errors=True)
 
 
 _PREPARE_SH = ('[ ! -r "$BOMLENS_LIBDIR/extra-ca.sh" ] || { . "$BOMLENS_LIBDIR/extra-ca.sh"; '
@@ -10630,6 +10938,34 @@ def android_image_ref(api):
         return None
     ref = "%s%d:latest" % (prefix, api)
     return ref if _valid_image_ref(ref) else None
+
+
+# The line the scan's own Android check writes (android_sdk_image_missing in
+# source-detect.sh) when the SDK image for the tree is not on the engine.
+_ANDROID_MISSING_LINE_RE = re.compile(
+    r"\[ERROR\] ANDROID_SDK_IMAGE_MISSING: Android SDK image not found: ([A-Za-z0-9][A-Za-z0-9._/:@-]*)\s*$")
+
+
+def android_missing_answer(api=None, image=None):
+    """The structured error the web UI shows for a missing Android SDK image
+    (the build offer after the terms), for a compileSdk level or for the
+    image a scan named (_ANDROID_MISSING_LINE_RE). None when the image is not
+    one android_image_ref gives."""
+    if api is None and image:
+        prefix = os.environ.get("ANDROID_IMAGE_PREFIX") or "bomlens-android-sdk"
+        m = re.fullmatch(re.escape(prefix) + r"([0-9]{1,3}):latest", image)
+        api = parse_android_api(m.group(1)) if m else None
+    img = android_image_ref(api) if api is not None else None
+    if not img or (image and image != img):
+        return None
+    return {
+        "detail": ("The Android SDK image %s is not installed. It is built on this computer "
+                   "once, after you accept Google's Android SDK terms." % img),
+        "key": "androidSdkImageMissing", "code": ANDROID_ERROR_CODE,
+        "consentRequired": not android_terms_accepted(), "api": api, "image": img,
+        "termsUrl": ANDROID_TERMS_URL, "buildAvailable": android_build_available(),
+        "hostBuildDir": android_host_build_dir(),
+    }
 
 
 def _android_state_dir():
@@ -14969,19 +15305,28 @@ class Handler(BaseHTTPRequestHandler):
             # UI can act on (build the image after the user accepts the terms)
             # instead of starting a scan that cannot do its job. The pipeline raises
             # the same code from its own check for runs that do not come through here.
+            # With the build broker (SOURCE_BROKER_ENV) this server does not
+            # read the tree: the scan container's own check stops the scan
+            # with the same code, and the answer below is made from its log
+            # (android_missing_answer). When the broker cannot be used the
+            # reason is logged here and the scan runs as before.
+            broker_plan = False
+            if env.get("MODE") == "SOURCE" and source_broker_wanted():
+                _bwhy = source_broker_problem(
+                    env, own_image=not (env.get("DEEP_CVE") == "true" and not deep_cve_capable()))
+                if _bwhy is None:
+                    broker_plan = True
+                else:
+                    sse("log", json.dumps("[INFO] The build broker is not used for this scan (%s); "
+                                          "it runs as before." % _bwhy))
             if (env.get("MODE") == "SOURCE" and env.get("SOURCE_ROOT") and docker_capable()
-                    and not engine_open_to_containers()):
+                    and not engine_open_to_containers() and not broker_plan):
                 _api = detect_android_source(env["SOURCE_ROOT"])
                 _img = android_image_ref(_api) if _api is not None else None
-                if _img and not _sibling_image_present(_img):
-                    _msg = ("The Android SDK image %s is not installed. It is built on this computer "
-                            "once, after you accept Google's Android SDK terms." % _img)
-                    sse("error", json.dumps({
-                        "detail": _msg, "key": "androidSdkImageMissing", "code": ANDROID_ERROR_CODE,
-                        "consentRequired": not android_terms_accepted(), "api": _api, "image": _img,
-                        "termsUrl": ANDROID_TERMS_URL, "buildAvailable": android_build_available(),
-                        "hostBuildDir": android_host_build_dir(),
-                    }))
+                _answer = android_missing_answer(_api) if _img else None
+                if _answer and not _sibling_image_present(_img):
+                    _msg = _answer["detail"]
+                    sse("error", json.dumps(_answer))
                     record_outcome(False, _msg, error_code=ANDROID_ERROR_CODE)
                     sse("done", json.dumps({"ok": False, "id": run_id, "results": list_results(run_id),
                                             "sbom": None, "security": None, "conformance": None,
@@ -15006,6 +15351,7 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 if route:
                     sibling = route
+                    sibling["broker"] = broker_plan
             elif sibling is None and mode == "IMAGE":
                 route = _deep_cve_route("IMAGE", {"target_image": env.get("TARGET_IMAGE")})
                 if route == "stop":
@@ -15047,6 +15393,13 @@ class Handler(BaseHTTPRequestHandler):
             # without it (isolated_scan_sibling), from this container's own image
             # unless the mode already chose one above. Without the socket it runs
             # here as before.
+            # A source scan with the build broker runs in a sibling from this
+            # container's own image with no socket (run_sibling_scan's broker).
+            if sibling is None and mode == "SOURCE" and broker_plan:
+                sibling, why = isolated_scan_sibling("SOURCE", env)
+                if sibling is None:
+                    sse("log", json.dumps("[INFO] The build broker is not used for this scan (%s); "
+                                          "it runs as before." % why))
             if sibling is None and mode in _ISOLATED_MODES and engine_socket_held():
                 if not docker_cli_present():
                     fail("This web UI can reach the Docker engine but has no docker command to "
@@ -15135,7 +15488,14 @@ class Handler(BaseHTTPRequestHandler):
             # file, for the failed-scan card (see declarationRefused below).
             declared_reasons = []
 
+            # The Android SDK image the scan's own check found missing.
+            android_missing = [None]
+
             def note_log(ln):
+                if isinstance(ln, str) and android_missing[0] is None:
+                    _am = _ANDROID_MISSING_LINE_RE.search(ln)
+                    if _am:
+                        android_missing[0] = _am.group(1)
                 reason = declared_refusal_reason(ln)
                 if (reason and reason not in declared_reasons
                         and len(declared_reasons) < MAX_DECLARED_REASONS):
@@ -15167,11 +15527,14 @@ class Handler(BaseHTTPRequestHandler):
                     stop_cancelled()
                     return
             if (sibling is not None and env.get("MODE") == "SOURCE" and sibling.get("source_root")
+                    and not sibling.get("own_image")
                     and env.get("DEEP_LICENSE") == "true" and deep_license_capable()):
                 # Deep license with deep CVE on a source tree: the sibling runs
                 # on the deep-cve image, which has grype but not scancode, so
                 # the licence scan runs here first (this image has scancode)
                 # and the sibling records it from the exit code, as the CLI does.
+                # A sibling from this image (the build broker) has scancode
+                # and runs it itself, as the scan here would.
                 run_deep_license_first(sibling["source_root"], run_out, project, version,
                                        env, note_log, cancel=lambda: disconnected[0],
                                        heartbeat=sse_ping)
@@ -15216,6 +15579,7 @@ class Handler(BaseHTTPRequestHandler):
                     image_repo_digests=saved_image["repo_digests"] if saved_image else (),
                     image_repo_tags=saved_image["repo_tags"] if saved_image else (),
                     scan_id=scan_id,
+                    broker=bool(sibling.get("broker")),
                     extra_env=env,
                     on_progress=on_pull_progress,
                     on_deepcve_progress=on_deepcve_progress,
@@ -15285,6 +15649,18 @@ class Handler(BaseHTTPRequestHandler):
                     error_sent = True
                     error_detail = "Failed to launch scan: %s" % exc
                     sse("error", json.dumps({"detail": error_detail, "key": None}))
+
+            # The scan stopped for a missing Android SDK image (its own check,
+            # which is the only one when this server did not read the tree):
+            # the same answer as the check before the scan, so the screen
+            # offers to build the image.
+            if (not ok and not error_sent and android_missing[0] and mode == "SOURCE"
+                    and not disconnected[0]):
+                _answer = android_missing_answer(image=android_missing[0])
+                if _answer:
+                    error_sent = True
+                    error_detail = _answer["detail"]
+                    sse("error", json.dumps(_answer))
 
             # A Yocto build directory's declaration file reaches the scan as an
             # environment variable an older scanner image ignores: a deep CVE
