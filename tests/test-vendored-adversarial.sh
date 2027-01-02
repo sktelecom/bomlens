@@ -358,6 +358,7 @@ if [ -n "$start" ] && [ -n "$end" ]; then
       . "$WORK/epblock.sh" ) >/dev/null 2>&1
     cmp -s "$base" "$base.orig" && [ ! -e "$base.prefill" ] && pass "the merge failed: the scan's SBOM is the one from before the fill, and no copy is left" || fail "failed merge left a filled SBOM"
     rbase '[{"name":"nanomsg","purl":"pkg:generic/nanomsg","bom-ref":"A"}]'; rvend "[$NANO]"
+    # shellcheck disable=SC2034  # read by the extracted block
     eplog=$( ( set -e; LIBDIR="$WORK/eplib"; OUTPUT_FILE="$base"; VEND_SBOM="$vend"; PROJECT_NAME=p; PROJECT_VERSION=1; _vend_status=ok
       . "$WORK/epblock.sh" ) 2>&1 )
     [ "$(jq -r '.components[0].version' "$base")" = "1.2.1" ] && pass "nothing left to merge after a fill: the filled SBOM stays" || fail "fill lost when no merge was needed"
