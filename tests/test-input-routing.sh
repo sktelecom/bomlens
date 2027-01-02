@@ -1057,7 +1057,7 @@ case "$1" in
     case "$img" in *"${EP_MARKER_IMG:-cdxgen-temurin-java21}"*)
       echo "[build-prep] gradle-dependencies: Gradle asked for a Java 25 toolchain, which this image does not have (java-toolchain-missing=25)" ;; esac
     case "$img" in *"${EP_NOWRITE_IF:-x-none-x}"*) ;; *) echo "from=$img" > "$bom" ;; esac
-    exit 0 ;;
+    exit "${EP_RUN_RC:-0}" ;;
   rm)
     for a in "$@"; do
       n="$(awk -v c="$a" '$1 == c { print $2 }' "$d/cids" 2>/dev/null)"
@@ -1069,8 +1069,9 @@ case "$1" in
     # same folder as GUARD_STATE_DIR).
     # The bind mounts sibling_scan_mounts reads: EP_SCAN_MOUNTS, host
     # folder and container path per line.
-    case "$*" in *'"/bomlens-state"'*) echo "$d/state" ;; *'.Type'*) printf '%b' "${EP_SCAN_MOUNTS:-}" ;; *) echo false ;; esac
+    case "$*" in *'"/bomlens-state"'*) echo "$d/state" ;; *'.Type'*) printf '%b' "${EP_SCAN_MOUNTS:-}" ;; *) echo "${EP_OOM:-false}" ;; esac
     exit 0 ;;
+  info) [ -z "${EP_MEM:-}" ] || echo "$EP_MEM"; exit 0 ;;
   image) [ -n "${EP_ABSENT:-}" ] && case "$*" in *"$EP_ABSENT"*) exit 1 ;; esac; exit 0 ;;
   *) exit 0 ;;
 esac
@@ -1089,6 +1090,13 @@ ep_run() {  # ep_run [VAR=value...]: run generate_sbom_cdxgen once, results in $
       . "$ROOT_DIR/docker/lib/source-detect.sh"
       # shellcheck disable=SC1091
       . "$EPD/fn.sh"
+      # shellcheck source=../docker/lib/build-broker.sh
+      . "$ROOT_DIR/docker/lib/build-broker.sh"
+      # With the build broker on, this side has no docker: the stub that
+      # stands for one records any call.
+      # shellcheck disable=SC2034  # read by build-broker.sh
+      BROKER_SEQ_FILE="$EPD/seq"; rm -f "$EPD/seq"
+      [ -z "${BOMLENS_BUILD_BROKER:-}" ] || export PATH="$EPD/nodocker:$PATH"
       self_container_id() { echo self; }
       # Stands for /src: the folder the web UI was started from.
       # shellcheck disable=SC2034  # read by sibling_scan_mounts (fn.sh)
@@ -1150,6 +1158,147 @@ ep_run EP_MOUNTINFO="$EPD/mountinfo.shared" SBOM_PULL=never EP_ABSENT=cdxgen-tem
 ep_run EP_MOUNTINFO="$EPD/mountinfo.shared" EP_ABSENT=cdxgen-temurin-java25
 { [ "$(ep_runs)" -eq 2 ] && grep -q "^docker pull $J25R\$" "$EPD/log" && grep -qF "[INFO] Pulling $J25R" "$EPD/stdout"; } \
     && pass "UI: an absent rerun image is pulled with progress" || fail "UI: the rerun image is not pulled" "$(cat "$EPD/log")"
+echo "== the web UI's cdxgen sibling asks the build broker when it has one =="
+# generate_sbom_cdxgen with BOMLENS_BUILD_BROKER, against server.py's own
+# BuildBroker running the stub docker above. This side has no docker at all
+# ($EPD/nodocker records a call), so every engine operation goes through the
+# request files.
+mkdir -p "$EPD/nodocker"
+printf '#!/bin/sh\necho "docker $*" >> "%s/scan-side-docker"\nexit 99\n' "$EPD" > "$EPD/nodocker/docker"
+chmod +x "$EPD/nodocker/docker"
+bb_start() {  # bb_start [VAR=value...]: BuildBroker on $EPD/broker, with those settings
+    rm -rf "${EPD:?}/broker" "${EPD:?}/tools" "$EPD/bb.stop" "$EPD/scan-side-docker"; mkdir -p "$EPD/broker" "$EPD/tools"
+    EP_DIR="$EPD" PATH="$EPD/bin:$PATH" python3 -I - "$ROOT_DIR" "$EPD" "$@" > "$EPD/bb.log" 2>&1 <<'PY' &
+import os, sys, threading, time
+root, epd = sys.argv[1], sys.argv[2]
+sys.path.insert(0, os.path.join(root, "docker", "web"))
+import server
+env = dict(os.environ)
+for kv in sys.argv[3:]:
+    k, v = kv.split("=", 1)
+    env[k] = v
+ctx = server.BrokerContext(os.path.join(epd, "broker"), env, os.path.join(epd, "src"), os.path.join(epd, "out"),
+                           tools_dir=os.path.join(epd, "tools"), tools_source=os.path.join(epd, "tools"))
+b = server.BuildBroker(ctx, lambda line: print(line, flush=True))
+stop = threading.Event()
+def watch():
+    while not os.path.exists(os.path.join(epd, "bb.stop")):
+        time.sleep(0.05)
+    stop.set()
+threading.Thread(target=watch, daemon=True).start()
+b.serve(stop, 0.05)
+PY
+    BB_PID=$!
+}
+bb_stop() { : > "$EPD/bb.stop"; wait "$BB_PID" 2>/dev/null; }
+bb_clean() { [ -z "$(find "$EPD/broker" -mindepth 1 2>/dev/null)" ]; }
+
+bb_start
+ep_run EP_MOUNTINFO="$EPD/mountinfo.shared" BOMLENS_BUILD_BROKER="$EPD/broker"
+bb_stop
+{ grep -qx "rc=0 reason=" "$EPD/res" && [ "$(ep_runs)" -eq 2 ] && grep -qx "from=$J25R" "$EPD/out/b.json" \
+    && grep -qF "[INFO] Gradle asked for Java 25; rerunning in $J25R" "$EPD/stdout" \
+    && grep -qF "[build-prep] gradle-dependencies: Gradle asked for a Java 25 toolchain" "$EPD/stdout" \
+    && [ ! -e "$EPD/scan-side-docker" ] && [ ! -e "$EPD/out/bomlens-build.cdx.json" ] && bb_clean \
+    && grep '^docker run' "$EPD/log" | grep -q -- "--mount type=bind,source=$EPD/tools,target=/bomlens-tools,readonly" \
+    && ! grep '^docker run' "$EPD/log" | grep -q -- "--volumes-from"; } \
+    && pass "broker: a Java build and its rerun run through the broker, with the build's output shown and no docker on the scan side" \
+    || fail "broker: Java build through the broker" "$(cat "$EPD/res" "$EPD/stdout" "$EPD/bb.log" "$EPD/scan-side-docker" 2>/dev/null)"
+
+bb_start EP_ABSENT=cdxgen-temurin-java25
+ep_run EP_MOUNTINFO="$EPD/mountinfo.shared" BOMLENS_BUILD_BROKER="$EPD/broker"
+bb_stop
+{ [ "$(ep_runs)" -eq 2 ] && grep -q "^docker pull $J25R\$" "$EPD/log" && grep -qF "[INFO] Pulling $J25R" "$EPD/stdout" \
+    && grep -q "^docker image inspect --format {{.Id}} $J25R\$" "$EPD/log" && [ ! -e "$EPD/scan-side-docker" ]; } \
+    && pass "broker: an absent rerun image is looked for and pulled through the broker" \
+    || fail "broker: rerun image pull through the broker" "$(cat "$EPD/log" "$EPD/stdout" "$EPD/bb.log")"
+
+bb_start SBOM_PULL=never EP_ABSENT=cdxgen-temurin-java25
+ep_run EP_MOUNTINFO="$EPD/mountinfo.shared" BOMLENS_BUILD_BROKER="$EPD/broker" SBOM_PULL=never
+bb_stop
+{ grep -qx "rc=0 reason=" "$EPD/res" && [ "$(ep_runs)" -eq 1 ] && ! grep -q '^docker pull' "$EPD/log" \
+    && grep -qF "[WARN] $J25R is not here (SBOM_PULL=never)" "$EPD/stdout"; } \
+    && pass "broker: SBOM_PULL=never keeps the first result and asks for no pull" \
+    || fail "broker: SBOM_PULL=never" "$(cat "$EPD/res" "$EPD/stdout" "$EPD/bb.log")"
+
+bb_start EP_RUN_RC=137 EP_OOM=true
+ep_run EP_MOUNTINFO="$EPD/mountinfo.shared" BOMLENS_BUILD_BROKER="$EPD/broker" EP_MARKER_IMG=x-none-x
+bb_stop
+{ grep -qx "rc=1 reason=oom" "$EPD/res" && grep -qF "[WARN] cdxgen was killed for running out of memory (rc=137)" "$EPD/stdout"; } \
+    && pass "broker: the build's exit code and the engine's OOMKilled flag give the same failure as before" \
+    || fail "broker: OOM through the broker" "$(cat "$EPD/res" "$EPD/stdout" "$EPD/bb.log")"
+
+bb_start EP_MEM=2147483648
+ep_run EP_MOUNTINFO="$EPD/mountinfo.shared" BOMLENS_BUILD_BROKER="$EPD/broker" EP_MARKER_IMG=x-none-x
+bb_stop
+{ grep -qF "[WARN] The Docker engine has about 2 GB of memory. A Java build needs about 4 GB" "$EPD/stdout" \
+    && [ ! -e "$EPD/scan-side-docker" ]; } \
+    && pass "broker: the engine's memory comes from engine-info for the low-memory warning" \
+    || fail "broker: memory warning through the broker" "$(cat "$EPD/stdout" "$EPD/bb.log")"
+
+# A refused build (--reachability the web UI did not turn on) stops the
+# build step with the reason, as a build that could not start does.
+mkdir -p "$EPD/gosrc"; printf 'module example.com/x\n\ngo 1.22\n' > "$EPD/gosrc/go.mod"
+bb_start
+ep_run EP_MOUNTINFO="$EPD/mountinfo.shared" BOMLENS_BUILD_BROKER="$EPD/broker" EP_SRC="$EPD/gosrc" REACHABILITY=true
+bb_stop
+{ grep -qx "rc=1 reason=cdxgen-unavailable" "$EPD/res" && ! grep -q '^docker run' "$EPD/log" 2>/dev/null \
+    && grep -qF "[WARN] build broker: the web UI refused request 1 (--reachability is not on for this scan)." "$EPD/stdout" \
+    && grep -qF "[WARN] cdxgen sibling: the web UI did not run the build, so the build step is skipped." "$EPD/stdout"; } \
+    && pass "broker: a refused build stops the build step with the web UI's reason" \
+    || fail "broker: refused build" "$(cat "$EPD/res" "$EPD/stdout" "$EPD/bb.log")"
+bb_start REACHABILITY=true
+ep_run EP_MOUNTINFO="$EPD/mountinfo.shared" BOMLENS_BUILD_BROKER="$EPD/broker" EP_SRC="$EPD/gosrc" REACHABILITY=true
+bb_stop
+{ grep -qx "rc=0 reason=" "$EPD/res" && [ "$(ep_runs)" -eq 1 ] \
+    && { ! command -v govulncheck >/dev/null 2>&1 || grep '^docker run' "$EPD/log" | grep -q "BOMLENS_GOVULNCHECK=/bomlens-tools/govulncheck"; }; } \
+    && pass "broker: with --reachability on for the scan, a Go build asks for it and gets it" \
+    || fail "broker: reachability build" "$(cat "$EPD/res" "$EPD/stdout" "$EPD/bb.log")"
+
+# What a request holds: the operation and its three checked fields, nothing
+# else (the web UI decides the rest). A stand-in broker keeps the request.
+( ep_run EP_MOUNTINFO="$EPD/mountinfo.shared" BOMLENS_BUILD_BROKER="$EPD/broker" EP_SRC="$EPD/gosrc" ) &
+_bb_scan=$!
+rm -rf "${EPD:?}/broker"; mkdir -p "$EPD/broker"
+for _i in $(seq 1 100); do [ -f "$EPD/broker/req-1.json" ] && break; sleep 0.1; done
+cp "$EPD/broker/req-1.json" "$EPD/req-1.kept" 2>/dev/null; rm -f "$EPD/broker/req-1.json"
+printf '{"ok":false,"error":"stand-in"}\n' > "$EPD/broker/resp-1.json"
+wait "$_bb_scan"
+GO_IMG="ghcr.io/cdxgen/cdxgen-debian-golang124:$CDXGEN_TAG"
+{ [ "$(jq -cS . "$EPD/req-1.kept" 2>/dev/null)" = "{\"image\":\"$GO_IMG\",\"op\":\"build\",\"reachability\":false,\"spec\":\"1.6\"}" ] \
+    && grep -qx "rc=1 reason=cdxgen-unavailable" "$EPD/res" && bb_clean; } \
+    && pass "broker: a build request holds only the operation, the image, the CycloneDX version and --reachability" \
+    || fail "broker: build request fields" "$(cat "$EPD/req-1.kept" "$EPD/res" 2>/dev/null)"
+
+# No answer in time: a query gives up after BOMLENS_BROKER_QUERY_WAIT and the
+# scan goes on as if the image were not there.
+mkdir -p "$EPD/andsrc/app"; printf 'plugins { id "com.android.application" }\nandroid { compileSdk 34 }\n' > "$EPD/andsrc/app/build.gradle"
+printf 'include ":app"\n' > "$EPD/andsrc/settings.gradle"
+rm -rf "${EPD:?}/broker"; mkdir -p "$EPD/broker"
+ep_run EP_MOUNTINFO="$EPD/mountinfo.shared" BOMLENS_BUILD_BROKER="$EPD/broker" EP_SRC="$EPD/andsrc" BOMLENS_BROKER_QUERY_WAIT=1 BOMLENS_VERSION=1.0.0
+{ grep -qx "rc=1 reason=android-sdk-image" "$EPD/res" \
+    && grep -qF "[WARN] build broker: the web UI did not answer request 1 within 1 seconds." "$EPD/stdout" \
+    && [ ! -e "$EPD/scan-side-docker" ]; } \
+    && pass "broker: a query with no answer in time gives up with a warning and the scan goes on" \
+    || fail "broker: unanswered query" "$(cat "$EPD/res" "$EPD/stdout")"
+# A build nobody takes (no web UI watching the folder) gives up after the
+# same wait and the scan falls back, instead of waiting for ever.
+rm -rf "${EPD:?}/broker"; mkdir -p "$EPD/broker"
+ep_run EP_MOUNTINFO="$EPD/mountinfo.shared" BOMLENS_BUILD_BROKER="$EPD/broker" EP_SRC="$EPD/gosrc" BOMLENS_BROKER_QUERY_WAIT=1
+{ grep -qx "rc=1 reason=cdxgen-unavailable" "$EPD/res" \
+    && grep -qF "[WARN] build broker: the web UI did not answer request 1 within 1 seconds." "$EPD/stdout"; } \
+    && pass "broker: a build no web UI takes gives up after the query wait and the scan falls back" \
+    || fail "broker: untaken build" "$(cat "$EPD/res" "$EPD/stdout")"
+rm -rf "${EPD:?}/broker" "${EPD:?}/tools" "${EPD:?}/gosrc" "${EPD:?}/andsrc"
+
+# The whole script: a BOMLENS_BUILD_BROKER that is not a folder turns the
+# broker off with a warning.
+( cd "$EPD" && env PATH="$EPD/bin:$PATH" EP_DIR="$EPD" MODE=SOURCE PROJECT_NAME=p PROJECT_VERSION=1 SOURCE_ROOT="$EPD/src" BOMLENS_GUARD_PREPARE_ONLY=1 \
+    BOMLENS_BUILD_BROKER="$EPD/no-such-folder" BOMLENS_LIBDIR="$ROOT_DIR/docker/lib" bash "$ROOT_DIR/docker/entrypoint.sh" ) > "$EPD/bb-ep.out" 2>&1
+grep -qxF "[WARN] BOMLENS_BUILD_BROKER is not a folder ($EPD/no-such-folder); the build broker is off." "$EPD/bb-ep.out" \
+    && pass "broker: a BOMLENS_BUILD_BROKER that is not a folder turns the broker off with a warning" \
+    || fail "broker: not a folder" "$(cat "$EPD/bb-ep.out")"
+
 echo "== the web UI's cdxgen sibling gets the scanned folder, not the start folder =="
 # $EPD/start stands for /src (host folder /h/start), $EPD/out for the results
 # folder (/h/out) the run folder is in. The sibling would get both whole

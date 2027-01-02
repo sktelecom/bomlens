@@ -29,6 +29,7 @@
 #   firmware-upload -> MODE=FIRMWARE (only when unblob is present in this image)
 #   ai-model      -> MODE=AIBOM on <model id> (only in the bomlens-aibom image)
 #   docker-image  -> MODE=IMAGE on <target>
+import errno
 import glob
 import io
 import hashlib
@@ -9496,6 +9497,727 @@ SERVER_SCRIPT = os.path.abspath(__file__)
 # (BOMLENS_EXTRA_CA_CERTS) is trusted there as it is here, where entrypoint.sh
 # set it up before it started this server, so a clone through a proxy that
 # inspects TLS works the same.
+# ---------------------------------------------------------------------------
+# Build broker: the web UI side of docker/lib/build-broker.sh. A source scan
+# that has no engine of its own (BOMLENS_BUILD_BROKER names a folder it can
+# write) asks for the few engine operations it needs with request files; the
+# server reads each one as untrusted input, checks every field against a
+# closed list and, for a build, puts together the whole `docker run` itself:
+# the folders, the environment, the user, the script and the labels are this
+# server's, and the request can only pick a build image from the allowlist
+# (build-images.txt and the operator's CDXGEN_* settings), a CycloneDX
+# version and whether to hand over govulncheck. Nothing starts a broker yet:
+# every scan runs as before, and BOMLENS_BUILD_BROKER never reaches a scan
+# from this server's own environment.
+BUILD_BROKER_ENV = "BOMLENS_BUILD_BROKER"
+BUILD_IMAGES_FILE = os.path.join(LIB_DIR, "build-images.txt")
+# The file the build writes the SBOM to in the scan's working folder, and
+# where the build container finds the files this server hands it (the same
+# names as build-broker.sh and entrypoint.sh).
+BROKER_BOM_NAME = "bomlens-build.cdx.json"
+BROKER_TOOLS_TARGET = "/bomlens-tools"
+_BROKER_REQUEST_RE = re.compile(r"req-([1-9][0-9]{0,5})\.json")
+_BROKER_MAX_REQUEST_BYTES = 64 * 1024
+# Per scan: a build and its Java rerun, one pull (the rerun's image), and the
+# image and engine queries; past _BROKER_MAX_REQUESTS request files are
+# removed unread.
+_BROKER_LIMITS = {"build": 2, "pull": 1, "query": 50}
+_BROKER_MAX_REQUESTS = 64
+# The folder is read as it is listed; past this many entries it is not read
+# again for the scan (a scan flooding it with files).
+_BROKER_MAX_ENTRIES = 256
+_BROKER_MAX_CA_BYTES = 4 * 1024 * 1024
+# Every operation and the exact fields it takes besides "op".
+_BROKER_FIELDS = {
+    "image-present": {"image": str},
+    "engine-info": {},
+    "pull": {"image": str},
+    "build": {"image": str, "spec": str, "reachability": bool},
+}
+_BROKER_NAME_RE = re.compile(r"bomlens-sib-[0-9]+-[0-9]+")
+_ENV_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+
+
+def load_build_images(path=None):
+    """(languages, jdks, default jdk) from build-images.txt: the image name
+    after the registry prefix, per language and per JDK version."""
+    langs, jdks, default = {}, {}, None
+    with open(path or BUILD_IMAGES_FILE, encoding="utf-8") as f:
+        for line in f:
+            parts = line.split()
+            if not parts or parts[0].startswith("#"):
+                continue
+            if parts[0] == "lang" and len(parts) >= 3:
+                langs[parts[1]] = parts[2]
+            elif parts[0] == "jdk" and len(parts) >= 3:
+                jdks[parts[1]] = parts[2]
+            elif parts[0] == "default-jdk" and len(parts) >= 2:
+                default = parts[1]
+    return langs, jdks, default
+
+
+def _source_detect_default(name):
+    """The default source-detect.sh gives a CDXGEN_* setting (the line
+    `NAME="${NAME:-value}"`, which scripts/update-cdxgen-digests.sh reads too)."""
+    try:
+        with open(os.path.join(LIB_DIR, "source-detect.sh"), encoding="utf-8") as f:
+            text = f.read()
+    except OSError:
+        return ""
+    m = re.search(r'^%s="\$\{%s:-([^}"]+)\}"' % (name, name), text, re.M)
+    return m.group(1) if m else ""
+
+
+def build_image_allowlist(env):
+    """The images a brokered scan may name, for the scan environment `env`.
+
+    Returns (build, pull, android): the set every image img_for_lang can pick
+    (each language's image, each JDK's, the all-in-one image and a
+    CDXGEN_JAVA_IMAGE that reads as an image reference), the set a pull may
+    name (the JDK images java_retry_image picks; none when CDXGEN_JAVA_IMAGE is
+    set, as there is no rerun then), and a pattern for the locally built
+    Android SDK images. An image that could read as a docker flag is left out
+    whatever the settings say."""
+    prefix = env.get("CDXGEN_IMAGE_PREFIX") or "ghcr.io/cdxgen/"
+    if not prefix.endswith("/"):
+        prefix += "/"
+    tag = env.get("CDXGEN_TAG") or _source_detect_default("CDXGEN_TAG")
+    allinone = env.get("CDXGEN_ALLINONE") or _source_detect_default("CDXGEN_ALLINONE")
+    langs, jdks, _default = load_build_images()
+
+    def mirrored(ref):
+        return prefix + ref[len("ghcr.io/cdxgen/"):] if ref.startswith("ghcr.io/cdxgen/") else ref
+
+    jdk_images = {"%s%s:%s" % (prefix, n, tag) for n in jdks.values()}
+    build = {"%s%s:%s" % (prefix, n, tag) for n in langs.values()} | jdk_images
+    if allinone:
+        build.add(mirrored(allinone))
+    java = env.get("CDXGEN_JAVA_IMAGE") or ""
+    override = bool(java) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._/:@-]*", java) is not None
+    if override:
+        build.add(mirrored(java))
+    pull = set() if override else set(jdk_images)
+    build = {i for i in build if _REF_RE.fullmatch(i)}
+    pull = {i for i in pull if _REF_RE.fullmatch(i)}
+    android = re.compile(re.escape(env.get("ANDROID_IMAGE_PREFIX") or "bomlens-android-sdk") + r"[0-9]{1,3}:latest")
+    return build, pull, android
+
+
+class _BrokerCancelled(subprocess.SubprocessError):
+    """A command the broker did not start because the scan was cancelled."""
+
+
+def _broker_no_duplicates(pairs):
+    seen = {}
+    for k, v in pairs:
+        if k in seen:
+            raise ValueError("duplicate key")
+        seen[k] = v
+    return seen
+
+
+class BrokerContext:
+    """What the server decides for a brokered scan's builds; the request never
+    sets any of it.
+
+    broker_dir      the folder the scan writes its requests to (this server's path)
+    env             the scan's environment: the docker client runs with it, and
+                    the allowlist and stage 1's settings come from it
+    src, out_dir    the scanned tree and the scan's working folder, as the build
+                    container sees them
+    mounts          the docker arguments that give the build container those
+                    folders (and the mount checks), made by the server
+    tools_dir, tools_source
+                    a folder the scan cannot write (this server's path and its
+                    host path): build-prep.sh and the readers are copied there
+                    and bound read-only at BROKER_TOOLS_TARGET
+    guard_state, guard_source, guard_key, guard_prepared, source_root_host
+                    the leftover-cleanup record (stage 2): written for each
+                    build when prepare_guard_state answered done
+    labels          the bomlens.* labels for the build container
+    docker          the docker command
+    """
+
+    def __init__(self, broker_dir, env, src, out_dir, mounts=(), tools_dir=None, tools_source=None,
+                 guard_state=None, guard_source=None, guard_key=None, guard_prepared=None,
+                 source_root_host=None, labels=None, docker=("docker",)):
+        self.broker_dir = broker_dir
+        self.env = dict(env)
+        self.env.pop(BUILD_BROKER_ENV, None)
+        self.src = src
+        self.out_dir = out_dir
+        self.mounts = list(mounts)
+        self.tools_dir = tools_dir
+        self.tools_source = tools_source
+        self.guard_state = guard_state
+        self.guard_source = guard_source
+        self.guard_key = guard_key
+        self.guard_prepared = guard_prepared
+        self.source_root_host = source_root_host
+        self.labels = dict(labels or {})
+        self.docker = list(docker)
+
+
+class BuildBroker:
+    """Answers one scan's requests (build-broker.sh). handle_pending() reads
+    the requests waiting in the folder, oldest first; serve() does so until
+    stopped. Every request read is answered, refused ones with the reason;
+    an error while running or answering one is logged and the next is
+    handled."""
+
+    def __init__(self, ctx, on_log=None):
+        self.ctx = ctx
+        self.on_log = on_log or (lambda line: None)
+        self.dir_fd = os.open(ctx.broker_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+        self.allow_build, self.allow_pull, self.allow_android = build_image_allowlist(ctx.env)
+        self.last_id = 0
+        self.total = 0
+        self.counts = {"build": 0, "pull": 0, "query": 0}
+        # Request numbers whose entry could not be removed (a folder, say):
+        # counted and answered once, then passed over.
+        self.stuck = set()
+        self.engine_info = None
+        self.running = None
+        self.proc = None
+        self.aux = None
+        self.cancelled = False
+        self.stopped = False
+        self._lock = threading.Lock()
+
+    def close(self):
+        if self.dir_fd is not None:
+            os.close(self.dir_fd)
+            self.dir_fd = None
+
+    def _warn(self, text):
+        self.on_log("[WARN] build broker: %s" % text)
+
+    def serve(self, stop, interval=0.2):
+        """Handle requests until `stop` is set, the scan is cancelled or the
+        folder is flooded. An unexpected error is logged and serving goes on."""
+        while not stop.is_set() and not self.cancelled and not self.stopped:
+            self._handle_pending_logged()
+            stop.wait(interval)
+        if not self.cancelled and not self.stopped:
+            self._handle_pending_logged()
+
+    def _handle_pending_logged(self):
+        try:
+            self.handle_pending()
+        except Exception as e:  # noqa: BLE001 - the thread must not die
+            self._warn("an error while handling requests (%s); still serving." % e.__class__.__name__)
+
+    def handle_pending(self):
+        """Handle every request file now in the folder. Returns how many.
+        Past _BROKER_MAX_ENTRIES entries the folder is not read again: the
+        broker stops serving, and the scan's next request goes unanswered
+        (its wait is bounded, build-broker.sh)."""
+        if self.stopped:
+            return 0
+        ids, seen = [], 0
+        try:
+            with os.scandir(self.dir_fd) as it:
+                for entry in it:
+                    seen += 1
+                    if seen > _BROKER_MAX_ENTRIES:
+                        self.stopped = True
+                        self._warn("more than %d files in the request folder; no more requests are taken for this scan." % _BROKER_MAX_ENTRIES)
+                        return 0
+                    m = _BROKER_REQUEST_RE.fullmatch(entry.name)
+                    if m and int(m.group(1)) not in self.stuck:
+                        ids.append(int(m.group(1)))
+        except OSError:
+            return 0
+        ids.sort()
+        for n in ids:
+            if self.cancelled:
+                break
+            self._handle(n)
+        return len(ids)
+
+    def cancel(self):
+        """Stop what this broker runs and take no more requests. A pull, a
+        query or the free-space probe in progress is killed. A build not
+        started yet does not start. For one whose docker client is running,
+        `docker stop` (BOMLENS_CANCEL_GRACE, so build-prep.sh restores the
+        tree) is sent once its container exists, which may be after the
+        cancel (an image still being pulled), then the container is removed
+        by name; this repeats until the client has returned, for at most
+        BOMLENS_GUARD_RESTORE_WAIT (the same bound the web UI puts on waiting
+        for a restore), after which the client is killed and the container
+        removed."""
+        with self._lock:
+            self.cancelled = True
+            name, proc, aux = self.running, self.proc, self.aux
+        if aux is not None:
+            aux.kill()
+        if not name:
+            return
+        stopped = False
+        deadline = time.monotonic() + _guard_restore_wait_seconds()
+        while True:
+            with self._lock:
+                proc = self.proc or proc
+                done = self.running != name
+            if done or (proc is not None and proc.poll() is not None):
+                return
+            if not stopped:
+                r = self._cleanup_docker(["stop", "-t", str(CANCEL_GRACE_SECONDS), name], CANCEL_GRACE_SECONDS + 30)
+                stopped = r is not None and r.returncode == 0
+                if not stopped:
+                    # A container that is there but would not stop is removed.
+                    r = self._cleanup_docker(["container", "inspect", "--format", "{{.Id}}", name], 30)
+                    stopped = r is not None and r.returncode == 0
+            if stopped:
+                self._cleanup_docker(["rm", "-f", name], 60)
+            if time.monotonic() > deadline:
+                if proc is not None:
+                    proc.kill()
+                self._cleanup_docker(["rm", "-f", name], 60)
+                return
+            time.sleep(0.5)
+
+    # -- reading and checking ------------------------------------------------
+
+    def _unlink(self, name, n=None):
+        try:
+            os.unlink(name, dir_fd=self.dir_fd)
+        except FileNotFoundError:
+            pass
+        except OSError:
+            if n is not None:
+                self.stuck.add(n)
+
+    def _exists(self, name):
+        try:
+            os.stat(name, dir_fd=self.dir_fd, follow_symlinks=False)
+            return True
+        except FileNotFoundError:
+            return False
+        except OSError:
+            return True
+
+    def _read_request(self, name, n):
+        """(request object, None) or (None, why it is refused). The file is
+        removed either way (an entry that cannot be removed is not read
+        again)."""
+        try:
+            st = os.stat(name, dir_fd=self.dir_fd, follow_symlinks=False)
+        except OSError:
+            self._unlink(name, n)
+            return None, "the request could not be opened"
+        if stat.S_ISLNK(st.st_mode):
+            self._unlink(name, n)
+            return None, "the request is a link"
+        if not stat.S_ISREG(st.st_mode):
+            self._unlink(name, n)
+            return None, "the request is not a regular file"
+        try:
+            fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_NOCTTY | os.O_CLOEXEC,
+                         dir_fd=self.dir_fd)
+        except OSError as e:
+            self._unlink(name, n)
+            return None, ("the request is a link" if e.errno == errno.ELOOP else "the request could not be opened")
+        try:
+            st = os.fstat(fd)
+            if not stat.S_ISREG(st.st_mode):
+                return None, "the request is not a regular file"
+            if st.st_nlink != 1:
+                return None, "the request has more than one name"
+            if st.st_size > _BROKER_MAX_REQUEST_BYTES:
+                return None, "the request is larger than 64 KiB"
+            raw = b""
+            while len(raw) <= _BROKER_MAX_REQUEST_BYTES:
+                chunk = os.read(fd, 65536)
+                if not chunk:
+                    break
+                raw += chunk
+            if len(raw) > _BROKER_MAX_REQUEST_BYTES:
+                return None, "the request is larger than 64 KiB"
+        except OSError:
+            return None, "the request could not be read"
+        finally:
+            os.close(fd)
+            self._unlink(name, n)
+        try:
+            data = json.loads(raw.decode("utf-8"), object_pairs_hook=_broker_no_duplicates)
+        except (UnicodeDecodeError, ValueError):
+            return None, "the request is not one JSON object"
+        if not isinstance(data, dict):
+            return None, "the request is not one JSON object"
+        return data, None
+
+    def _check(self, data):
+        """(operation, None) or (None, why the request is refused)."""
+        op = data.get("op")
+        if not isinstance(op, str) or op not in _BROKER_FIELDS:
+            return None, "unknown operation"
+        fields = _BROKER_FIELDS[op]
+        if set(data) - {"op"} != set(fields):
+            return None, "the %s request does not have exactly the fields %s" % (
+                op, ", ".join(sorted(fields)) or "(none)")
+        for key, kind in fields.items():
+            value = data[key]
+            if type(value) is not kind:
+                return None, "%s has the wrong type" % key
+            if kind is str and (len(value) > 300 or not value.isprintable()):
+                return None, "%s is not a plain value" % key
+        image = data.get("image")
+        if op in ("image-present", "build"):
+            if image not in self.allow_build and not self.allow_android.fullmatch(image):
+                return None, "the image is not one a source scan builds in"
+        if op == "pull":
+            if (self.ctx.env.get("SBOM_PULL") or "missing") == "never":
+                return None, "pulls are off (SBOM_PULL=never)"
+            if image not in self.allow_pull:
+                return None, "the image is not a Java image a rerun uses"
+        if op == "build":
+            if data["spec"] not in _CDX_SPEC_VERSIONS:
+                return None, "unknown CycloneDX version"
+            if data["reachability"] and self.ctx.env.get("REACHABILITY") != "true":
+                return None, "--reachability is not on for this scan"
+        return op, None
+
+    def _handle(self, n):
+        name = "req-%d.json" % n
+        self.total += 1
+        if self.total > _BROKER_MAX_REQUESTS:
+            self._unlink(name, n)
+            if self.total == _BROKER_MAX_REQUESTS + 1:
+                self._warn("more than %d requests in one scan; the rest are removed unread." % _BROKER_MAX_REQUESTS)
+            return
+        data, why = self._read_request(name, n)
+        if n <= self.last_id:
+            why = "request number %d was used before" % n
+        self.last_id = max(self.last_id, n)
+        # An answer or output file already there was not written by this
+        # server: nothing runs, and nothing is written over it.
+        if self._exists("resp-%d.json" % n) or self._exists("log-%d.txt" % n):
+            self._warn("request %d: an answer or output file was already there; the request is refused." % n)
+            return
+        op = None
+        if why is None:
+            op, why = self._check(data)
+        if why is None:
+            kind = op if op in ("build", "pull") else "query"
+            if self.counts[kind] >= _BROKER_LIMITS[kind]:
+                why = "more than %d %s requests in one scan" % (_BROKER_LIMITS[kind], kind)
+            else:
+                self.counts[kind] += 1
+        if why is not None:
+            self._warn("refused request %d: %s." % (n, why))
+            result = {"ok": False, "error": why}
+        else:
+            try:
+                result = self._run(n, op, data)
+            except _BrokerCancelled:
+                result = {"ok": False, "error": "the scan was cancelled"}
+            except Exception as e:  # noqa: BLE001 - every request read is answered
+                self._warn("request %d could not be run (%s)." % (n, e.__class__.__name__))
+                result = {"ok": False, "error": "the operation could not be run (%s)" % e.__class__.__name__}
+        try:
+            self._respond(n, result)
+        except Exception as e:  # noqa: BLE001 - one bad answer must not stop the broker
+            self._warn("the answer to request %d could not be written (%s)." % (n, e.__class__.__name__))
+
+    # -- answering ----------------------------------------------------------
+
+    def _respond(self, n, obj):
+        """Write resp-<n>.json: to a new file made here (O_EXCL, no link
+        followed), then renamed into place; never over a file already there."""
+        final = "resp-%d.json" % n
+        if self._exists(final):
+            self._warn("request %d: an answer file was already there; it is left as it is." % n)
+            return False
+        body = (json.dumps(obj, sort_keys=True) + "\n").encode("utf-8")
+        for _ in range(5):
+            tmp = ".resp-%d-%s.tmp" % (n, secrets.token_hex(8))
+            try:
+                fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600,
+                             dir_fd=self.dir_fd)
+            except FileExistsError:
+                continue
+            try:
+                os.write(fd, body)
+            finally:
+                os.close(fd)
+            try:
+                os.rename(tmp, final, src_dir_fd=self.dir_fd, dst_dir_fd=self.dir_fd)
+            except OSError:
+                self._unlink(tmp)
+                raise
+            return True
+        return False
+
+    def _open_log(self, n):
+        """log-<n>.txt, made here (O_EXCL, no link followed): a file object."""
+        fd = os.open("log-%d.txt" % n, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600,
+                     dir_fd=self.dir_fd)
+        return os.fdopen(fd, "wb", buffering=0)
+
+    # -- running --------------------------------------------------------------
+
+    def _spawn(self, argv, timeout, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL):
+        """Run a command cancel() can kill (a pull, a query, the free-space
+        probe, the environment names): none starts once the scan is
+        cancelled."""
+        with self._lock:
+            if self.cancelled:
+                raise _BrokerCancelled(argv)
+            p = subprocess.Popen(argv, env=self.ctx.env, stdout=stdout, stderr=stderr)
+            self.aux = p
+        try:
+            out, _err = p.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            p.kill()
+            p.communicate()
+            raise
+        finally:
+            with self._lock:
+                if self.aux is p:
+                    self.aux = None
+        return subprocess.CompletedProcess(argv, p.returncode, out, None)
+
+    def _docker(self, args, timeout=120, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL):
+        return self._spawn(self.ctx.docker + args, timeout, stdout, stderr)
+
+    def _quiet_docker(self, args, timeout):
+        """A docker command whose failure, timeout or cancel does not matter:
+        its output, or None."""
+        try:
+            return self._docker(args, timeout=timeout, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        except (OSError, subprocess.SubprocessError):
+            return None
+
+    def _cleanup_docker(self, args, timeout):
+        """A docker command that stops or removes a build; it runs after a
+        cancel too. Its output, or None."""
+        try:
+            return subprocess.run(self.ctx.docker + args, env=self.ctx.env, timeout=timeout, check=False,
+                                  stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        except (OSError, subprocess.SubprocessError):
+            return None
+
+    def _run(self, n, op, data):
+        if op == "image-present":
+            r = self._docker(["image", "inspect", "--format", "{{.Id}}", data["image"]],
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            return {"ok": True, "present": r.returncode == 0}
+        if op == "engine-info":
+            if self.engine_info is None:
+                self.engine_info = {"memBytes": self._engine_memory(), "freeMb": self._engine_free()}
+            return dict(self.engine_info, ok=True)
+        if op == "pull":
+            with self._open_log(n) as log:
+                r = self._docker(["pull", data["image"]], timeout=3600, stdout=log, stderr=subprocess.STDOUT)
+            return {"ok": True, "pulled": r.returncode == 0}
+        return self._build(n, data)
+
+    def _engine_memory(self):
+        r = self._quiet_docker(["info", "--format", "{{.MemTotal}}"], 30)
+        v = r.stdout.decode("ascii", "replace").strip() if r is not None else ""
+        return int(v) if r is not None and r.returncode == 0 and v.isdigit() else None
+
+    def _engine_free(self):
+        """engine_free_mb (source-detect.sh) for a container engine on Linux:
+        the free space the root of a short container shows, with any image
+        already here as the probe. The container carries this scan's labels
+        and no network; measured once per scan."""
+        r = self._quiet_docker(["image", "ls", "--format", "{{.Repository}}:{{.Tag}}"], 30)
+        probes = [p for p in (r.stdout.decode("utf-8", "replace").split() if r is not None else [])
+                  if "<none>" not in p and _REF_RE.fullmatch(p)]
+        if not probes:
+            return None
+        argv = ["run", "--rm", "--pull", "never", "--network", "none"]
+        for key in ("owner", "run", "scan"):
+            if self.ctx.labels.get(key):
+                argv += ["--label", "bomlens.%s=%s" % (key, self.ctx.labels[key])]
+        r = self._quiet_docker(argv + ["--entrypoint", "df", probes[0], "-Pm", "/"], 60)
+        if r is None or r.returncode != 0:
+            return None
+        rows = r.stdout.decode("utf-8", "replace").replace("\r", "").splitlines()
+        cols = rows[1].split() if len(rows) > 1 else []
+        return int(cols[3]) if len(cols) > 3 and cols[3].isdigit() else None
+
+    def _prep_env_names(self):
+        """The names build_prep_env_args (source-detect.sh) passes, from the
+        scan's environment: names only, their values come from that
+        environment through the docker client."""
+        script = os.path.join(LIB_DIR, "source-detect.sh")
+        r = self._spawn(["bash", "-c", '. "$1"; build_prep_env_args', "_", script], 60, stdout=subprocess.PIPE)
+        words = r.stdout.decode("utf-8", "replace").split()
+        names = [w for w in words if w != "-e"]
+        return [n for n in names if _ENV_NAME_RE.fullmatch(n)]
+
+    def _hand_tools(self, reachability):
+        """Copy build-prep.sh (after the mount checks, like write_prep_file),
+        the two readers, the extra CA bundle and, for --reachability,
+        govulncheck into tools_dir. Returns the -e arguments that name them
+        in the build container."""
+        d = self.ctx.tools_dir
+        if not d or not self.ctx.tools_source:
+            raise OSError("no folder to hand build-prep.sh over in")
+        with open(os.path.join(LIB_DIR, "build-prep.sh"), encoding="utf-8") as f:
+            prep = f.read()
+        with open(os.path.join(d, "prep.sh"), "w", encoding="utf-8") as f:
+            f.write(_MOUNT_CHECK_SH + "\n" + prep)
+        args = []
+        for lib, name, var in (("read-python-venv.py", "prep-venv.py", "BOMLENS_PYTHON_VENV_READER"),
+                               ("identify-conda.py", "prep-conda.py", "BOMLENS_CONDA_READER")):
+            if os.path.isfile(os.path.join(LIB_DIR, lib)):
+                shutil.copyfile(os.path.join(LIB_DIR, lib), os.path.join(d, name))
+                args += ["-e", "%s=%s/%s" % (var, BROKER_TOOLS_TARGET, name)]
+        # The extra CA bundle is a path in this container; the build
+        # container gets a copy, as it no longer shares this container's
+        # mounts.
+        ca = self.ctx.env.get("BOMLENS_EXTRA_CA_CERTS") or ""
+        if ca:
+            try:
+                # Opened once (a link is followed, as the scan would), then
+                # checked and read through that one descriptor.
+                fd = os.open(ca, os.O_RDONLY | os.O_NONBLOCK | os.O_NOCTTY | os.O_CLOEXEC)
+                try:
+                    st = os.fstat(fd)
+                    if not stat.S_ISREG(st.st_mode) or st.st_size > _BROKER_MAX_CA_BYTES:
+                        raise OSError("not a regular file of at most 4 MiB")
+                    data = b""
+                    while len(data) <= _BROKER_MAX_CA_BYTES:
+                        chunk = os.read(fd, 1024 * 1024)
+                        if not chunk:
+                            break
+                        data += chunk
+                    if len(data) > _BROKER_MAX_CA_BYTES:
+                        raise OSError("larger than 4 MiB")
+                finally:
+                    os.close(fd)
+                with open(os.path.join(d, "extra-ca.pem"), "wb") as f:
+                    f.write(data)
+                args += ["-e", "BOMLENS_EXTRA_CA_CERTS=%s/extra-ca.pem" % BROKER_TOOLS_TARGET]
+            except OSError:
+                self.on_log("[WARN] BOMLENS_EXTRA_CA_CERTS (%s) could not be handed to the cdxgen container; it runs without the extra CA bundle." % ca)
+        nonce = ""
+        tool = shutil.which("govulncheck") if reachability else None
+        if tool:
+            shutil.copyfile(tool, os.path.join(d, "govulncheck"))
+            os.chmod(os.path.join(d, "govulncheck"), 0o700)
+            nonce = secrets.token_hex(8)
+            args += ["-e", "BOMLENS_REACHABILITY=true",
+                     "-e", "BOMLENS_GOVULNCHECK=%s/govulncheck" % BROKER_TOOLS_TARGET,
+                     "-e", "BOMLENS_REACHABILITY_NONCE=%s" % nonce]
+        elif reachability:
+            self.on_log("[WARN] --reachability: this image has no govulncheck to hand to the cdxgen container; the Go call analysis is skipped.")
+        return args, nonce
+
+    def _guard_record(self, name, image):
+        """The leftover-cleanup record for this build (setup_guard_state's
+        record in entrypoint.sh): its key, or None when there is none."""
+        c = self.ctx
+        if not (c.guard_state and c.guard_source and c.guard_key and c.source_root_host) \
+                or c.guard_prepared != "done" or not re.fullmatch(r"[0-9a-f]{64}", c.guard_key):
+            return None
+        d = os.path.join(c.guard_state, c.guard_key)
+        try:
+            os.makedirs(os.path.join(d, "snap"), exist_ok=True)
+            for fname, value in (("owner", name), ("path", c.source_root_host), ("image", image)):
+                with open(os.path.join(d, fname), "w", encoding="utf-8") as f:
+                    f.write(value + "\n")
+        except OSError:
+            return None
+        return c.guard_key
+
+    def _drop_guard_record(self, key, name):
+        """drop_unused_guard_state: the record goes when no snapshot is left in
+        it and it is still this build's."""
+        if not key:
+            return
+        d = os.path.join(self.ctx.guard_state, key)
+        try:
+            with open(os.path.join(d, "owner"), encoding="utf-8") as f:
+                owner = f.read().strip()
+        except OSError:
+            return
+        if owner == name and not os.path.exists(os.path.join(d, "snap", "files.before")):
+            shutil.rmtree(d, ignore_errors=True)
+
+    def build_argv(self, name, cidfile, image, spec, guard_key, tool_args):
+        """The stage 1 `docker run`, the same shape generate_sbom_cdxgen gives
+        it, from this server's values and the three checked request fields."""
+        c = self.ctx
+        argv = c.docker + ["run", "-u", "0:0", "--name", name, "--cidfile", cidfile]
+        for key in ("owner", "run", "scan"):
+            if c.labels.get(key):
+                argv += ["--label", "bomlens.%s=%s" % (key, c.labels[key])]
+        argv += c.mounts
+        argv += ["--mount", "type=bind,source=%s,target=%s,readonly" % (c.tools_source, BROKER_TOOLS_TARGET)]
+        if guard_key:
+            argv += ["--mount", "type=bind,source=%s/%s/snap,target=%s/%s" % (
+                c.guard_source, guard_key, GUARD_STATE_MOUNT, guard_key)]
+        argv += ["-e", "HOME=/tmp/sbomhome",
+                 "-e", "MAVEN_OPTS=-Duser.home=/tmp/sbomhome -Dmaven.repo.local=/tmp/sbomhome/.m2/repository",
+                 "-e", "GOPATH=/tmp/sbomhome/go", "-e", "GOMODCACHE=/tmp/sbomhome/go/pkg/mod",
+                 "-e", "GOCACHE=/tmp/sbomhome/go-build",
+                 "-e", "FETCH_LICENSE=%s" % (c.env.get("FETCH_LICENSE") or "true"),
+                 "-e", "PROJECT_NAME=%s" % c.env.get("PROJECT_NAME", ""),
+                 "-e", "PROJECT_VERSION=%s" % c.env.get("PROJECT_VERSION", ""),
+                 "-e", "HOST_GOTOOLCHAIN=%s" % c.env.get("GOTOOLCHAIN", ""), "-e", "GOPROXY", "-e", "GOSUMDB"]
+        handed = {a.split("=", 1)[0] for a in tool_args if "=" in a}
+        for n in self._prep_env_names():
+            if n not in handed:
+                argv += ["-e", n]
+        if guard_key:
+            argv += ["-e", "BOMLENS_GUARD_ID=%s" % guard_key]
+        argv += tool_args
+        argv += ["--entrypoint", "sh", image, "%s/prep.sh" % BROKER_TOOLS_TARGET,
+                 c.src, "%s/%s" % (c.out_dir.rstrip("/"), BROKER_BOM_NAME), spec]
+        return argv
+
+    def _build(self, n, data):
+        image, spec = data["image"], data["spec"]
+        name = "bomlens-sib-%d-%d" % (os.getpid(), secrets.randbelow(10 ** 9))
+        cancelled = {"ok": False, "error": "the scan was cancelled"}
+        with self._lock:
+            if self.cancelled:
+                return cancelled
+            self.running = name
+        guard_key = None
+        work = tempfile.mkdtemp(prefix="bomlens-broker-")
+        cidfile = os.path.join(work, "cid")
+        rc, oom, started = 1, False, False
+        try:
+            tool_args, nonce = self._hand_tools(data["reachability"])
+            guard_key = self._guard_record(name, image)
+            argv = self.build_argv(name, cidfile, image, spec, guard_key, tool_args)
+            with self._open_log(n) as log:
+                with self._lock:
+                    if self.cancelled:
+                        return cancelled
+                    self.proc = subprocess.Popen(argv, env=self.ctx.env, stdout=log, stderr=subprocess.STDOUT)
+                    started = True
+                rc = self.proc.wait()
+            cid = ""
+            try:
+                with open(cidfile, encoding="ascii") as f:
+                    cid = f.read().strip()
+            except OSError:
+                pass
+            if rc != 0 and cid:
+                r = self._quiet_docker(["inspect", "-f", "{{.State.OOMKilled}}", cid], 30)
+                oom = r is not None and r.stdout.decode("ascii", "replace").strip() == "true"
+            self._quiet_docker(["rm", "-f", cid or name], 60)
+        finally:
+            with self._lock:
+                self.running = None
+                self.proc = None
+                was_cancelled = self.cancelled
+            # A container created after the cancel's removals (its client was
+            # still pulling the image) goes now.
+            if started and was_cancelled:
+                self._cleanup_docker(["rm", "-f", name], 60)
+            self._drop_guard_record(guard_key, name)
+            shutil.rmtree(work, ignore_errors=True)
+        return {"ok": True, "rc": rc, "oomKilled": oom, "reachabilityNonce": nonce}
+
+
 _PREPARE_SH = ('[ ! -r "$BOMLENS_LIBDIR/extra-ca.sh" ] || { . "$BOMLENS_LIBDIR/extra-ca.sh"; '
                'extra_ca_trust; } >&2; exec python3 -I "$@"')
 
@@ -13520,6 +14242,8 @@ class Handler(BaseHTTPRequestHandler):
         # Set only from prepare_guard_state.
         env.pop(GUARD_PREPARED_ENV, None)
         env.pop("BOMLENS_GUARD_PREPARE_ONLY", None)
+        # Set only for a scan this server brokers builds for (BuildBroker).
+        env.pop(BUILD_BROKER_ENV, None)
         # Settings meant for tests never reach a scan.
         for _test_name in [n for n in env if n.startswith("BOMLENS_TEST_")]:
             env.pop(_test_name)

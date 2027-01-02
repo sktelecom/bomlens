@@ -375,6 +375,22 @@ er_phase generate
 # Shared language detection + cdxgen image selection (also used by the CLI).
 # shellcheck source=docker/lib/source-detect.sh
 . "$LIBDIR/source-detect.sh"
+# The scan side of the web UI's build broker (BOMLENS_BUILD_BROKER, off unless
+# the web UI sets it to a folder it watches).
+# shellcheck source=docker/lib/build-broker.sh
+. "$LIBDIR/build-broker.sh"
+# shellcheck disable=SC2034  # read by build-broker.sh
+BROKER_SEQ_FILE=""
+# shellcheck disable=SC2034  # read by build-broker.sh
+if [ -n "${BOMLENS_BUILD_BROKER:-}" ]; then
+    if [ -d "$BOMLENS_BUILD_BROKER" ] && BROKER_SEQ_FILE=$(mktemp 2>/dev/null); then
+        :
+    else
+        echo "[WARN] BOMLENS_BUILD_BROKER is not a folder ($BOMLENS_BUILD_BROKER); the build broker is off." >&2
+        unset BOMLENS_BUILD_BROKER
+        BROKER_SEQ_FILE=""
+    fi
+fi
 
 # self_container_id: THIS container's own id, for --volumes-from. Docker bind-mounts
 # /etc/hostname, /etc/hosts and /etc/resolv.conf from /var/lib/docker/containers/<id>/,
@@ -1201,8 +1217,12 @@ generate_sbom_cdxgen() {
     local lang img api rc=0 self
     CDXGEN_FAIL_REASON=""
     CDXGEN_FAIL_CAUSE=""
-    self=$(self_container_id)
-    if [ -z "$self" ]; then
+    # With the build broker the web UI starts the build container (its
+    # folders, environment and script), so this container's own id and
+    # mounts are not needed.
+    local broker=""; ! broker_on || broker=1
+    self=""; [ -n "$broker" ] || self=$(self_container_id)
+    if [ -z "$broker" ] && [ -z "$self" ]; then
         CDXGEN_FAIL_REASON="cdxgen-unavailable"
         echo "[WARN] cdxgen sibling: could not determine this container's id for --volumes-from." >&2
         return 1
@@ -1217,7 +1237,7 @@ generate_sbom_cdxgen() {
         echo "[INFO] Android source (compileSdk=$api) -> $img"
         # Not a published image — the Android SDK inside it is not open source
         # and its terms bar redistribution, so it is built where it is used.
-        if ! docker image inspect "$img" >/dev/null 2>&1; then
+        if ! engine_image_present "$img"; then
             android_sdk_image_missing "$img" "$api" ""
             CDXGEN_FAIL_REASON="android-sdk-image"
             return 1
@@ -1229,6 +1249,42 @@ generate_sbom_cdxgen() {
         if [ "$lang" = "java" ]; then java_image_note "$src"; fi
         if [ "$lang" = "mixed" ]; then java_mixed_note "$src"; fi
     fi
+    local outdir bom_path
+    outdir=$(pwd)
+    local logf cidf rcf prep_file="" venv_reader="" conda_reader="" sibling_name="" cid="" oom_killed=""
+    if [ -n "$broker" ]; then
+        # The web UI runs stage 1 (build-broker.sh) in the working folder,
+        # under the name it chooses; the answer replaces the cidfile and
+        # docker inspect.
+        bom_path="$outdir/$BROKER_BOM_NAME"
+        logf=$(mktemp); rcf=$(mktemp); cidf=""
+        local reach=false resf; resf=$(mktemp)
+        REACH_TOOLS_DIR=""; REACHABILITY_NONCE=""
+        [ "${REACHABILITY:-false}" != "true" ] || [ "$lang" != "go" ] || reach=true
+        : > "$resf"
+        ( broker_build "$img" "$CDX_SPEC_VERSION" "$reach" "$resf"; echo $? > "$rcf" ) 2>&1 | tee "$logf" | mask_log_stream -u &
+        local pipe_pid=$!
+        trap 'exit 130' INT
+        trap 'exit 143' TERM
+        wait "$pipe_pid" || true
+        if [ "$(cat "$rcf" 2>/dev/null)" != 0 ]; then
+            # The request was refused or went unanswered (the warning says
+            # which): no build ran.
+            rm -f "$rcf" "$resf" "$logf"
+            CDXGEN_FAIL_REASON="cdxgen-unavailable"
+            [ -n "$quiet" ] || echo "[WARN] cdxgen sibling: the web UI did not run the build, so the build step is skipped." >&2
+            return 1
+        fi
+        rc=$(jq -r '.rc // empty' "$resf" 2>/dev/null)
+        case "$rc" in ''|*[!0-9]*) rc=1 ;; esac
+        [ "$(jq -r '.oomKilled' "$resf" 2>/dev/null)" != true ] || oom_killed=true
+        if [ "$reach" = true ]; then
+            REACHABILITY_NONCE=$(jq -r '.reachabilityNonce // empty' "$resf" 2>/dev/null)
+            case "$REACHABILITY_NONCE" in *[!0-9a-f]*) REACHABILITY_NONCE="" ;; esac
+        fi
+        rm -f "$rcf" "$resf"
+    else
+    # The direct path (no broker), left at the function's indentation.
     local prep; prep=$(cat "$LIBDIR/build-prep.sh")
     # Where cdxgen writes the bom. Our working dir is the right place — a scan
     # must not drop files into the project it analyzes — but the sibling only
@@ -1237,8 +1293,6 @@ generate_sbom_cdxgen() {
     # is this container's own layer and is NOT shared). If it is not shared we
     # fall back to writing inside the tree and move the file out below, which is
     # what this always did.
-    local outdir bom_path
-    outdir=$(pwd)
     if awk -v d="$outdir" '$5 != "/" && ($5 == d || index(d, $5 "/") == 1) { found = 1 } END { exit !found }' \
            /proc/self/mountinfo 2>/dev/null; then
         bom_path="$outdir/$out"
@@ -1271,9 +1325,9 @@ generate_sbom_cdxgen() {
     # its own (measured). `wait` returns as soon as the signal
     # arrives, so the trap below can stop the sibling right away instead of
     # leaving it to run to completion unsupervised.
-    local logf cidf rcf; logf=$(mktemp); cidf=$(mktemp); rcf=$(mktemp); rm -f "$cidf"
+    logf=$(mktemp); cidf=$(mktemp); rcf=$(mktemp); rm -f "$cidf"
     local prep_env; read -ra prep_env <<< "$(build_prep_env_args)"
-    local sibling_name="bomlens-sib-$$-${RANDOM}${RANDOM}"
+    sibling_name="bomlens-sib-$$-${RANDOM}${RANDOM}"
     local dpidf; dpidf=$(mktemp)
     SIBLING_CIDF="$cidf"; SIBLING_NAME="$sibling_name"; SIBLING_PIDF="$dpidf"
     # The web UI sets these so it can remove this container by label when the
@@ -1299,13 +1353,13 @@ generate_sbom_cdxgen() {
     state_mounts+=("${scan_mounts[@]}")
     # See write_prep_file above: build-prep.sh runs by path from the run
     # folder; without the guard-state mount the scan stops with an error.
-    local prep_file=""; [ -z "$run_dir" ] || prep_file=$(write_prep_file "$prep" "$run_dir")
+    [ -z "$run_dir" ] || prep_file=$(write_prep_file "$prep" "$run_dir")
     # read-python-venv.py and identify-conda.py go beside it, for the same
     # reason: they live only in this image, and the sibling does not share
     # this container's /tmp. build-prep.sh reads a project's installed Python
     # environment with the first when the package index cannot be used, and
     # environment.yml with the second.
-    local venv_reader="" venv_env=() conda_reader="" conda_env=()
+    local venv_env=() conda_env=()
     if [ -n "$prep_file" ] && [ -f "$LIBDIR/read-python-venv.py" ]; then
         venv_reader="${prep_file%.sh}-venv.py"
         if cp "$LIBDIR/read-python-venv.py" "$venv_reader" 2>/dev/null; then
@@ -1383,7 +1437,7 @@ generate_sbom_cdxgen() {
     # sibling (by cidfile or name, see stop_sibling).
     trap 'stop_sibling; remove_reach_tools; remove_sib_run_dir; exit 130' INT
     trap 'stop_sibling; remove_reach_tools; remove_sib_run_dir; exit 143' TERM
-    local cid="" _n=0
+    local _n=0
     while [ -z "$cid" ] && [ "$_n" -lt 50 ] && kill -0 "$pipe_pid" 2>/dev/null; do
         [ -s "$cidf" ] && cid=$(cat "$cidf")
         [ -n "$cid" ] || { sleep 0.1; _n=$((_n + 1)); }
@@ -1401,6 +1455,7 @@ generate_sbom_cdxgen() {
     remove_reach_tools
     remove_sib_run_dir
     SIBLING_CID=""; SIBLING_CIDF=""; SIBLING_NAME=""; SIBLING_PIDF=""; rm -f "$dpidf"
+    fi
     # A registry refused for an untrusted certificate (a proxy that inspects
     # TLS) gets one line naming SBOM_EXTRA_CA_CERTS, failed or not.
     tls_trust_hint "cdxgen" "$logf"
@@ -1417,8 +1472,10 @@ generate_sbom_cdxgen() {
     if [ -n "$JAVA_RETRY_IMAGE" ]; then
         echo "[INFO] Gradle asked for Java $JAVA_RETRY_JDK; rerunning in $JAVA_RETRY_IMAGE"
         # The exited first container is removed if a cancel comes during the pull.
-        trap 'docker rm -f "$sibling_name" >/dev/null 2>&1; exit 130' INT
-        trap 'docker rm -f "$sibling_name" >/dev/null 2>&1; exit 143' TERM
+        if [ -z "$broker" ]; then
+            trap 'docker rm -f "$sibling_name" >/dev/null 2>&1; exit 130' INT
+            trap 'docker rm -f "$sibling_name" >/dev/null 2>&1; exit 143' TERM
+        fi
         if ! java_retry_image_ready "$JAVA_RETRY_IMAGE"; then
             echo "[WARN] $JAVA_RETRY_IMAGE is not here ($([ "${SBOM_PULL:-missing}" = never ] && echo "SBOM_PULL=never" || echo "could not be pulled")); keeping the result from $img." >&2
             JAVA_RETRY_IMAGE=""
@@ -1429,7 +1486,7 @@ generate_sbom_cdxgen() {
     if [ -n "$JAVA_RETRY_IMAGE" ]; then
         # By name as well: the id may never have been read.
         [ -z "$cid" ] || docker rm -f "$cid" >/dev/null 2>&1
-        docker rm -f "$sibling_name" >/dev/null 2>&1
+        [ -z "$sibling_name" ] || docker rm -f "$sibling_name" >/dev/null 2>&1
         # The first run's log goes now; a refusal it shows stays on the first
         # SBOM, which is the result when the rerun leaves none.
         if [ "$rc" -eq 0 ] && [ -s "$bom_path" ] && registry_auth_refused "$logf"; then
@@ -1461,7 +1518,6 @@ generate_sbom_cdxgen() {
     if [ "$rc" -ne 0 ]; then
         # The same rules as the CLI and POSTPROCESS (stage1_fail_reason), with
         # docker inspect's own OOMKilled flag as the memory signal.
-        local oom_killed=""
         [ -z "$cid" ] || oom_killed="$(docker inspect -f '{{.State.OOMKilled}}' "$cid" 2>/dev/null || true)"
         CDXGEN_FAIL_REASON="$(stage1_fail_reason "$oom_killed" "$logf" "$rc")"
         # The log is removed below; the fallback's guidance names the key.
@@ -1771,7 +1827,7 @@ case "$SCAN_MODE" in
                 echo "[INFO] Package manifests are in subfolders (first found: $_nested_manifest); the scan reads every subfolder."
             # The all-in-one image runs only where a sibling container can start;
             # elsewhere the syft line below says what reads the folder.
-            elif [ -S /var/run/docker.sock ] && command -v docker >/dev/null 2>&1 && [ -n "$SOURCE_ROOT_HOST" ]; then
+            elif broker_on || { [ -S /var/run/docker.sock ] && command -v docker >/dev/null 2>&1 && [ -n "$SOURCE_ROOT_HOST" ]; }; then
                 echo "[WARN] No package manifest detected; using cdxgen all-in-one (results may be sparse)." >&2
             else
                 echo "[WARN] No package manifest detected (results may be sparse)." >&2
@@ -1805,7 +1861,7 @@ case "$SCAN_MODE" in
         fi
         if [ "$_static_ok" = "true" ]; then
             :
-        elif [ -S /var/run/docker.sock ] && command -v docker >/dev/null 2>&1 && [ -n "$SOURCE_ROOT_HOST" ]; then
+        elif broker_on || { [ -S /var/run/docker.sock ] && command -v docker >/dev/null 2>&1 && [ -n "$SOURCE_ROOT_HOST" ]; }; then
             # Best-effort low-disk warning for the language image about to be
             # downloaded: the same size table, free-space measurement and
             # threshold (image size + 2 GB) as the CLI's check, but only a
@@ -1819,7 +1875,7 @@ case "$SCAN_MODE" in
             else
                 _disk_img=$(img_for_lang "$_disk_lang" "$SRC_ROOT")
             fi
-            if ! docker image inspect "$_disk_img" >/dev/null 2>&1; then
+            if ! engine_image_present "$_disk_img"; then
                 image_size_note "$_disk_img"
                 _disk_rc=0
                 disk_check_verdict "$_disk_img" || _disk_rc=$?

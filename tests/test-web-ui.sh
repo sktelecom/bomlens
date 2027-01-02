@@ -14766,6 +14766,475 @@ PY
 [ "$NP" = "ok" ] && pass "_norm_purl keeps maven, generic and rpm name case; golang, pypi, nuget, the type and the version are case-insensitive; old verdicts and a missing module still work" \
     || fail "_norm_purl case rules" "$NP"
 
+echo "== build broker: the web UI checks every request and puts the build together itself =="
+# BuildBroker (server.py) against a stub docker: request files as a
+# compromised scan container could write them, the answers, and the docker
+# commands the server runs (one argument per line, a blank line between).
+BB="$(mktemp -d)"; mkdir -p "$BB/bin" "$BB/broker" "$BB/tools" "$BB/state" "$BB/out" "$BB/outside"
+cat > "$BB/bin/docker" <<'STUB'
+#!/bin/bash
+d="$BB_DIR"; printf '%s\n' "$@" >> "$d/argv"; echo >> "$d/argv"
+case "$1" in
+  run)
+    if [ "$2" = --rm ]; then printf 'Filesystem 1M-blocks Used Available Capacity Mounted\nx 100 1 4321 1%% /\n'; exit 0; fi
+    prev=""; name=""; for a in "$@"; do [ "$prev" = --cidfile ] && echo cid123 > "$a"; [ "$prev" = --name ] && name="$a"; prev="$a"; done
+    # BB_HANG: the container is created after BB_CREATE_DELAY seconds (an
+    # image being pulled) and runs until it is stopped or removed.
+    if [ -n "${BB_HANG:-}" ]; then
+      sleep "${BB_CREATE_DELAY:-0}"; : > "$d/created-$name"
+      while [ ! -f "$d/removed-$name" ]; do sleep 0.05; done
+      exit 137
+    fi
+    echo "[build-prep] stage 1 ran"
+    [ -z "${BB_SEE_OWNER:-}" ] || cat "$BB_SEE_OWNER" > "$d/owner-during" 2>/dev/null
+    bom="${*: -2:1}"; echo '{"bomFormat":"CycloneDX"}' > "$d/out/${bom##*/}"
+    exit "${BB_RC:-0}" ;;
+  inspect) echo "${BB_OOM:-false}"; exit 0 ;;
+  image)
+    case "$2" in
+      ls) echo "probe:1"; exit 0 ;;
+      inspect) case " ${BB_PRESENT:-} " in *" ${*: -1} "*) exit 0 ;; esac; exit 1 ;;
+    esac ;;
+  info) echo 8589934592; exit 0 ;;
+  pull) [ -z "${BB_PULL_SLEEP:-}" ] || sleep "$BB_PULL_SLEEP"; echo "pulling ${*: -1}"; exit 0 ;;
+  rm|stop) n="${*: -1}"; [ -f "$d/created-$n" ] || exit 1; [ "$1" = rm ] || : > "$d/stopped-$n"; : > "$d/removed-$n"; exit 0 ;;
+  container) [ -f "$d/created-${*: -1}" ]; exit $? ;;
+esac
+exit 0
+STUB
+chmod +x "$BB/bin/docker"
+echo secret > "$BB/outside/target"
+BBR=$(BB_DIR="$BB" PATH="$BB/bin:$PATH" python3 -I - "$ROOT_DIR" "$BB" <<'PY' 2>&1
+import hashlib, json, os, subprocess, sys, time
+root, bb = sys.argv[1], sys.argv[2]
+sys.path.insert(0, os.path.join(root, "docker", "web"))
+import server
+
+broker = os.path.join(bb, "broker")
+logs = []
+def out(ok, name, detail=""):
+    print(("PASS " if ok else "FAIL ") + name + ((" :: " + str(detail)) if not ok and detail else ""))
+
+key = hashlib.sha256(b"/h/proj").hexdigest()
+env = dict(os.environ, PROJECT_NAME="p", PROJECT_VERSION="1", FETCH_LICENSE="false",
+           BOMLENS_BUILD_BROKER="/should/not/pass", GOPROXY="https://proxy.example")
+env.pop("CDXGEN_JAVA_IMAGE", None); env.pop("SBOM_PULL", None); env.pop("REACHABILITY", None)
+def ctx(**kw):
+    base = dict(broker_dir=broker, env=env, src="/work/src", out_dir="/work/out",
+                mounts=["--mount", "type=bind,source=/h/proj,target=/work/src",
+                        "--mount", "type=bind,source=/h/out,target=/work/out"],
+                tools_dir=os.path.join(bb, "tools"), tools_source="/h/tools",
+                guard_state=os.path.join(bb, "state"), guard_source="/h/state", guard_key=key,
+                guard_prepared="done", source_root_host="/h/proj",
+                labels={"owner": "o1", "run": "r1", "scan": "a" * 32})
+    base.update(kw)
+    return server.BrokerContext(**base)
+b = server.BuildBroker(ctx(), logs.append)
+tag = server._source_detect_default("CDXGEN_TAG")
+NODE = "ghcr.io/cdxgen/cdxgen-alpine-node24:" + tag
+J25 = "ghcr.io/cdxgen/cdxgen-temurin-java25:" + tag
+seq = [0]
+def req(obj=None, raw=None, n=None):
+    if n is None:
+        seq[0] += 1; n = seq[0]
+    with open(os.path.join(broker, "req-%d.json" % n), "wb") as f:
+        f.write(raw if raw is not None else json.dumps(obj).encode())
+    return n
+def answer(n):
+    p = os.path.join(broker, "resp-%d.json" % n)
+    if not os.path.exists(p):
+        return None
+    with open(p) as f:
+        a = json.load(f)
+    os.unlink(p)
+    return a
+def argv_runs():
+    try:
+        with open(os.path.join(bb, "argv")) as f:
+            return [r.strip("\n").split("\n") for r in f.read().split("\n\n") if r.strip()]
+    except OSError:
+        return []
+def reset():
+    try: os.unlink(os.path.join(bb, "argv"))
+    except OSError: pass
+def handle():
+    reset(); del logs[:]; b.handle_pending()
+
+# The allowlist is what img_for_lang can return, for each setting the
+# operator can change.
+for extra in ({}, {"CDXGEN_IMAGE_PREFIX": "registry.example/mirror/cdxgen"}, {"CDXGEN_TAG": "9.9.9"},
+              {"CDXGEN_JAVA_IMAGE": "ghcr.io/cdxgen/custom-java:1"}, {"CDXGEN_ALLINONE": "registry.example/aio:2"},
+              {"CDXGEN_JAVA_IMAGE": "bad image;rm"}):
+    e = dict(env); e.update(extra)
+    sh = subprocess.run(["bash", "-c", '. "$1"; for l in rust go ruby python node php dotnet swift mixed unknown java; do img_for_lang "$l" /nonexistent; done; '
+                         'for j in $CDXGEN_JAVA_JDKS; do echo "${CDXGEN_IMAGE_PREFIX}$(_java_image_name "$j"):$CDXGEN_TAG"; done',
+                         "_", os.path.join(root, "docker", "lib", "source-detect.sh")],
+                        env=e, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout.decode().split()
+    allow, pull, _a = server.build_image_allowlist(e)
+    want_pull = set() if extra.get("CDXGEN_JAVA_IMAGE", "").startswith("ghcr") else None
+    ok = set(sh) == allow and (want_pull is None or pull == want_pull) and (pull <= allow)
+    out(ok, "the allowlist is exactly what img_for_lang can pick (%s)" % (", ".join(extra) or "defaults"), (sorted(set(sh) ^ allow), pull))
+
+# Queries.
+b.ctx.env["BB_PRESENT"] = NODE
+n1 = req({"op": "image-present", "image": NODE}); n2 = req({"op": "image-present", "image": J25}); n3 = req({"op": "engine-info"})
+handle()
+a1, a2, a3 = answer(n1), answer(n2), answer(n3)
+out(a1 == {"ok": True, "present": True} and a2 == {"ok": True, "present": False}, "image-present answers from docker image inspect", (a1, a2))
+out(a3 == {"ok": True, "memBytes": 8589934592, "freeMb": 4321}, "engine-info answers the engine's memory and free disk space only", a3)
+out(not os.listdir(broker), "request files are removed once read, and the answers once taken", os.listdir(broker))
+
+# Every field is checked: an image outside the list, a field the operation
+# does not take (a mount, a path, the environment, a script, docker flags),
+# a wrong type, an unknown operation, a CycloneDX version or --reachability
+# that the scan did not ask for.
+bad = [
+    ("an image outside the list", {"op": "image-present", "image": "alpine:3"}),
+    ("an image that is a docker flag", {"op": "build", "image": "--privileged", "spec": "1.6", "reachability": False}),
+    ("an Android image under another prefix", {"op": "build", "image": "evil/bomlens-android-sdk34:latest", "spec": "1.6", "reachability": False}),
+    ("a mount", {"op": "build", "image": NODE, "spec": "1.6", "reachability": False, "mounts": ["/:/host"]}),
+    ("a path", {"op": "build", "image": NODE, "spec": "1.6", "reachability": False, "src": "/etc"}),
+    ("an environment", {"op": "build", "image": NODE, "spec": "1.6", "reachability": False, "env": {"LD_PRELOAD": "/x"}}),
+    ("a script", {"op": "build", "image": NODE, "spec": "1.6", "reachability": False, "script": "rm -rf /"}),
+    ("docker arguments", {"op": "build", "image": NODE, "spec": "1.6", "reachability": False, "args": ["--privileged"]}),
+    ("a missing field", {"op": "build", "image": NODE, "spec": "1.6"}),
+    ("a string for a flag", {"op": "build", "image": NODE, "spec": "1.6", "reachability": "false"}),
+    ("a number for an image", {"op": "image-present", "image": 7}),
+    ("a control character", {"op": "image-present", "image": NODE + "\n"}),
+    ("an unknown CycloneDX version", {"op": "build", "image": NODE, "spec": "1.5", "reachability": False}),
+    ("--reachability the scan did not ask for", {"op": "build", "image": NODE, "spec": "1.6", "reachability": True}),
+    ("an unknown operation", {"op": "exec", "image": NODE}),
+    ("a field on engine-info", {"op": "engine-info", "probe": NODE}),
+    ("a pull of an image no rerun uses", {"op": "pull", "image": NODE}),
+]
+for why, obj in bad:
+    n = req(obj); handle(); a = answer(n)
+    out(a is not None and a.get("ok") is False and not argv_runs() and any("refused request %d" % n in l for l in logs),
+        "a request with %s is refused with the reason and runs nothing" % why, (a, argv_runs()))
+for why, raw in (("two values for one key", b'{"op":"engine-info","op":"engine-info"}'),
+                 ("a JSON list", b'[{"op":"engine-info"}]'), ("text that is not JSON", b"op=engine-info"),
+                 ("bytes that are not UTF-8", b'{"op":"\xff"}')):
+    n = req(raw=raw); handle(); a = answer(n)
+    out(a is not None and a.get("ok") is False and not argv_runs(), "a request with %s is refused" % why, a)
+
+# The file itself: oversized, a link, a FIFO, a file with two names.
+n = req(raw=b'{"op":"engine-info","x":"' + b"a" * (64 * 1024) + b'"}'); handle(); a = answer(n)
+out(a == {"ok": False, "error": "the request is larger than 64 KiB"} and not argv_runs(), "an oversized request is refused unread", a)
+seq[0] += 1; n = seq[0]
+os.symlink(os.path.join(bb, "outside", "target"), os.path.join(broker, "req-%d.json" % n)); handle(); a = answer(n)
+out(a == {"ok": False, "error": "the request is a link"} and open(os.path.join(bb, "outside", "target")).read() == "secret\n",
+    "a request that is a link is refused, and what it points to is neither read nor removed", a)
+seq[0] += 1; n = seq[0]
+os.mkfifo(os.path.join(broker, "req-%d.json" % n)); handle(); a = answer(n)
+out(a == {"ok": False, "error": "the request is not a regular file"}, "a request that is a FIFO is refused without waiting on it", a)
+seq[0] += 1; n = seq[0]
+with open(os.path.join(bb, "outside", "two"), "w") as f: f.write('{"op":"engine-info"}')
+os.link(os.path.join(bb, "outside", "two"), os.path.join(broker, "req-%d.json" % n)); handle(); a = answer(n)
+out(a == {"ok": False, "error": "the request has more than one name"} and os.path.exists(os.path.join(bb, "outside", "two")),
+    "a request with a second name (a hard link) is refused", a)
+
+# Replays: a number used before, or one below the last, is refused.
+n = req({"op": "engine-info"}); handle(); answer(n)
+req({"op": "engine-info"}, n=n); handle(); a = answer(n)
+out(a is not None and a.get("error") == "request number %d was used before" % n and not argv_runs(), "a replayed request number is refused", a)
+req({"op": "engine-info"}, n=2); handle(); a = answer(2)
+out(a is not None and a.get("ok") is False and not argv_runs(), "a request number below the last one is refused", a)
+
+# The answer and the output file are made by the server only: one already
+# there (a file or a link) stops the request, and nothing is written over it
+# or through it.
+seq[0] += 1; n = seq[0]
+with open(os.path.join(broker, "resp-%d.json" % n), "w") as f: f.write('{"ok":true,"present":true}')
+req({"op": "image-present", "image": NODE}, n=n); handle()
+out(open(os.path.join(broker, "resp-%d.json" % n)).read() == '{"ok":true,"present":true}' and not argv_runs(),
+    "an answer file made before the request is not run for and not written over", argv_runs())
+os.unlink(os.path.join(broker, "resp-%d.json" % n))
+seq[0] += 1; n = seq[0]
+os.symlink(os.path.join(bb, "outside", "target"), os.path.join(broker, "resp-%d.json" % n))
+req({"op": "image-present", "image": NODE}, n=n); handle()
+out(open(os.path.join(bb, "outside", "target")).read() == "secret\n" and os.path.islink(os.path.join(broker, "resp-%d.json" % n)) and not argv_runs(),
+    "an answer name that is a link is not written through", argv_runs())
+os.unlink(os.path.join(broker, "resp-%d.json" % n))
+seq[0] += 1; n = seq[0]
+os.symlink(os.path.join(bb, "outside", "target"), os.path.join(broker, "log-%d.txt" % n))
+req({"op": "pull", "image": J25}, n=n); handle()
+out(open(os.path.join(bb, "outside", "target")).read() == "secret\n" and not argv_runs() and b.counts["pull"] == 0,
+    "an output file name that is a link stops the pull, and is not written through", (argv_runs(), b.counts))
+os.unlink(os.path.join(broker, "log-%d.txt" % n))
+
+# A pull: only the Java rerun images, once, and not with SBOM_PULL=never.
+n = req({"op": "pull", "image": J25}); handle(); a = answer(n)
+log = os.path.join(broker, "log-%d.txt" % n)
+out(a == {"ok": True, "pulled": True} and argv_runs() == [["pull", J25]] and open(log).read() == "pulling %s\n" % J25,
+    "a pull of a Java rerun image runs docker pull, with its output in the output file", (a, argv_runs()))
+os.unlink(log)
+n = req({"op": "pull", "image": J25}); handle(); a = answer(n)
+out(a is not None and a.get("error") == "more than 1 pull requests in one scan" and not argv_runs(), "a second pull in one scan is refused", a)
+bn = server.BuildBroker(ctx(env=dict(env, SBOM_PULL="never")), logs.append)
+with open(os.path.join(broker, "req-1.json"), "w") as f: json.dump({"op": "pull", "image": J25}, f)
+reset(); bn.handle_pending(); a = answer(1); bn.close()
+out(a is not None and a.get("error") == "pulls are off (SBOM_PULL=never)" and not argv_runs(), "a pull is refused with SBOM_PULL=never", a)
+
+# A build: the server's folders, environment, user, script and labels; the
+# request only picks the image, the CycloneDX version and --reachability.
+b.ctx.env["BB_SEE_OWNER"] = os.path.join(bb, "state", key, "owner")
+n = req({"op": "build", "image": NODE, "spec": "1.7", "reachability": False}); handle(); a = answer(n)
+runs = argv_runs()
+run = next((r for r in runs if r[0] == "run"), [])
+name = run[run.index("--name") + 1] if "--name" in run else ""
+def flags(r, f):
+    return [r[i + 1] for i, x in enumerate(r[:-1]) if x == f]
+envs = flags(run, "-e"); mounts = flags(run, "--mount")
+prep = open(os.path.join(bb, "tools", "prep.sh")).read()
+lib = open(os.path.join(root, "docker", "lib", "build-prep.sh")).read()
+checks = [
+    a == {"ok": True, "rc": 0, "oomKilled": False, "reachabilityNonce": ""},
+    run[:3] == ["run", "-u", "0:0"] and run[-7:] == ["--entrypoint", "sh", NODE, "/bomlens-tools/prep.sh", "/work/src", "/work/out/" + server.BROKER_BOM_NAME, "1.7"],
+    mounts == ["type=bind,source=/h/proj,target=/work/src", "type=bind,source=/h/out,target=/work/out",
+               "type=bind,source=/h/tools,target=/bomlens-tools,readonly",
+               "type=bind,source=/h/state/%s/snap,target=/bomlens-state/%s" % (key, key)],
+    not any(x in ("--volumes-from", "--privileged", "-v", "--volume", "--network", "--pid", "--cap-add", "--device", "--security-opt", "--env-file") for x in run),
+    not any("docker.sock" in x for x in run),
+    flags(run, "--label") == ["bomlens.owner=o1", "bomlens.run=r1", "bomlens.scan=" + "a" * 32],
+    "FETCH_LICENSE=false" in envs and "PROJECT_NAME=p" in envs and "GOPROXY" in envs and "BOMLENS_GUARD_ID=" + key in envs,
+    not any(e.startswith(server.BUILD_BROKER_ENV) for e in envs),
+    "BOMLENS_PYTHON_VENV_READER=/bomlens-tools/prep-venv.py" in envs and "BOMLENS_CONDA_READER=/bomlens-tools/prep-conda.py" in envs,
+    prep == server._MOUNT_CHECK_SH + "\n" + lib,
+    server._BROKER_NAME_RE.fullmatch(name) is not None,
+    open(os.path.join(bb, "owner-during")).read() == name + "\n",
+    not os.path.exists(os.path.join(bb, "state", key)),
+    ["rm", "-f", "cid123"] in runs,
+    open(os.path.join(broker, "log-%d.txt" % n)).read() == "[build-prep] stage 1 ran\n",
+    os.path.exists(os.path.join(bb, "out", server.BROKER_BOM_NAME)),
+]
+out(all(checks), "a build runs the server's docker run: its mounts, environment, labels and build-prep.sh, the record naming the build while it runs",
+    ([i for i, c in enumerate(checks) if not c], run))
+os.unlink(os.path.join(broker, "log-%d.txt" % n))
+# The rerun's build: exit code and the engine's own OOMKilled flag.
+b.ctx.env["BB_RC"] = "137"; b.ctx.env["BB_OOM"] = "true"
+n = req({"op": "build", "image": J25, "spec": "1.6", "reachability": False}); handle(); a = answer(n)
+out(a == {"ok": True, "rc": 137, "oomKilled": True, "reachabilityNonce": ""} and ["inspect", "-f", "{{.State.OOMKilled}}", "cid123"] in argv_runs(),
+    "a failed build answers its exit code and docker inspect's OOMKilled flag", a)
+os.unlink(os.path.join(broker, "log-%d.txt" % n))
+n = req({"op": "build", "image": NODE, "spec": "1.6", "reachability": False}); handle(); a = answer(n)
+out(a is not None and a.get("error") == "more than 2 build requests in one scan" and not argv_runs(), "a third build in one scan is refused", a)
+b.close()
+
+# Left: no record when the earlier cleanup did not finish; the Android image
+# of the configured prefix; a snapshot left by the build keeps the record.
+bl = server.BuildBroker(ctx(guard_prepared="left", env=dict(env, ANDROID_IMAGE_PREFIX="my/sdk")), logs.append)
+with open(os.path.join(broker, "req-1.json"), "w") as f: json.dump({"op": "build", "image": "my/sdk34:latest", "spec": "1.6", "reachability": False}, f)
+reset(); bl.handle_pending(); a = answer(1); bl.close()
+run = next((r for r in argv_runs() if r[0] == "run"), [])
+out(a is not None and a.get("rc") == 0 and not any(x.startswith("BOMLENS_GUARD_ID") for x in run) and not any("/bomlens-state/" in x for x in run),
+    "with the earlier cleanup unfinished (left) the build gets no record; an Android image of the configured prefix is allowed", run)
+os.unlink(os.path.join(broker, "log-1.txt"))
+
+# Per-scan counts: past 50 queries each is refused; past 64 requests the
+# files are removed unread.
+bq = server.BuildBroker(ctx(), logs.append)
+for i in range(1, 53):
+    with open(os.path.join(broker, "req-%d.json" % i), "w") as f: json.dump({"op": "engine-info"}, f)
+reset(); del logs[:]; bq.handle_pending()
+a50, a51 = answer(50), answer(51)
+for i in range(1, 53): answer(i)
+out(a50 is not None and a50.get("ok") is True and a51 is not None and a51.get("error") == "more than 50 query requests in one scan",
+    "a scan gets 50 queries; the 51st is refused", (a50, a51))
+for i in range(53, 70):
+    with open(os.path.join(broker, "req-%d.json" % i), "w") as f: json.dump({"op": "engine-info"}, f)
+bq.handle_pending()
+left = sorted(os.listdir(broker))
+out(answer(64) is not None and answer(65) is None and not any(x.startswith("req-") for x in left)
+    and sum("more than 64 requests" in l for l in logs) == 1,
+    "past 64 requests in one scan the rest are removed unread, with one warning", left)
+bq.close()
+# Errors never leave a request unanswered: a docker command that times out
+# after the build (the inspect, the removal) still gives the build's exit
+# code; one before it (the environment names) answers an error.
+def fresh(**kw):
+    for f in os.listdir(broker):
+        p = os.path.join(broker, f)
+        if os.path.isdir(p) and not os.path.islink(p):
+            os.rmdir(p)
+        else:
+            os.unlink(p)
+    c = server.BuildBroker(ctx(**kw), logs.append)
+    c.ctx.env.pop("BB_RC", None)
+    return c
+def put(n, obj):
+    with open(os.path.join(broker, "req-%d.json" % n), "w") as f:
+        json.dump(obj, f)
+BUILD = {"op": "build", "image": NODE, "spec": "1.6", "reachability": False}
+def timeout_on(c, word):
+    real = c._docker
+    def fake(args, timeout=120, **kw):
+        if args[0] == word:
+            raise subprocess.TimeoutExpired(args, timeout)
+        return real(args, timeout=timeout, **kw)
+    c._docker = fake
+for word, rc in (("rm", "0"), ("inspect", "1")):
+    c = fresh(); c.ctx.env["BB_RC"] = rc; timeout_on(c, word)
+    put(1, BUILD); reset(); c.handle_pending(); a = answer(1); c.close()
+    out(a is not None and a.get("ok") is True and a.get("rc") == int(rc), "a build whose docker %s times out is still answered with its exit code" % word, a)
+c = fresh()
+def slow_names():
+    raise subprocess.TimeoutExpired(["bash"], 60)
+c._prep_env_names = slow_names
+put(1, BUILD); put(2, {"op": "engine-info"}); reset(); del logs[:]; c.handle_pending(); a1, a2 = answer(1), answer(2); c.close()
+out(a1 == {"ok": False, "error": "the operation could not be run (TimeoutExpired)"} and a2 is not None and a2.get("ok") is True
+    and not any(r[0] == "run" and "-u" in r for r in argv_runs()) and not os.path.exists(os.path.join(bb, "state", key)),
+    "a build whose environment names time out is answered with the error, runs nothing, leaves no record, and the next request is answered", (a1, a2))
+# An answer that cannot be written is logged and the next request answered.
+c = fresh()
+real_respond = c._respond
+def bad_respond(n, obj):
+    if n == 1:
+        raise IsADirectoryError("resp")
+    return real_respond(n, obj)
+c._respond = bad_respond
+put(1, {"op": "engine-info"}); put(2, {"op": "engine-info"}); del logs[:]; c.handle_pending(); a2 = answer(2); c.close()
+out(answer(1) is None and a2 is not None and a2.get("ok") is True and any("the answer to request 1 could not be written (IsADirectoryError)" in l for l in logs),
+    "an answer that cannot be written is logged and the next request is answered", logs)
+# The serve thread survives an unexpected error.
+import threading
+c = fresh()
+real_pending = c.handle_pending
+calls = [0]
+def flaky():
+    calls[0] += 1
+    if calls[0] == 1:
+        raise RuntimeError("boom")
+    return real_pending()
+c.handle_pending = flaky
+stop = threading.Event(); t = threading.Thread(target=c.serve, args=(stop, 0.05)); del logs[:]; t.start()
+put(1, {"op": "engine-info"})
+for _ in range(100):
+    if os.path.exists(os.path.join(broker, "resp-1.json")): break
+    time.sleep(0.05)
+alive = t.is_alive(); stop.set(); t.join(5); a = answer(1); c.close()
+out(alive and a is not None and a.get("ok") is True and any("an error while handling requests (RuntimeError); still serving." in l for l in logs),
+    "the serve thread logs an unexpected error and keeps serving", (alive, a, logs))
+
+# A cancel is never lost: at each step before docker run the build does not
+# start; during docker run the container is removed, and one created after
+# the first removal (an image still being pulled) is removed too.
+def cancel_at(c, method):
+    real = getattr(c, method)
+    th = []
+    def hooked(*a, **kw):
+        t = threading.Thread(target=c.cancel); t.start(); th.append(t)
+        for _ in range(100):
+            if c.cancelled: break
+            time.sleep(0.01)
+        return real(*a, **kw)
+    setattr(c, method, hooked)
+    return th
+for method in ("_hand_tools", "_guard_record", "_prep_env_names", "_open_log"):
+    c = fresh(); th = cancel_at(c, method)
+    put(1, BUILD); reset(); c.handle_pending(); a = answer(1)
+    for t in th: t.join(10)
+    c.close()
+    out(a == {"ok": False, "error": "the scan was cancelled"} and not any(r[0] == "run" and "-u" in r for r in argv_runs())
+        and not os.path.exists(os.path.join(bb, "state", key)) and all(not t.is_alive() for t in th),
+        "a cancel during %s stops the build before docker run" % method, (a, argv_runs()))
+for delay in ("0", "1"):
+    c = fresh(); c.ctx.env.update(BB_HANG="1", BB_CREATE_DELAY=delay)
+    put(1, BUILD); reset()
+    t = threading.Thread(target=c.handle_pending); t.start()
+    for _ in range(200):
+        if c.proc is not None: break
+        time.sleep(0.02)
+    if delay == "0":
+        for _ in range(200):
+            if any(f.startswith("created-") for f in os.listdir(bb)): break
+            time.sleep(0.02)
+    c.cancel(); t.join(20); a = answer(1); c.close()
+    runs = argv_runs()
+    name = next((r[r.index("--name") + 1] for r in runs if r[0] == "run" and "--name" in r), "")
+    stops = sum(r[:2] == ["stop", "-t"] and r[-1] == name for r in runs)
+    out(not t.is_alive() and a is not None and a.get("rc") == 137 and os.path.exists(os.path.join(bb, "stopped-" + name))
+        and stops >= (2 if delay == "1" else 1) and ["rm", "-f", name] in [r[:3] for r in runs],
+        "a cancel %s sends docker stop with the grace once the container exists, removes it, and the build's client returns"
+        % ("while docker run is running" if delay == "0" else "before the container is created"),
+        (a, stops, [r[:3] for r in runs]))
+    for f in os.listdir(bb):
+        if f.startswith(("created-", "removed-", "stopped-")): os.unlink(os.path.join(bb, f))
+    os.path.exists(os.path.join(broker, "log-1.txt")) and os.unlink(os.path.join(broker, "log-1.txt"))
+
+# A cancel during a pull (or a query) kills it at once.
+c = fresh(); c.ctx.env["BB_PULL_SLEEP"] = "30"
+put(1, {"op": "pull", "image": J25}); reset()
+t = threading.Thread(target=c.handle_pending); t.start()
+for _ in range(200):
+    if c.aux is not None: break
+    time.sleep(0.02)
+t0 = time.monotonic(); c.cancel(); t.join(10); took = time.monotonic() - t0; a = answer(1); c.close()
+out(not t.is_alive() and took < 5 and a == {"ok": True, "pulled": False}, "a cancel during a pull kills it at once (%.1fs)" % took, (a, took))
+c = fresh(); c.cancel(); put(1, {"op": "image-present", "image": NODE}); reset(); c.handle_pending(); c.close()
+out(not argv_runs(), "nothing starts once the scan is cancelled", argv_runs())
+for f in os.listdir(broker): os.unlink(os.path.join(broker, f))
+
+# A folder flooded with entries is not read again; a folder named like a
+# request is answered once.
+c = fresh()
+os.mkdir(os.path.join(broker, "req-1.json"))
+del logs[:]; c.handle_pending(); a = answer(1); c.handle_pending(); c.handle_pending()
+out(a == {"ok": False, "error": "the request is not a regular file"} and answer(1) is None and c.total == 1,
+    "a folder named like a request is refused once and then passed over", (a, c.total))
+for i in range(300):
+    open(os.path.join(broker, "junk-%d" % i), "w").close()
+put(2, {"op": "engine-info"}); del logs[:]
+out(c.handle_pending() == 0 and c.stopped and answer(2) is None and c.handle_pending() == 0
+    and sum("more than 256 files in the request folder" in l for l in logs) == 1,
+    "past 256 entries the folder is not read again and the broker stops serving, with one warning", logs)
+c.close()
+
+# engine-info is measured once per scan, in a labelled container with no network.
+c = fresh()
+put(1, {"op": "engine-info"}); put(2, {"op": "engine-info"}); reset(); c.handle_pending(); a1, a2 = answer(1), answer(2); c.close()
+dfs = [r for r in argv_runs() if r[:2] == ["run", "--rm"]]
+out(a1 == a2 == {"ok": True, "memBytes": 8589934592, "freeMb": 4321} and len(dfs) == 1
+    and "--network" in dfs[0] and "bomlens.run=r1" in dfs[0] and "bomlens.owner=o1" in dfs[0],
+    "engine-info is measured once per scan, in a container with this scan's labels and no network", dfs)
+# The extra CA bundle is handed over as a copy in the tools folder.
+ca = os.path.join(bb, "outside", "ca.pem")
+with open(ca, "w") as f: f.write("CA\n")
+c = fresh(env=dict(env, BOMLENS_EXTRA_CA_CERTS=ca))
+put(1, BUILD); reset(); c.handle_pending(); a = answer(1); c.close()
+run = next((r for r in argv_runs() if r[0] == "run" and "-u" in r), [])
+envs = [run[i + 1] for i, x in enumerate(run[:-1]) if x == "-e"]
+out(a is not None and a.get("rc") == 0 and "BOMLENS_EXTRA_CA_CERTS=/bomlens-tools/extra-ca.pem" in envs
+    and "BOMLENS_EXTRA_CA_CERTS" not in envs and open(os.path.join(bb, "tools", "extra-ca.pem")).read() == "CA\n",
+    "the extra CA bundle is copied to the read-only tools folder and named there", envs)
+# The CA bundle is opened once: a link to a file is followed, a FIFO is not
+# waited on, and a file over 4 MiB is not copied.
+os.symlink(ca, os.path.join(bb, "outside", "ca-link.pem"))
+os.mkfifo(os.path.join(bb, "outside", "ca-fifo"))
+with open(os.path.join(bb, "outside", "ca-big"), "wb") as f: f.write(b"x" * (4 * 1024 * 1024 + 1))
+for what, path, ok in (("a link to a file", "ca-link.pem", True), ("a FIFO", "ca-fifo", False), ("a file over 4 MiB", "ca-big", False)):
+    try: os.unlink(os.path.join(bb, "tools", "extra-ca.pem"))
+    except OSError: pass
+    c = fresh(env=dict(env, BOMLENS_EXTRA_CA_CERTS=os.path.join(bb, "outside", path)))
+    put(1, BUILD); reset(); del logs[:]; c.handle_pending(); a = answer(1); c.close()
+    run = next((r for r in argv_runs() if r[0] == "run" and "-u" in r), [])
+    handed = "BOMLENS_EXTRA_CA_CERTS=/bomlens-tools/extra-ca.pem" in run
+    out(a is not None and a.get("rc") == 0 and handed == ok and os.path.exists(os.path.join(bb, "tools", "extra-ca.pem")) == ok
+        and (ok or any("could not be handed to the cdxgen container" in l for l in logs)),
+        "a CA bundle that is %s is %s" % (what, "copied" if ok else "not copied, with a warning"), (a, handed, logs))
+fresh().close()
+out(server.BrokerContext(broker, {server.BUILD_BROKER_ENV: "x"}, "/s", "/o").env == {}, "the broker never hands BOMLENS_BUILD_BROKER to the build")
+PY
+)
+while IFS= read -r line; do
+    case "$line" in
+        "PASS "*) pass "broker: ${line#PASS }" ;;
+        "FAIL "*) fail "broker: ${line#FAIL }" ;;
+        *) [ -z "$line" ] || echo "    $line" ;;
+    esac
+done <<< "$BBR"
+grep -q "^PASS broker never\|^PASS the broker never" <<< "$BBR" || fail "broker: the test script did not finish" "$(tail -5 <<< "$BBR")"
+rm -rf "$BB"
+
 echo ""
 echo "Results: ${PASS} passed, ${FAIL} failed"
 [ "$FAIL" -eq 0 ]
