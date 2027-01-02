@@ -6,7 +6,7 @@ description: Identify open source copied (vendored) into C/C++ embedded source t
 
 Use this when you scan a C/C++ embedded source tree and BomLens finds almost nothing.
 
-The public OSSKB service is suspended, with no restart date. With neither `SCANOSS_API_KEY` nor `SCANOSS_API_URL` set, the fingerprints are still sent to that public host and the scan finds nothing. With only a key, the SCANOSS commercial service is used. For a self-hosted engine, set `SCANOSS_API_URL`. A `scanoss.json` settings file in the scanned source or the working folder is not read, so it cannot change the endpoint. See [Endpoint and limits](#endpoint-and-limits).
+The public OSSKB service is suspended, with no restart date. With neither `SCANOSS_API_KEY` nor `SCANOSS_API_URL` set, the fingerprints are still sent to that public host and the scan finds nothing. With only a key, the SCANOSS commercial service is used. For a self-hosted engine, set `SCANOSS_API_URL`; [a match server for a team](match-server.md) says how to run one. A `scanoss.json` settings file in the scanned source or the working folder is not read, so it cannot change the endpoint. See [Endpoint and limits](#endpoint-and-limits).
 
 ## When you need it
 

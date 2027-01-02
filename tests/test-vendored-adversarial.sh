@@ -257,7 +257,7 @@ fail_case_not "HTTP 410 from a set endpoint is not the suspension" "$BARE_410" "
 fail_case_not "HTTP 410 from the commercial host chosen by a key alone is not the suspension" "$BARE_410" "OSSKB service is suspended" "scanoss-py said: ERROR: The SCANOSS API returned the following error: HTTP 410" SCANOSS_API_KEY=k
 fail_case_not "HTTP 410 with an unused SCANOSS_SCAN_URL and a key comes from the commercial host" "$BARE_410" "OSSKB service is suspended" "scanoss-py said: ERROR: The SCANOSS API returned the following error: HTTP 410" SCANOSS_SCAN_URL=https://engine.example.test SCANOSS_API_KEY=k
 fail_case_not "a final 403 is not hidden by an earlier OSSKB_SUSPENDED retry" "Warning: Error response code 410 ({\"error\":{\"code\":\"OSSKB_SUSPENDED\"}}) from https://engine.example.test/scan/direct. Retrying...
-ERROR: The SCANOSS API returned the following error: HTTP 403, x" "OSSKB service is suspended" "Check SCANOSS_API_KEY" SCANOSS_API_URL=https://engine.example.test
+ERROR: The SCANOSS API returned the following error: HTTP 403, x" "OSSKB service is suspended" "ask its operator whether this computer may use it" SCANOSS_API_URL=https://engine.example.test
 fail_case_not "the host named in the retry warning decides, not the settings" "Warning: Error response code 410 (x) from https://engine.example.test/scan/direct. Retrying...
 $BARE_410" "OSSKB service is suspended" "HTTP 410"
 out="$(run_fail "$BARE_410" SCANOSS_API_URL=https://engine.example.test >/dev/null; jq -r '.metadata.properties[] | select(.name == "bomlens:scanoss:status") | .value' "$WORK/fail-out.json")"
@@ -265,6 +265,33 @@ out="$(run_fail "$BARE_410" SCANOSS_API_URL=https://engine.example.test >/dev/nu
 fail_case "HTTP 504 reads as a busy service" "ERROR: The SCANOSS API returned the following error: HTTP 504, --" "busy or unavailable (HTTP 504)"
 fail_case "HTTP 429 reads as the request limit" "ERROR: The SCANOSS API returned the following error: HTTP 429, x" "request limit was reached"
 fail_case "HTTP 403 points at the key" "ERROR: The SCANOSS API returned the following error: HTTP 403, x" "Check SCANOSS_API_KEY"
+fail_case "HTTP 403 from a set address with a key points at the key" "ERROR: The SCANOSS API returned the following error: HTTP 403, x" "(HTTP 403). Check SCANOSS_API_KEY" SCANOSS_API_URL=https://engine.example.test SCANOSS_API_KEY=k
+fail_case "an address that does not answer is named" "Warning: ConnectTimeout communicating with https://engine.example.test/scan/direct. Retrying...
+ERROR: The SCANOSS API request timed out (ConnectTimeout) for https://engine.example.test/scan/direct" "no connection to engine.example.test" SCANOSS_API_URL=https://engine.example.test
+fail_case_not "an answer that takes too long is not a missing connection" "ERROR: The SCANOSS API request timed out (ReadTimeout) for https://engine.example.test/scan/direct" "no connection to" "timed out (ReadTimeout)" SCANOSS_API_URL=https://engine.example.test
+if python3 -c 'import requests' 2>/dev/null; then
+    out="$(PYTHONDONTWRITEBYTECODE=1 python3 - "$ROOT_DIR/docker/lib" 2>&1 <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1])
+import requests, scanoss_client
+seen = []
+def fake(self, request, **kwargs):
+    seen.append(kwargs["timeout"])
+    raise requests.exceptions.ConnectTimeout("x")
+requests.Session.send = fake
+scanoss_client.limit_connect()
+for value in (180, 3, None, (7, 60)):
+    try:
+        requests.Session().post("http://127.0.0.1:9/x", timeout=value)
+    except requests.exceptions.ConnectTimeout:
+        pass
+print(seen)
+PY
+)"
+    [ "$out" = "[(10, 180), (3, 3), (10, None), (7, 60)]" ] && pass "the connection has its own short limit and the answer keeps the client's" || fail "connection limit: $out"
+else
+    echo "  SKIP: no requests module for the connection limit"
+fi
 fail_case "a retried 504 does not hide a later error" "Warning: Error response code 504 (x). Retrying...
 ERROR: read timed out" "scanoss-py said: ERROR: read timed out"
 fail_case "another error is quoted, not the generic last line" "ERROR: name resolution failed" "scanoss-py said: ERROR: name resolution failed"

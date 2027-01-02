@@ -22,6 +22,9 @@ import sys
 import urllib.parse
 
 KEY_HEADERS = ("x-api-key", "X-Session")
+# scanoss-py gives one time limit (180 s) for the connection and the answer, and tries six times. An address
+# that does not answer at all then holds a scan for a quarter of an hour, so the connection gets its own limit.
+CONNECT_SECONDS = 10
 PUBLIC_HOST = "api.osskb.org"
 
 
@@ -95,6 +98,21 @@ def guard_key_headers():
     Session.rebuild_auth = rebuild
 
 
+def limit_connect():
+    """Give every request CONNECT_SECONDS to connect; the time to wait for the answer stays as the caller set it."""
+    from requests.sessions import Session
+
+    send = Session.send
+
+    def limited_send(self, request, **kwargs):
+        timeout = kwargs.get("timeout")
+        if timeout is None or isinstance(timeout, (int, float)):
+            kwargs["timeout"] = (CONNECT_SECONDS if timeout is None else min(CONNECT_SECONDS, timeout), timeout)
+        return send(self, request, **kwargs)
+
+    Session.send = limited_send
+
+
 def skip_paths():
     """Make scanoss-py leave out the folders BOMLENS_SKIP_PATHS names, by their path relative to the scanned
     folder. Its own --skip-folder matches a folder name at any depth."""
@@ -130,6 +148,7 @@ def main(argv):
         return 0
     if argv and argv[0] == "run":
         guard_key_headers()
+        limit_connect()
         skip_paths()
         from scanoss.cli import main as scanoss_main
         # scanoss-py has read SCANOSS_API_KEY on import; the processes it starts do not get it.
