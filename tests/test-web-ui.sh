@@ -1768,6 +1768,24 @@ for sid, want in (("c" * 32, True), ("C" * 32, False), ("c" * 31, False), (None,
     assert rc == 0 and has_label is want and has_env is want, (sid, a)
     assert not any(str(x).startswith(("bomlens.scan=", "BOMLENS_SCAN_ID=")) for x in a) or want, (sid, a)
 print("PASS-LINE: the scan container gets the scan's own id as a label and for the containers it starts, only in its checked shape")
+# A run id too long for a container name: the name is shortened to a valid one with
+# a hash of the whole id, and the run label and BOMLENS_RUN_ID keep the whole id, so
+# a cancel and the leftover cleanup (both by label) still find the container.
+_long = server.output_prefix("a" * 300, "1.0") + "_20261226-101010"
+_nm = server.sibling_container_name(_long)
+assert server._CONTAINER_RE.fullmatch(_nm) and len(_nm) <= 121 and _nm.startswith("bomlens-sib-"), _nm
+assert _nm == server.sibling_container_name(_long) and _nm != server.sibling_container_name(_long[:-1] + "2")
+assert server.sibling_container_name("demo_1.0") == "bomlens-sib-demo_1.0"
+_inp = server.sibling_container_name(_long, "-input")
+assert server._CONTAINER_RE.fullmatch(_inp) and len(_inp) <= 121 and _inp.endswith("-input"), _inp
+captured.clear()
+rc = server.run_sibling_scan(own, "BINARY", run_out, lambda ln: None, upload_file=upfile, own_image=True,
+                             container_name=_nm, run_label=_long, scan_id="c" * 32)
+a = captured["args"]
+assert rc == 0 and a[a.index("--name") + 1] == _nm, a
+assert any(a[i] == "--label" and a[i + 1] == "bomlens.run=" + _long for i in range(len(a) - 1)), a
+assert "BOMLENS_RUN_ID=" + _long in a, a
+print("PASS-LINE: a run id too long for a container name gets a shortened name with a hash, and the whole id as its run label")
 # No sibling starts while the engine is reached over plain TCP.
 os.environ["DOCKER_HOST"] = "tcp://10.0.0.5:2375"
 logs = []
@@ -4064,6 +4082,18 @@ if ( . "$ROOT_DIR/docker/lib/result-folders.sh"
     pass "a run folder named by a cut id is still recognised as a result folder"
 else
     fail "result-folders.sh does not recognise a run folder with a cut id"
+fi
+# An older run folder, named by the whole id and holding only .scanmeta.json, is too.
+if ( . "$ROOT_DIR/docker/lib/result-folders.sh"
+     old_name="$(printf 'b%.0s' $(seq 1 200))"
+     old_id="${old_name}_1.0"
+     mkdir -p "$LN/$old_id"
+     printf '{"project":"%s","version":"1.0"}' "$old_name" > "$LN/$old_id/.scanmeta.json"
+     echo '{}' > "$LN/$old_id/${old_id}_bom.json"
+     result_folder_is "$LN/$old_id" ); then
+    pass "a run folder named by the whole (uncut) id, recorded only in .scanmeta.json, is still recognised"
+else
+    fail "result-folders.sh does not recognise an older run folder with an uncut id"
 fi
 
 echo "== upload round-trip (the regression that shows as 'Failed to fetch') =="
@@ -10205,9 +10235,13 @@ mkdir -p "$LK/added/rfs/etc" "$LK/added/rfs/usr/bin" "$LK/added/rfs/var/lib/dpkg
 printf 'Package: bash\nStatus: install ok installed\nVersion: 5.2\n\n' > "$LK/added/rfs/var/lib/dpkg/status"
 printf '[package]\nname = "n"\nversion = "0.1.0"\n' > "$LK/added/notrfs/Cargo.toml"
 echo 0 > "$LK/secs"
-for _v in rfs-deep:scan-target-src:rfs rfs-plain:rootfs-dir:rfs src-deep:scan-target-src:notrfs; do
+mkdir -p "$LK/added/nodb/etc" "$LK/added/nodb/usr/bin" "$LK/added/nodb/lib"
+for _v in rfs-deep:scan-target-src:rfs rfs-plain:rootfs-dir:rfs src-deep:scan-target-src:notrfs \
+          rfs-asrc:scan-target-src:rfs nodb-deep:scan-target-src:nodb nodb-plain:rootfs-dir:nodb; do
     IFS=: read -r _ver _src _dir <<< "$_v"
-    curl -sN --max-time 30 "$LK_BASE/scan-stream?project=rfs&version=$_ver&source=$_src&target=$LK/added/$_dir" > "$LK/$_ver.sse" 2>/dev/null
+    _extra=""
+    case "$_ver" in rfs-asrc) _extra="&as_source=true" ;; rfs-deep) _extra="&exclude=vendor&reachability=true&build_tool=maven" ;; esac
+    curl -sN --max-time 30 "$LK_BASE/scan-stream?project=rfs&version=$_ver&source=$_src&target=$LK/added/$_dir$_extra" > "$LK/$_ver.sse" 2>/dev/null
 done
 if grep -qx "MODE=ROOTFS" "$LK/log/rfs-deep.env" && grep -qx "TARGET_DIR=$LK/added/rfs" "$LK/log/rfs-deep.env" \
    && grep -qx "MODE=ROOTFS" "$LK/log/rfs-plain.env" \
@@ -10221,6 +10255,71 @@ if grep -qx "MODE=SOURCE" "$LK/log/src-deep.env"; then
     pass "a source folder (etc/ and lib/ only) still scans as SOURCE with the toggle on"
 else
     fail "a source folder no longer scans as SOURCE" "$(cat "$LK/log/src-deep.env" 2>/dev/null)"
+fi
+# as_source=true keeps the source scan of a folder shaped like a root filesystem.
+if grep -qx "MODE=SOURCE" "$LK/log/rfs-asrc.env" && ! grep -q "this folder is a root filesystem" "$LK/rfs-asrc.sse"; then
+    pass "as_source=true keeps a root-filesystem-shaped folder as a SOURCE scan"
+else
+    fail "as_source=true did not keep the SOURCE scan" "$(cat "$LK/log/rfs-asrc.env" 2>/dev/null)"
+fi
+# The rerouted scan is recorded as the directory input it ran as, without the
+# excludes and build tool that do not apply to it, and the log says so.
+if python3 - "$LK" <<'PY'
+import glob, json, sys
+lk = sys.argv[1]
+def meta(ver):
+    (f,) = glob.glob("%s/out/rfs_%s*/.scanmeta.json" % (lk, ver))
+    return json.load(open(f))
+m = meta("rfs-deep")
+assert m["source"] == "rootfs-dir" and m["exclude"] == [] and m["buildTool"] == "auto", m
+assert meta("rfs-plain")["source"] == "rootfs-dir"
+assert meta("rfs-asrc")["source"] == "scan-target-src", meta("rfs-asrc")
+sse = open(lk + "/rfs-deep.sse").read()
+assert "do not apply to a root filesystem scan" in sse, sse[:800]
+assert "do not apply to a root filesystem scan" not in open(lk + "/rfs-plain.sse").read()
+PY
+then
+    pass "a rerouted root filesystem scan records source rootfs-dir and no exclude or build tool, and the log says they do not apply"
+else
+    fail "rerouted root filesystem scan record or log"
+fi
+# A root filesystem without an apk, dpkg or rpm database: warned about, with or
+# without the toggle, and scanned as ROOTFS when the firmware image is not here.
+if grep -qx "MODE=ROOTFS" "$LK/log/nodb-deep.env" && grep -qx "MODE=ROOTFS" "$LK/log/nodb-plain.env" \
+   && grep -q "has no package database" "$LK/nodb-deep.sse" && grep -q "has no package database" "$LK/nodb-plain.sse" \
+   && ! grep -q "has no package database" "$LK/rfs-deep.sse"; then
+    pass "a root filesystem with no package database is warned about and stays ROOTFS without the firmware image, toggle on or off"
+else
+    fail "root filesystem without a package database" "$(cat "$LK/log/nodb-deep.env" 2>/dev/null; head -c 800 "$LK/nodb-deep.sse")"
+fi
+if grep -q "package database as a root" "$ROOT_DIR/docker/web/server.py"; then
+    fail "the rerouted scan's log still says it reads the package database"
+else
+    pass "the rerouted scan's log does not claim a package database"
+fi
+# has_package_db mirrors the command line's; firmware_image_present asks the engine.
+mkdir -p "$LK/fw/bin" "$LK/pdb/var/lib/rpm" "$LK/pdb2/lib/apk/db"
+: > "$LK/pdb2/lib/apk/db/installed"
+printf '#!/bin/sh\n[ "$1 $2" = "image inspect" ] && [ "$3" = "fw:img" ] && exit 0\nexit 1\n' > "$LK/fw/bin/docker"; chmod +x "$LK/fw/bin/docker"
+: > "$LK/fw/sock"
+if PATH="$LK/fw/bin:$PATH" SBOM_DOCKER_SOCK="$LK/fw/sock" python3 - "$ROOT_DIR" "$LK" <<'PY'
+import os, sys
+sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
+import server
+lk = sys.argv[2]
+assert server.has_package_db(lk + "/pdb") and server.has_package_db(lk + "/pdb2")
+assert not server.has_package_db(lk + "/added/nodb") and server.has_package_db(lk + "/added/rfs")
+server.FIRMWARE_IMAGE = "fw:img"
+assert server.firmware_image_present() is True
+server.FIRMWARE_IMAGE = "other:img"
+assert server.firmware_image_present() is False
+os.environ["SBOM_DOCKER_SOCK"] = lk + "/no-such.sock"
+assert server.firmware_image_present() is False
+PY
+then
+    pass "has_package_db reads apk, dpkg and rpm databases; firmware_image_present needs the socket and the image in the engine"
+else
+    fail "has_package_db / firmware_image_present"
 fi
 
 # A command-line scan holds the folder (and has a Cargo.lock of its build in

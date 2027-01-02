@@ -1395,6 +1395,29 @@ def _is_rootfs_dir(d):
     return hits >= 2
 
 
+def has_package_db(d):
+    """Mirrors scripts/bomlens.sh's has_package_db: an apk, dpkg or rpm
+    database under the root filesystem `d`."""
+    return (os.path.isfile(os.path.join(d, "lib/apk/db/installed"))
+            or os.path.isfile(os.path.join(d, "var/lib/dpkg/status"))
+            or os.path.isdir(os.path.join(d, "var/lib/rpm"))
+            or os.path.isdir(os.path.join(d, "usr/lib/sysimage/rpm")))
+
+
+def firmware_image_present():
+    """True when the firmware image can be run as a sibling: the docker CLI and
+    socket are here and the engine holds the image (bomlens.sh's
+    `docker image inspect "$FIRMWARE_IMAGE"`)."""
+    if not (docker_cli_present() and docker_capable()):
+        return False
+    try:
+        return subprocess.run(["docker", "image", "inspect", FIRMWARE_IMAGE],
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                              timeout=30).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
 def nested_rootfs_hint(d):
     """Mirrors scripts/bomlens.sh's nested_rootfs_hint: a
     deep-source-scan folder that is not itself a root filesystem may still
@@ -7291,6 +7314,20 @@ def release_source_lock(lock_dir):
 _REF_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@-]*")          # image ref
 _MODEL_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*(/[A-Za-z0-9][A-Za-z0-9._-]*)?")
 _CONTAINER_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,120}")  # docker --name
+_SIBLING_NAME_PREFIX = "bomlens-sib-"
+
+
+def sibling_container_name(run_id, suffix=""):
+    """The --name of a run's sibling container: "bomlens-sib-<run id><suffix>",
+    within the 121 characters _CONTAINER_RE allows. A run id too long for that
+    keeps its first characters and ends in a short hash of the whole id, so two
+    long ids that share a start still get different names. The same run id gives
+    the same name, which is how a cancel finds the container."""
+    budget = 121 - len(_SIBLING_NAME_PREFIX) - len(suffix)
+    key = run_id
+    if len(key) > budget:
+        key = key[:budget - 11] + "-" + hashlib.sha256(run_id.encode("utf-8")).hexdigest()[:10]
+    return _SIBLING_NAME_PREFIX + key + suffix
 
 # scan-nvd-cpe.py (the deep-cve image's grype CPE-matching sidecar) emits
 # `[deep-cve-progress] NN%` on stdout while it verifies grype's CPE matches
@@ -8896,7 +8933,7 @@ def _run_sibling_scan(image, mode, out_dir, on_log, *, upload_file=None, model_i
                       source_root=None, target_image=None, target_dir=None,
                       yocto_build_dir=None, own_image=False, dataset_ref=None,
                       extra_env=None, on_progress=None, on_deepcve_progress=None,
-                      cancel=None, container_name=None, image_archive=None,
+                      cancel=None, container_name=None, run_label=None, image_archive=None,
                       image_repo_digests=(), image_repo_tags=(), scan_id=None, broker=False,
                       broker_required=False, _broker_holder=None, _opened=None):
     """Run a firmware/aibom SBOM scan in a SIBLING container.
@@ -9225,6 +9262,13 @@ def _run_sibling_scan(image, mode, out_dir, on_log, *, upload_file=None, model_i
         safe_name = _nm.group(0) if _nm else None
     _sm = _SCAN_ID_RE.fullmatch(scan_id) if isinstance(scan_id, str) else None
     safe_scan_id = _sm.group(0) if _sm else None
+    # The run id the container is labelled with (bomlens.run): the whole id, which
+    # the name may have had to shorten. Without one, the id the name carries.
+    safe_run = None
+    if isinstance(run_label, str) and scan_id_ok(run_label):
+        safe_run = run_label
+    elif safe_name and safe_name.startswith(_SIBLING_NAME_PREFIX):
+        safe_run = safe_name[len(_SIBLING_NAME_PREFIX):]
 
     # Trivy's cache: the one this container was given (TRIVY_CACHE_DIR, whose
     # mount comes with the others), by name; otherwise the TRIVY_CACHE_VOLUME
@@ -9248,7 +9292,7 @@ def _run_sibling_scan(image, mode, out_dir, on_log, *, upload_file=None, model_i
     broker_args = []
     if use_broker:
         _labels = {"owner": sibling_owner(),
-                   "run": safe_name[len("bomlens-sib-"):] if safe_name and safe_name.startswith("bomlens-sib-") else None,
+                   "run": safe_run,
                    "scan": safe_scan_id}
         _brun, _bwhy = SourceBrokerRun.start(self_cid, source_root, out_dir, env,
                                              {k: v for k, v in _labels.items() if v}, on_log, cancel)
@@ -9281,8 +9325,7 @@ def _run_sibling_scan(image, mode, out_dir, on_log, *, upload_file=None, model_i
         # Labels that let the web UI remove this container on a cancel, at scan
         # end and at its own start (remove_labeled_containers).
         *(["--label", "%s=%s" % (SIBLING_LABEL_OWNER, sibling_owner())] if sibling_owner() else []),
-        *(["--label", "%s=%s" % (SIBLING_LABEL_RUN, safe_name[len("bomlens-sib-"):])]
-          if safe_name and safe_name.startswith("bomlens-sib-") and sibling_owner() else []),
+        *(["--label", "%s=%s" % (SIBLING_LABEL_RUN, safe_run)] if safe_run and sibling_owner() else []),
         *(["--label", "%s=%s" % (SIBLING_LABEL_SCAN, safe_scan_id)] if safe_scan_id and sibling_owner() else []),
         # This container's mounts, with the user's folders narrowed to the run
         # folder and the input (_sibling_scan_mounts). Each host folder is the
@@ -9312,8 +9355,7 @@ def _run_sibling_scan(image, mode, out_dir, on_log, *, upload_file=None, model_i
         # (see remove_labeled_containers). Both values are rebuilt here from a
         # checked hostname and the checked container name.
         *(["-e", "BOMLENS_OWNER=%s" % sibling_owner()] if sibling_owner() else []),
-        *(["-e", "BOMLENS_RUN_ID=%s" % safe_name[len("bomlens-sib-"):]]
-          if safe_name and safe_name.startswith("bomlens-sib-") else []),
+        *(["-e", "BOMLENS_RUN_ID=%s" % safe_run] if safe_run else []),
         *(["-e", "BOMLENS_SCAN_ID=%s" % safe_scan_id] if safe_scan_id else []),
         "-e", "PROJECT_NAME=%s" % _env_flag_value(env.get("PROJECT_NAME", "")),
         "-e", "PROJECT_VERSION=%s" % _env_flag_value(env.get("PROJECT_VERSION", "")),
@@ -10705,7 +10747,7 @@ def prepare_input_in_sibling(op, folder, on_log, *, archive=None, clone_url=None
         owner = sibling_owner()
         safe_name = None
         if run_id is not None and scan_id_ok(run_id):
-            _nm = _CONTAINER_RE.fullmatch("bomlens-sib-%s-input" % run_id)
+            _nm = _CONTAINER_RE.fullmatch(sibling_container_name(run_id, "-input"))
             safe_name = _nm.group(0) if _nm else None
         env = dict(os.environ)
         env["BOMLENS_LIBDIR"] = LIB_DIR
@@ -10713,7 +10755,7 @@ def prepare_input_in_sibling(op, folder, on_log, *, archive=None, clone_url=None
             "docker", "run", "--rm", "-i", "--init",
             *(["--name", safe_name] if safe_name else []),
             *(["--label", "%s=%s" % (SIBLING_LABEL_OWNER, owner)] if owner else []),
-            *(["--label", "%s=%s" % (SIBLING_LABEL_RUN, run_id)] if owner and safe_name else []),
+            *(["--label", "%s=%s" % (SIBLING_LABEL_RUN, run_id)] if owner and scan_id_ok(run_id or "") else []),
             *[a for p in parts for a in p],
             # As this server's own user, so what it writes is this server's to
             # remove at the end of the scan.
@@ -14378,6 +14420,27 @@ class Handler(BaseHTTPRequestHandler):
         if source not in ("current-dir", "git-url", "zip-upload", "scan-target-src"):
             scan_exclude = []
 
+        # A root filesystem picked with the deep-scan toggle on (source
+        # scan-target-src, the form's default) is scanned as a root filesystem,
+        # as bomlens.sh scans a folder of this shape unless --as-source is given.
+        # A source scan of it finds nothing: its packages are listed in its
+        # package database, not in a manifest. "as_source=true" keeps the source
+        # scan (the --as-source equivalent). The scan is then recorded as the
+        # directory input it ran as, so the recent list and a re-scan name it by
+        # what it was. Excludes, the build tool, reachability and deep license
+        # do not apply to it, so none is recorded.
+        rootfs_rerouted = False
+        dropped_source_options = False
+        if source == "scan-target-src" and g("as_source") != "true":
+            _rf_dir = safe_scan_dir(target)
+            if _rf_dir and _is_rootfs_dir(_rf_dir):
+                rootfs_rerouted = True
+                source = "rootfs-dir"
+                dropped_source_options = bool(scan_exclude) or g("reachability") == "true" \
+                    or g("deep_license") == "true" or build_tool != "auto"
+                scan_exclude = []
+                build_tool = "auto"
+
         # Leave sbom-declared.cdx.json unread (--no-components on the CLI): at
         # the root of a source tree, and at the root of a Yocto build directory,
         # where the web UI reads it in place of --components (see
@@ -15083,19 +15146,7 @@ class Handler(BaseHTTPRequestHandler):
                         "the image SBOM the build published, pick this folder with the "
                         "Directory / rootfs input instead."))
 
-            elif source == "rootfs-dir" or (source == "scan-target-src"
-                                           and bool(safe_scan_dir(target))
-                                           and _is_rootfs_dir(safe_scan_dir(target))):
-                # A root filesystem picked with the deep-scan toggle on (the form's
-                # default) is read here too: it has no source to resolve, and
-                # the package database is what lists its components. A source scan
-                # of it finds nothing. bomlens.sh reads a folder of this shape
-                # the same way.
-                if source == "scan-target-src":
-                    sse("log", json.dumps(
-                        "▶ Note: this folder is a root filesystem, so it is read from its "
-                        "package database as a root filesystem scan. 'Resolve transitive "
-                        "dependencies' does not apply to it."))
+            elif source == "rootfs-dir":
                 # Scan an OS rootfs (or any subfolder) under /src — or under an
                 # extra --mount scan target — as a directory. The path is
                 # validated to stay inside an allowed mount so it can't reach
@@ -15111,6 +15162,37 @@ class Handler(BaseHTTPRequestHandler):
                 mode = "ROOTFS"
                 env["MODE"] = "ROOTFS"
                 env["TARGET_DIR"] = scan_dir
+                if rootfs_rerouted:
+                    sse("log", json.dumps(
+                        "▶ Note: this folder is a root filesystem, so it is scanned as a root "
+                        "filesystem scan. 'Resolve transitive dependencies' does not apply to it."))
+                    if dropped_source_options:
+                        sse("log", json.dumps(
+                            "▶ Excludes, the build tool, reachability and deep license do not "
+                            "apply to a root filesystem scan and were not used."))
+                # A root filesystem with no apk, dpkg or rpm database has no
+                # package list to read: the firmware image identifies its
+                # binaries by signature instead when it is here (route_rootfs_without_db
+                # in bomlens.sh), else the scan goes on as ROOTFS with a warning.
+                if not has_package_db(scan_dir) and _is_rootfs_dir(scan_dir):
+                    fw_ready = firmware_capable()
+                    if not fw_ready and firmware_image_present():
+                        fw_ready = True
+                        sibling = {"image": FIRMWARE_IMAGE, "upload_file": scan_dir}
+                    if fw_ready:
+                        sse("log", json.dumps(
+                            "▶ This root filesystem has no package database (apk/dpkg/rpm); "
+                            "identifying its binaries by signature with the firmware image."))
+                        mode = "FIRMWARE"
+                        env["MODE"] = "FIRMWARE"
+                        env.pop("TARGET_DIR", None)
+                        env["TARGET_FILE"] = scan_dir
+                    else:
+                        sse("log", json.dumps(
+                            "[WARN] This root filesystem has no package database (apk/dpkg/rpm), "
+                            "so there is no installed-package list to read. To identify its "
+                            "binaries by signature, get the firmware image: docker pull %s "
+                            "and scan again." % FIRMWARE_IMAGE))
 
             elif source == "scan-target-src":
                 # Deep source scan of a picked folder (desktop "Add folder…"): the
@@ -15711,7 +15793,8 @@ class Handler(BaseHTTPRequestHandler):
                     on_deepcve_progress=on_deepcve_progress,
                     # Cancel: if the client closes the stream, stop this sibling.
                     cancel=lambda: disconnected[0],
-                    container_name="bomlens-sib-%s" % run_id,
+                    container_name=sibling_container_name(run_id),
+                    run_label=run_id,
                 )
                 ok = rc == 0
                 if rc == SIBLING_BROKER_UNAVAILABLE and disconnected[0]:

@@ -162,7 +162,8 @@ result_folder_is() {
               then ($v[0:64] | rtrimstr("_")) as $w | [($p[0:(169 - ($w | length))] | rtrimstr("_")), $w]
               else [$p, $v] end;
             type == "object" and (.project | type) == "string" and (.version | type) == "string"
-            and (cut(.project | safe; .version | safe) | join("_")) == $prefix
+            and ((cut(.project | safe; .version | safe) | join("_")) == $prefix
+                 or ((.project | safe) + "_" + (.version | safe)) == $prefix)
           ' "$dir/.scanmeta.json" >/dev/null 2>&1; then
         return 0
     fi
