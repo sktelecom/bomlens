@@ -1400,18 +1400,26 @@ def has_package_db(d):
     database under the root filesystem `d`. `d` must resolve inside a scan
     root (ALLOWED_SCAN_ROOTS); any other folder has none."""
     real = os.path.realpath(d)
-    inside = False
     for root in ALLOWED_SCAN_ROOTS:
-        base = os.path.realpath(root)
-        if real == base or real.startswith(base.rstrip(os.sep) + os.sep):
-            inside = True
-            break
-    if not inside:
-        return False
-    return (os.path.isfile(os.path.join(real, "lib", "apk", "db", "installed"))
-            or os.path.isfile(os.path.join(real, "var", "lib", "dpkg", "status"))
-            or os.path.isdir(os.path.join(real, "var", "lib", "rpm"))
-            or os.path.isdir(os.path.join(real, "usr", "lib", "sysimage", "rpm")))
+        base = os.path.realpath(root).rstrip(os.sep) + os.sep
+        if (real + os.sep).startswith(base):
+            return _package_db_under(real)
+    return False
+
+
+_PACKAGE_DB_PATHS = (("lib/apk/db/installed", os.path.isfile),
+                     ("var/lib/dpkg/status", os.path.isfile),
+                     ("var/lib/rpm", os.path.isdir),
+                     ("usr/lib/sysimage/rpm", os.path.isdir))
+
+
+def _package_db_under(real):
+    """has_package_db's test on a folder already checked to be in a scan root."""
+    for rel, test in _PACKAGE_DB_PATHS:
+        p = os.path.realpath(os.path.join(real, rel))
+        if p.startswith(real.rstrip(os.sep) + os.sep) and test(p):
+            return True
+    return False
 
 
 def firmware_image_present():
