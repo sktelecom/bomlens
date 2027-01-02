@@ -10456,6 +10456,9 @@ import os, sys
 sys.path.insert(0, os.path.join(sys.argv[1], "docker", "web"))
 import server
 lk = sys.argv[2]
+server.ALLOWED_SCAN_ROOTS = [lk + "/pdb"]
+assert not server.has_package_db(lk + "/pdb2")  # outside every scan root
+server.ALLOWED_SCAN_ROOTS = [lk]
 assert server.has_package_db(lk + "/pdb") and server.has_package_db(lk + "/pdb2")
 assert not server.has_package_db(lk + "/added/nodb") and server.has_package_db(lk + "/added/rfs")
 server.FIRMWARE_IMAGE = "fw:img"

@@ -1397,11 +1397,21 @@ def _is_rootfs_dir(d):
 
 def has_package_db(d):
     """Mirrors scripts/bomlens.sh's has_package_db: an apk, dpkg or rpm
-    database under the root filesystem `d`."""
-    return (os.path.isfile(os.path.join(d, "lib/apk/db/installed"))
-            or os.path.isfile(os.path.join(d, "var/lib/dpkg/status"))
-            or os.path.isdir(os.path.join(d, "var/lib/rpm"))
-            or os.path.isdir(os.path.join(d, "usr/lib/sysimage/rpm")))
+    database under the root filesystem `d`. `d` must resolve inside a scan
+    root (ALLOWED_SCAN_ROOTS); any other folder has none."""
+    real = os.path.realpath(d)
+    inside = False
+    for root in ALLOWED_SCAN_ROOTS:
+        base = os.path.realpath(root)
+        if real == base or real.startswith(base.rstrip(os.sep) + os.sep):
+            inside = True
+            break
+    if not inside:
+        return False
+    return (os.path.isfile(os.path.join(real, "lib", "apk", "db", "installed"))
+            or os.path.isfile(os.path.join(real, "var", "lib", "dpkg", "status"))
+            or os.path.isdir(os.path.join(real, "var", "lib", "rpm"))
+            or os.path.isdir(os.path.join(real, "usr", "lib", "sysimage", "rpm")))
 
 
 def firmware_image_present():
