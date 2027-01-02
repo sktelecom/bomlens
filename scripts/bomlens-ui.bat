@@ -228,6 +228,8 @@ docker run --rm -it ^
     -e BOMLENS_FETCH_ORIGINALS ^
     -e SCANOSS_API_URL ^
     -e SCANOSS_API_KEY ^
+    -e BOMLENS_MATCH_ENGINE ^
+    -e BOMLENS_MATCH_ENGINE_IMAGE ^
     "%DOCKER_IMAGE%"
 set "RC=%ERRORLEVEL%"
 

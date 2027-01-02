@@ -42,6 +42,11 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 # variables are cleared before any Python runs, so that no other process reads them.
 GIVEN_KEY="${SCANOSS_API_KEY:-}"
 SCAN_KEY="$GIVEN_KEY"
+# The local match engine needs no key, and none may reach it: the key is dropped for good.
+LOCAL_ENGINE=false
+if [ "${BOMLENS_MATCH_SOURCE:-}" = local ]; then
+    LOCAL_ENGINE=true; GIVEN_KEY=""; SCAN_KEY=""
+fi
 unset SCANOSS_API_KEY SCANOSS_SCAN_URL
 
 SRC="$1"
@@ -85,6 +90,24 @@ url_host() {
     "$SCANOSS_PYTHON" -I "$SCRIPT_DIR/scanoss_client.py" host "$1"
 }
 
+# The local match engine did not start (bomlens.sh said why): the identification was not done.
+if [ "$LOCAL_ENGINE" = true ] && [ -n "${BOMLENS_MATCH_UNAVAILABLE:-}" ]; then
+    echo "[vendored] WARN: the local match engine was not available; vendored identification was not done." >&2
+    write_empty "unavailable"
+    exit 0
+fi
+if [ "$LOCAL_ENGINE" = true ]; then
+    # The engine is on the scan's private network: a proxy must not see the request. Each
+    # variable keeps its own list (the client reads the lower case one first).
+    _np_upper="${NO_PROXY:-}"; _np_lower="${no_proxy:-}"
+    export NO_PROXY="${_np_upper:-$_np_lower}"
+    export no_proxy="${_np_lower:-$_np_upper}"
+    # The engine's host is the one in the address it was given (match-engine on the command line,
+    # the engine's own name in the web UI).
+    _engine_host="${SCANOSS_API_URL#*://}"; _engine_host="${_engine_host%%/*}"; _engine_host="${_engine_host%%:*}"
+    NO_PROXY="${NO_PROXY:+$NO_PROXY,}${_engine_host:-match-engine}"
+    no_proxy="${no_proxy:+$no_proxy,}${_engine_host:-match-engine}"
+fi
 if ! command -v scanoss-py >/dev/null 2>&1; then
     echo "[vendored] scanoss-py not installed in this image; skipping vendored identification." >&2
     echo "[vendored]   Rebuild with: docker build --build-arg SBOM_SCANOSS=true -t bomlens ./docker" >&2
@@ -103,6 +126,8 @@ fi
 
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
+trap 'exit 143' TERM
+trap 'exit 130' INT
 RAW="$WORK/scanoss-raw.json"
 
 # Folders owned by a package manager or a build (their contents are already
@@ -252,7 +277,27 @@ COMPS_FILE="$WORK/comps.json"
 # A component the index cannot tell about is not listed and keeps the engine's version.
 FILE_VERSIONS="$WORK/file-versions.json"
 echo '{}' > "$FILE_VERSIONS"
-if [ -n "${SCANOSS_VERSION_INDEX:-}" ]; then
+REMOTE_INDEX=0
+if [ -z "${SCANOSS_VERSION_INDEX:-}" ] && [ -n "${BOMLENS_MATCH_INDEX_VOLUME:-}" ]; then
+    # A scan inside the web UI container cannot mount the installed line index. A short container of the
+    # same image reads it and answers for both lookups at once (it also adds the release candidates of
+    # the partial matches to $RAW); any failure keeps the engine's versions.
+    REMOTE_INDEX=1
+    REMOTE_ARGS=(remote --raw "$RAW" --root "$SRC" --out "$WORK/file-versions.out")
+    [ "${SCANOSS_SNIPPETS:-}" != "true" ] || REMOTE_ARGS+=(--snippets)
+    # In the background with wait, so a cancel (TERM) is acted on at once: the lookup removes its container.
+    python3 "$SCRIPT_DIR/match-index-lookup.py" "${REMOTE_ARGS[@]}" --work "$WORK" &
+    LOOKUP_PID=$!
+    trap 'kill -TERM "$LOOKUP_PID" 2>/dev/null; wait "$LOOKUP_PID" 2>/dev/null; exit 143' TERM
+    trap 'kill -TERM "$LOOKUP_PID" 2>/dev/null; wait "$LOOKUP_PID" 2>/dev/null; exit 130' INT
+    REMOTE_RC=0; wait "$LOOKUP_PID" || REMOTE_RC=$?
+    trap 'exit 143' TERM
+    trap 'exit 130' INT
+    if [ "$REMOTE_RC" -eq 0 ] \
+            && jq -e 'type=="object"' "$WORK/file-versions.out" >/dev/null 2>&1; then
+        mv "$WORK/file-versions.out" "$FILE_VERSIONS"
+    fi
+elif [ -n "${SCANOSS_VERSION_INDEX:-}" ]; then
     if python3 "$SCRIPT_DIR/snippet-versions.py" components "$SCANOSS_VERSION_INDEX" "$RAW" "$SRC" > "$WORK/file-versions.out" 2>/dev/null \
             && jq -e 'type=="object"' "$WORK/file-versions.out" >/dev/null 2>&1; then
         mv "$WORK/file-versions.out" "$FILE_VERSIONS"
@@ -340,7 +385,7 @@ fi
 
 # A partial match names one file of the knowledge base, but the copied lines are usually in other releases
 # too. With a line index of the releases (snippet-versions.py build) every release that fits is listed.
-if [ -n "${SCANOSS_VERSION_INDEX:-}" ] && [ "${SCANOSS_SNIPPETS:-}" = "true" ]; then
+if [ "$REMOTE_INDEX" = 0 ] && [ -n "${SCANOSS_VERSION_INDEX:-}" ] && [ "${SCANOSS_SNIPPETS:-}" = "true" ]; then
     python3 "$SCRIPT_DIR/snippet-versions.py" annotate "$SCANOSS_VERSION_INDEX" "$RAW" "$SRC" \
         || echo "[vendored] WARN: could not read $SCANOSS_VERSION_INDEX; versions are as the engine gave them." >&2
 fi

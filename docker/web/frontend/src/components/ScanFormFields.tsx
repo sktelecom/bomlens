@@ -12,7 +12,7 @@ import {
   Textarea,
   VisuallyHidden,
 } from "@primer/react";
-import { useId, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { Switch } from "@/components/primer";
@@ -34,6 +34,8 @@ import { BUILD_TOOLS, BUILD_TOOL_LABEL_KEY, type BuildTool } from "@/lib/buildTo
 import { CONFORMANCE_PROFILE_LABEL_KEY } from "@/lib/conformance";
 import { USAGE_LABEL_KEY } from "@/lib/models";
 import { ACCEPT, type ScanFormState } from "@/lib/useScanForm";
+import { getMatchEngine, type MatchEngineStatus } from "@/lib/api";
+import { matchSourceKind } from "@/lib/matchEngine";
 
 /**
  * Scan-form pieces for the New scan screen (NewScan.tsx): the source controls,
@@ -613,6 +615,28 @@ function HfAuthNotice({ state }: { state: ScanFormState }) {
   );
 }
 
+/** Says where the fingerprints will go and why. Asked when the option opens; the server keeps its answer for a few seconds. */
+function MatchSourceNote({ keyEntered }: { keyEntered: boolean }) {
+  const { t } = useTranslation();
+  const [status, setStatus] = useState<MatchEngineStatus | null>(null);
+  useEffect(() => {
+    let live = true;
+    void getMatchEngine().then((s) => {
+      if (live) setStatus(s);
+    });
+    return () => {
+      live = false;
+    };
+  }, []);
+  if (!status) return null;
+  const kind = matchSourceKind(status, keyEntered);
+  return (
+    <p className="bl-muted bl-small bl-flat bl-span2" data-testid="match-source" data-kind={kind}>
+      {t(`options.matchSource.${kind}`, { edition: status.local?.edition ? t(`options.matchEdition.${status.local.edition}`) : "", version: status.local?.version, why: status.local?.why })}
+    </p>
+  );
+}
+
 /** Result quality: how the source is analyzed (deep license / vendored identification / CVE matching). */
 export function ScanOptions({ state }: { state: ScanFormState }) {
   const { t } = useTranslation();
@@ -681,6 +705,7 @@ export function ScanOptions({ state }: { state: ScanFormState }) {
               wide
             />
           )}
+          {identifyVendored && <MatchSourceNote keyEntered={scanossToken.trim() !== ""} />}
           {identifyVendored && (
             <FormControl id="scanossToken" disabled={busy} className="bl-span2">
               <FormControl.Label>{t("options.scanossTokenLabel")}</FormControl.Label>

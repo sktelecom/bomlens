@@ -11,6 +11,7 @@
 #   POST /android-sdk-consent      -> record acceptance of Google's Android SDK terms
 #   GET  /android-sdk-build-stream?api= -> SSE: build the SDK image (needs acceptance)
 #   POST /android-sdk-build-cancel?api= -> cancel a running build
+#   GET  /match-engine    -> JSON: where the fingerprints of a vendored identification go
 #   GET  /results         -> JSON list of generated artifacts
 #   GET  /download-all    -> zip of every generated artifact
 #   GET  /file?name=...   -> serve one artifact (path-traversal guarded)
@@ -5344,6 +5345,10 @@ def scanoss_status(run_id):
         None,
     )
     out = {"status": status, "count": len(_as_list(data.get("components")))}
+    # Which match source the scan used, when it used the local database.
+    source = run_match_source(run_id)
+    if source:
+        out["source"] = source
     raw = run_file(run_id, "_vendored_raw.json")
     if raw and os.path.isfile(raw) and _has_matches(raw):
         pages = {}
@@ -9540,14 +9545,31 @@ def _run_sibling_scan(image, mode, out_dir, on_log, *, upload_file=None, model_i
             args += ["-e", "DECLARED_COMPONENTS_SKIP=1"]
         if env.get("IDENTIFY_VENDORED") == "true":
             args += ["-e", "IDENTIFY_VENDORED=true"]
-            # The endpoint and the line index the server was started with, by name:
-            # the index file reaches the sibling with this container's other mounts.
-            for _k in ("SCANOSS_API_URL", "SCANOSS_VERSION_INDEX"):
-                if os.environ.get(_k):
-                    args += ["-e", _k]
+            if env.get("BOMLENS_MATCH_SOURCE") == "local":
+                # The local match engine (or, when it is not available, an address that nothing
+                # answers): never the server's own address, never a key, and the engine's network.
+                env.pop("SCANOSS_API_KEY", None)
+                _addr, _net, _vol = env.get("SCANOSS_API_URL", ""), env.get("BOMLENS_MATCH_NETWORK", ""), env.get("BOMLENS_MATCH_INDEX_VOLUME", "")
+                if _MATCH_ADDRESS_RE.fullmatch(_addr):
+                    args += ["-e", "BOMLENS_MATCH_SOURCE=local", "-e", "SCANOSS_API_URL=%s" % _addr]
+                    if env.get("BOMLENS_MATCH_UNAVAILABLE") == "1":
+                        args += ["-e", "BOMLENS_MATCH_UNAVAILABLE=1"]
+                    if _DOCKER_NAME_RE.fullmatch(_net):
+                        args += ["--network", _net]
+                    if _DOCKER_NAME_RE.fullmatch(_vol):
+                        args += ["-v", "%s:%s:ro" % (_vol, MATCH_INDEX_TARGET),
+                                 "-e", "SCANOSS_VERSION_INDEX=%s/versions.sqlite3" % MATCH_INDEX_TARGET]
+                    if os.environ.get("SCANOSS_VERSION_INDEX") and not _vol:
+                        args += ["-e", "SCANOSS_VERSION_INDEX"]
+            else:
+                # The endpoint and the line index the server was started with, by name:
+                # the index file reaches the sibling with this container's other mounts.
+                for _k in ("SCANOSS_API_URL", "SCANOSS_VERSION_INDEX"):
+                    if _env_set(_k):
+                        args += ["-e", _k]
             if env.get("SCANOSS_SNIPPETS") == "true":
                 args += ["-e", "SCANOSS_SNIPPETS=true", "-e", "BOMLENS_KEEP_MATCHES=true"]
-        if env.get("SCANOSS_API_KEY"):
+        if _env_set("SCANOSS_API_KEY", env):
             args += ["-e", "SCANOSS_API_KEY"]
         # Hub lookup of the referenced models (opt-in). The token, when the
         # server has one, goes by NAME ONLY, as for the AI model scan below.
@@ -12334,6 +12356,297 @@ def _lookup_cache_put(key, value):
             _LOOKUP_CACHE.popitem(last=False)
 
 
+# ---- The local match engine of a scan with vendored identification ----
+# docker/lib/match-engine-hold.sh starts it (the same functions as the command
+# line) and holds it while this process keeps the helper's input open. A dead
+# server, a cancel, a failure and a closed tab all end the hold, and with it
+# the engine.
+MATCH_HOLD = os.environ.get("SBOM_MATCH_HOLD") or os.path.join(LIB_DIR, "match-engine-hold.sh")
+MATCH_HOLD_START_SECONDS = 900
+_MATCH_ADDRESS_RE = re.compile(r"http://[A-Za-z0-9][A-Za-z0-9_.-]{0,100}:5443/scan/direct")
+_DOCKER_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")
+MATCH_INDEX_TARGET = "/vendored-in/match-index"
+
+
+def match_engine_setting():
+    """BOMLENS_MATCH_ENGINE as on the command line: "" (automatic) or "off"; None for any other value."""
+    value = os.environ.get("BOMLENS_MATCH_ENGINE", "")
+    return value if value in ("", "off") else None
+
+
+def match_engine_scope():
+    """How the local engine can be used from here: "run" (this container holds the
+    engine socket), "tcp" (the engine is reached over plain TCP, so no container is
+    started), or "none" (no socket: a scan goes as it did before)."""
+    if not engine_socket_held() or not docker_cli_present():
+        return "none"
+    return "tcp" if engine_open_to_containers() else "run"
+
+
+# The helper processes that have not ended yet, also those already cleaning up, so a
+# shutdown can end them all at once and wait for them. A hold that
+# starts after the shutdown began is refused.
+_match_holds = set()
+_match_holds_lock = threading.Lock()
+_match_shutdown = [False]
+
+
+def _env_set(name, env=None):
+    """True when the variable holds more than blanks: a blank value counts as unset."""
+    return bool(((os.environ if env is None else env).get(name) or "").strip())
+
+
+class MatchEngineHold:
+    """One helper process and the engine it holds."""
+
+    def __init__(self, image, join, snippets):
+        self.proc = None
+        self.result = None
+        with _match_holds_lock:
+            if _match_shutdown[0]:
+                self.result = {"state": "unavailable", "why": "the web UI is shutting down"}
+                return
+            self._start(image, join, snippets)
+            if self.proc is not None:
+                _match_holds.add(self.proc)
+
+    def _start(self, image, join, snippets):
+        cmd = ["bash", MATCH_HOLD, "run", "--image", image, "--ui-id", _self_container_id(),
+               "--snippets", "true" if snippets else "false"]
+        if join:
+            cmd += ["--join", join]
+        env = {k: v for k, v in os.environ.items() if not k.startswith("SCANOSS_")}
+        try:
+            self.proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                         stderr=subprocess.DEVNULL, env=env, text=True,
+                                         start_new_session=True)  # a terminal's Ctrl-C reaches it through this server only
+        except OSError as exc:
+            self.result = {"state": "unavailable", "why": "the match engine helper could not start: %s" % exc}
+
+    def wait_ready(self, cancel, seconds=MATCH_HOLD_START_SECONDS):
+        """The helper's one JSON line; stops the helper when the scan is cancelled first."""
+        if self.result is not None:
+            return self.result
+        box = queue.Queue()
+        threading.Thread(target=lambda: box.put(self.proc.stdout.readline()), daemon=True).start()
+        end = time.monotonic() + seconds
+        line = None
+        while line is None:
+            try:
+                line = box.get(timeout=1)
+            except queue.Empty:
+                if cancel() or time.monotonic() > end:
+                    break
+        doc = None
+        try:
+            doc = json.loads(line) if line else None
+        except ValueError:
+            doc = None
+        if not isinstance(doc, dict) or doc.get("state") not in ("local", "none", "unavailable", "unsupported", "off", "invalid"):
+            # A cancel during the start ends the helper at once: it may be in the middle of an image pull.
+            self.stop(fast=cancel())
+            why = "the scan was stopped" if cancel() else "the match engine helper gave no answer"
+            doc = {"state": "unavailable", "why": why}
+        self.result = doc
+        return doc
+
+    def stop(self, fast=False):
+        """Close the helper's input: it removes the engine and its network, then ends.
+        With fast, it is told to end now (TERM) instead."""
+        with _match_holds_lock:
+            proc, self.proc = self.proc, None
+        if proc is None:
+            return
+        try:
+            self._end(proc, fast)
+        finally:
+            with _match_holds_lock:
+                _match_holds.discard(proc)
+
+    @staticmethod
+    def _end(proc, fast):
+        if fast:
+            try:
+                proc.terminate()
+            except OSError:
+                pass
+        try:
+            proc.stdin.close()
+        except OSError:
+            pass
+        try:
+            proc.wait(timeout=30 if fast else 90)
+        except subprocess.TimeoutExpired:
+            proc.terminate()
+            try:
+                proc.wait(timeout=30)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+        for stream in (proc.stdout,):
+            try:
+                stream.close()
+            except OSError:
+                pass
+
+
+def shutdown_match_holds(seconds=8):
+    """Ends every helper at once and in parallel (TERM), so the engines are gone before this
+    container is. Holds that start later are refused."""
+    with _match_holds_lock:
+        _match_shutdown[0] = True
+        procs = list(_match_holds)
+    for proc in procs:
+        try:
+            proc.terminate()
+        except OSError:
+            pass
+    end = time.monotonic() + seconds
+    for proc in procs:
+        try:
+            proc.wait(timeout=max(0.1, end - time.monotonic()))
+        except subprocess.TimeoutExpired:
+            proc.kill()
+        except OSError:
+            pass
+    with _match_holds_lock:
+        _match_holds.difference_update(procs)
+    return len(procs)
+
+
+def _on_terminate(signum, _frame):
+    # PID 1 in the container: without a handler the signal does nothing, and the engines outlive it.
+    # More signals (a second Ctrl-C, a launcher that also runs docker stop) do not cut the cleanup short.
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(sig, signal.SIG_IGN)
+    try:
+        shutdown_match_holds()
+    finally:
+        os._exit(128 + signum)  # as without a handler: the launchers tell a stop from a normal end by it
+
+
+# What match_engine_apply may set or remove in a scan's environment.
+MATCH_ENGINE_ENV = ("SCANOSS_API_URL", "SCANOSS_API_KEY", "SCANOSS_SNIPPETS", "BOMLENS_KEEP_MATCHES",
+                    "BOMLENS_MATCH_SOURCE", "BOMLENS_MATCH_UNAVAILABLE", "BOMLENS_MATCH_NETWORK",
+                    "BOMLENS_MATCH_INDEX_VOLUME", "BOMLENS_MATCH_RUN_ID", "BOMLENS_MATCH_UI_ID",
+                    "BOMLENS_MATCH_LOOKUP_IMAGE")
+
+
+def match_engine_apply(env, doc, sibling_scan):
+    """Puts the outcome of the helper into the scan's environment. Nothing here ever
+    leaves the address empty: an empty one is the public service. The key goes, as on
+    the command line. Returns (scan log lines, record for the run)."""
+    lines = [m for m in doc.get("messages", []) if isinstance(m, str)]
+    state = doc.get("state")
+    address = doc.get("address")
+    if not (isinstance(address, str) and _MATCH_ADDRESS_RE.fullmatch(address)):
+        address = "http://match-engine:5443/scan/direct"
+        if state == "local":
+            state = "unavailable"
+    if state in ("local", "unavailable"):
+        env["BOMLENS_MATCH_SOURCE"] = "local"
+        env["SCANOSS_API_URL"] = address
+        env.pop("SCANOSS_API_KEY", None)
+        if state == "unavailable":
+            env["BOMLENS_MATCH_UNAVAILABLE"] = "1"
+    record = {"source": "local" if state == "local" else state}
+    if state == "local":
+        record["edition"], record["version"] = str(doc.get("edition") or ""), str(doc.get("version") or "")
+        net = doc.get("network")
+        if sibling_scan and isinstance(net, str) and _DOCKER_NAME_RE.fullmatch(net):
+            env["BOMLENS_MATCH_NETWORK"] = net
+        if doc.get("dropSnippets"):
+            env["SCANOSS_SNIPPETS"] = "false"
+            env["BOMLENS_KEEP_MATCHES"] = "false"
+        index = doc.get("indexVolume")
+        if index and not os.environ.get("SCANOSS_VERSION_INDEX") and isinstance(index, str) and _DOCKER_NAME_RE.fullmatch(index):
+            if sibling_scan:
+                env["BOMLENS_MATCH_INDEX_VOLUME"] = index
+            else:
+                # The scan runs in this container, which cannot mount the volume: it asks a short container of
+                # the same image (match-index-lookup.py). The run and container ids label that container as
+                # the engine's, so the engine's cleanup and the sweep remove it.
+                run, ui = doc.get("runId"), doc.get("uiId") or _self_container_id()
+                if isinstance(run, str) and re.fullmatch(r"[0-9]{1,12}-[0-9]{1,12}-[0-9]{1,12}", run) and ui:
+                    env["BOMLENS_MATCH_INDEX_VOLUME"] = index
+                    env["BOMLENS_MATCH_RUN_ID"], env["BOMLENS_MATCH_UI_ID"] = run, ui
+                    env["BOMLENS_MATCH_LOOKUP_IMAGE"] = _own_image_ref() or SCANNER_IMAGE
+                else:
+                    lines.append("[vendored] WARN: the line index could not be used for this scan; versions are as the engine gives them.")
+    elif state == "unavailable" and doc.get("why"):
+        record["why"] = str(doc["why"])[:300]
+    return lines, record
+
+
+def sweep_match_engines():
+    """At start: removes the engines of UI containers that are gone or stopped, and the ones an earlier run
+    of this container left (it has the same id after a restart)."""
+    if match_engine_scope() != "run":
+        return
+    # The sweep and the lookup run no container, so the image only has to be a name.
+    image = SCANNER_IMAGE
+    try:
+        subprocess.run(["bash", MATCH_HOLD, "sweep", "--own", "--image", image, "--ui-id", _self_container_id()],
+                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15)
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
+_match_lookup_cache = [0.0, None]
+_match_lookup_lock = threading.Lock()
+MATCH_LOOKUP_SECONDS = 20
+
+
+_MATCH_TCP_WHY = "this web UI reaches the Docker engine over plain TCP"
+
+
+def match_engine_lookup():
+    """The installed database, read from the volume labels (no container runs):
+    state local, none or unavailable. Over plain TCP an installed one cannot be used."""
+    local = {"state": "unavailable", "why": "the installed database could not be read"}
+    try:
+        res = subprocess.run(["bash", MATCH_HOLD, "lookup", "--image", SCANNER_IMAGE],
+                             stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
+        doc = json.loads(res.stdout.strip().splitlines()[-1]) if res.stdout.strip() else None
+        if isinstance(doc, dict) and doc.get("state") in ("local", "none", "unavailable"):
+            local = {"state": doc["state"], "edition": doc.get("edition") or "", "version": doc.get("version") or "",
+                     "why": doc.get("why") or ""}
+    except (OSError, subprocess.SubprocessError, ValueError, IndexError):
+        pass
+    if local["state"] == "local" and match_engine_scope() == "tcp":
+        local = {"state": "unavailable", "why": _MATCH_TCP_WHY}
+    return local
+
+
+def match_engine_status():
+    """GET /match-engine: where the fingerprints of a scan with vendored identification go, for the scan form.
+    Read from the volume labels, no container runs; kept for a few seconds."""
+    setting = match_engine_setting()
+    out = {"address": _env_set("SCANOSS_API_URL"),
+           "envKey": _env_set("SCANOSS_API_KEY"),
+           "engine": "invalid" if setting is None else ("off" if setting == "off" else "auto"),
+           "local": None}
+    if setting is None or setting == "off" or out["address"] or out["envKey"]:
+        return out
+    scope = match_engine_scope()
+    if scope == "none":
+        return out
+    # One lookup at a time: the others wait for it and use its answer.
+    with _match_lookup_lock:
+        now = time.monotonic()
+        if _match_lookup_cache[1] is None or now - _match_lookup_cache[0] >= MATCH_LOOKUP_SECONDS:
+            _match_lookup_cache[1] = match_engine_lookup()
+            _match_lookup_cache[0] = time.monotonic()
+        out["local"] = _match_lookup_cache[1]
+    return out
+
+
+def run_match_source(run_id):
+    """What a past run's identification used (from its scan sidecar), or None."""
+    meta = scanmeta(run_id)
+    src = meta.get("matchSource") if meta else None
+    return src if isinstance(src, dict) else None
+
+
 # Single-use private-repo tokens, stashed via POST /git-cred so the secret
 # never travels in the scan-stream querystring (which could be logged/cached).
 _GIT_CREDS = {}
@@ -12355,6 +12668,11 @@ def keep_scan_scanoss_key(run_id, token):
 
 def origin_env(run_id):
     """The environment the originals of a run are fetched with: the server's, with the run's token if it had one."""
+    if (run_match_source(run_id) or {}).get("source") == "local":
+        # The scan used the local database: no key goes anywhere, and the public service is not asked.
+        env = {k: v for k, v in os.environ.items() if k not in ("SCANOSS_API_KEY", "SCANOSS_API_URL")}
+        env["BOMLENS_MATCH_SOURCE"] = "local"
+        return env
     token = _SCAN_SCANOSS_KEYS.get(run_id)
     return dict(os.environ, SCANOSS_API_KEY=token) if token else os.environ
 
@@ -12385,6 +12703,8 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, json.dumps(list_results((qs.get("id") or [""])[0] or None)))
         elif path == "/download-all":
             self._download_all(urllib.parse.parse_qs(parsed.query))
+        elif path == "/match-engine":
+            self._send(200, json.dumps(match_engine_status()))
         elif path == "/capabilities":
             self._send(200, json.dumps({
                 # `firmware`/`aibom` are the input-gating flags the frontend reads:
@@ -14772,6 +15092,10 @@ class Handler(BaseHTTPRequestHandler):
         if tok:
             env["SCANOSS_API_KEY"] = tok
         keep_scan_scanoss_key(run_id, tok)
+        # A blank key or address is no setting: it is not passed to the scan.
+        for _blank in ("SCANOSS_API_KEY", "SCANOSS_API_URL"):
+            if _blank in env and not _env_set(_blank, env):
+                del env[_blank]
         # Optional upload: push the generated SBOM to Dependency-Track or TRUSCA.
         # The API token is a secret, so it arrives as a single-use credId (stashed
         # via POST /git-cred), never in the scan-stream query string — same as
@@ -14797,6 +15121,8 @@ class Handler(BaseHTTPRequestHandler):
         # The folder an image scan's copy of the image was saved in
         # (save_engine_image), removed when the run ends.
         image_save_dir = [None]
+        # The local match engine this scan holds (MatchEngineHold), stopped when the scan ends.
+        match_hold = [None]
         mode = None
         # The source folder's lock while this scan holds it (hold_source_folder),
         # freed when the scan ends.
@@ -15632,6 +15958,50 @@ class Handler(BaseHTTPRequestHandler):
                 run_deep_license_first(sibling["source_root"], run_out, project, version,
                                        env, note_log, cancel=lambda: disconnected[0],
                                        heartbeat=sse_ping)
+            # Vendored identification without an address or a key: the installed match database in an
+            # engine of its own. The process that identifies joins its network (this container, or the
+            # sibling through --network).
+            if mode == "SOURCE" and env.get("IDENTIFY_VENDORED") == "true":
+                _engine_setting = match_engine_setting()
+                if _engine_setting is None:
+                    fail("BOMLENS_MATCH_ENGINE=%s is not a valid value. Leave it unset to use an installed match "
+                         "database, or set it to off to never start the local engine."
+                         % os.environ.get("BOMLENS_MATCH_ENGINE", ""))
+                    return
+                _engine_scope = match_engine_scope()
+                if (_engine_setting == "" and _engine_scope != "none" and not _env_set("SCANOSS_API_URL")
+                        and not _env_set("SCANOSS_API_KEY") and not tok):
+                    def start_match_engine():
+                        if _engine_scope == "run" and not _self_container_id():
+                            # This container's id is unknown, so it cannot own an engine: the database decides.
+                            _engine_doc = match_engine_lookup()
+                            if _engine_doc["state"] == "local":
+                                _engine_doc = {"state": "unavailable", "why": "this container's id could not be read"}
+                            if _engine_doc["state"] == "unavailable":
+                                _engine_doc["messages"] = [
+                                    "[vendored] WARN: the local match engine is not available (%s); vendored "
+                                    "identification will not be done in this scan." % _engine_doc["why"]]
+                        elif _engine_scope == "tcp":
+                            # No engine container is started over plain TCP. Without an installed
+                            # database nothing changes; with one, the scan does not go to the public service.
+                            _engine_doc = match_engine_lookup()
+                            if _engine_doc["state"] == "unavailable":
+                                _engine_doc["messages"] = [
+                                    "[vendored] WARN: the local match engine is not available (%s); vendored "
+                                    "identification will not be done in this scan." % _engine_doc["why"]]
+                        else:
+                            match_hold[0] = MatchEngineHold(
+                                _own_image_ref() or SCANNER_IMAGE, None if sibling is not None else _self_container_id(),
+                                env.get("SCANOSS_SNIPPETS") == "true")
+                            _engine_doc = match_hold[0].wait_ready(lambda: disconnected[0])
+                        _engine_lines, _engine_record = match_engine_apply(env, _engine_doc, sibling is not None)
+                        for _engine_line in _engine_lines:
+                            note_log(_engine_line)
+                        if _engine_doc.get("state") in ("local", "unavailable", "none", "unsupported"):
+                            scan_config["matchSource"] = _engine_record
+                            write_scanmeta(run_out, scan_config)
+                    engine_env = {k: env.get(k) for k in MATCH_ENGINE_ENV}
+                    start_match_engine()
             saved_image = None
             if sibling is not None and sibling.get("save_image") and not disconnected[0]:
                 # A plain name or docker: reference: saved from the engine for
@@ -15691,6 +16061,14 @@ class Handler(BaseHTTPRequestHandler):
                     # The build broker could not be set up: nothing was
                     # started, and the scan runs below as before.
                     sibling = None
+                    if match_hold[0] is not None:
+                        # The engine is on a network for the sibling. This container
+                        # needs one of its own, and the settings as they were.
+                        match_hold[0].stop()
+                        match_hold[0] = None
+                        for _k, _v in engine_env.items():
+                            env.pop(_k, None) if _v is None else env.update({_k: _v})
+                        start_match_engine()
                 elif rc == -1:
                     error_sent = True
                     error_detail = "Failed to launch the %s sibling container." % mode.lower()
@@ -15752,6 +16130,11 @@ class Handler(BaseHTTPRequestHandler):
                     error_sent = True
                     error_detail = "Failed to launch scan: %s" % exc
                     sse("error", json.dumps({"detail": error_detail, "key": None}))
+
+            # The scan is over: the engine goes before the results are read.
+            if match_hold[0] is not None:
+                match_hold[0].stop()
+                match_hold[0] = None
 
             # The scan stopped for a missing Android SDK image (its own check,
             # which is the only one when this server did not read the tree):
@@ -15866,6 +16249,8 @@ class Handler(BaseHTTPRequestHandler):
             # the stream mid-scan.
             decide_cancel(False)
             release_source_lock(source_lock_ref[0])
+            if match_hold[0] is not None:
+                match_hold[0].stop()
             # A container this run started and nobody removed (a cancel that
             # arrived during an image pull, say) goes now, by its label. A
             # finished scan has none, so the docker call is only for a run
@@ -15950,10 +16335,16 @@ if __name__ == "__main__":
         except RuntimeError as exc:
             sys.stderr.write("[ui] could not record the scan mode of earlier results: %s\n" % exc)
             _adoption_done.set()
+    for _sig in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(_sig, _on_terminate)
     # Containers an earlier run of this UI left behind (a cancel the server did
     # not outlive), removed by label, and image copies saved for them.
     remove_labeled_containers()
     sweep_orphaned_image_saves()
     sweep_image_saves()
+    # Before the first scan can start: a restarted container keeps its id, so the engines an earlier
+    # run of it left are its own and nothing else is using them yet. Bounded, so a stuck Docker does
+    # not keep the page from opening.
+    sweep_match_engines()
     print("[ui] BomLens Web UI listening on 0.0.0.0:%d" % PORT, flush=True)
     ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()

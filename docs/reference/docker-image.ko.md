@@ -235,7 +235,7 @@ MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' docker run --rm \
 | `VEX_FILE` | — | - | 가져올 VEX 문서의 컨테이너 안 경로(CLI `--vex`) |
 | `FAIL_ON` | — | - | `--fail-on` 조건. 판정은 `{Project}_{Version}_gate.result`에 기록하며 컨테이너의 종료 코드로는 전달되지 않습니다 |
 | `SIGN_SBOM` | — | `false` | `true`면 cosign으로 SBOM에 서명(CLI `--sign`). 컨테이너 안의 키 파일 경로 `COSIGN_KEY`가 필요하고, 키에 비밀번호가 있으면 `COSIGN_PASSWORD`도 필요 |
-| `IDENTIFY_VENDORED` | — | `false` | C/C++ 소스에 복사해 넣은 오픈소스를 식별(CLI `--identify-vendored`). `SCANOSS_API_URL`과 `SCANOSS_API_KEY`로 엔진을 고르는 방식은 CLI와 같음 |
+| `IDENTIFY_VENDORED` | — | `false` | C/C++ 소스에 복사해 넣은 오픈소스를 식별(CLI `--identify-vendored`). `SCANOSS_API_URL`과 `SCANOSS_API_KEY`로 엔진을 고르는 방식은 CLI와 같음. 웹 UI 컨테이너에서 둘 다 없고 Docker 소켓이 있으면 설치한 일치 DB를 스캔이 띄운 엔진으로 씀. `BOMLENS_MATCH_ENGINE=off`로 끄고, `BOMLENS_MATCH_ENGINE_IMAGE`로 엔진 이미지를 지정 |
 | `GENERATE_NOTICE` | — | `false` | 오픈소스 고지문 생성 (CLI `--notice`) |
 | `GENERATE_SECURITY` | — | `false` | Trivy 보안 보고서 생성 (CLI `--security`) |
 | `DEEP_LICENSE` | — | `false` | scancode로 프로젝트 자체 파일의 라이선스 탐지 (CLI `--deep-license`, 이미지에 scancode 필요) |

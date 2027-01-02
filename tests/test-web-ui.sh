@@ -818,6 +818,91 @@ rc = server.run_sibling_scan(
 assert rc == 0, rc
 assert not any(x.startswith("IDENTIFY_VENDORED") for x in captured["args"]), captured["args"]
 assert not any(x.startswith("SCANOSS_API_KEY") for x in captured["args"]), captured["args"]
+# The local match engine (see match_engine_apply): the sibling joins the engine's network, gets the
+# engine's address and no key, and mounts the line index only when one is given.
+captured.clear()
+os.environ["SCANOSS_API_URL"] = "https://operator.example/api"
+_le = {"DEEP_CVE": "true", "IDENTIFY_VENDORED": "true", "SCANOSS_API_KEY": "scanoss-secret-should-not-appear"}
+_doc = {"state": "local", "address": "http://bomlens-match-engine-1-2-3:5443/scan/direct", "network": "bomlens-match-1-2-3",
+        "edition": "file", "version": "2027.01", "indexVolume": "bomlens-match-index-2027.01", "runId": "1767000000-123-456",
+        "uiId": "0123456789ab", "messages": []}
+_lines, _rec = server.match_engine_apply(_le, _doc, True)
+assert _rec == {"source": "local", "edition": "file", "version": "2027.01"}, _rec
+rc = server.run_sibling_scan("ghcr.io/sktelecom/bomlens-deep-cve:1.5.0", "SOURCE", run_out, lambda ln: None,
+                             source_root=src_root, extra_env=_le)
+assert rc == 0, rc
+_a = captured["args"]
+assert _a[_a.index("--network") + 1] == "bomlens-match-1-2-3", _a
+assert "SCANOSS_API_URL=http://bomlens-match-engine-1-2-3:5443/scan/direct" in _a and "BOMLENS_MATCH_SOURCE=local" in _a, _a
+assert "SCANOSS_API_URL" not in _a, "the operator's address was forwarded by name next to the engine's"
+assert "SCANOSS_API_KEY" not in _a and "scanoss-secret-should-not-appear" not in " ".join(_a), _a
+assert "bomlens-match-index-2027.01:/vendored-in/match-index:ro" in _a, _a
+assert "SCANOSS_VERSION_INDEX=/vendored-in/match-index/versions.sqlite3" in _a, _a
+assert "SCANOSS_API_KEY" not in (captured["env"] or {}), "the key rides the sibling's environment"
+assert "BOMLENS_MATCH_UNAVAILABLE=1" not in _a
+# An index the operator gave wins: the sibling is given no mount of ours.
+captured.clear()
+os.environ["SCANOSS_VERSION_INDEX"] = "/vendored-in/operator.sqlite3"
+_le = {"DEEP_CVE": "true", "IDENTIFY_VENDORED": "true"}
+server.match_engine_apply(_le, _doc, True)
+assert "BOMLENS_MATCH_INDEX_VOLUME" not in _le, _le
+rc = server.run_sibling_scan("ghcr.io/sktelecom/bomlens-deep-cve:1.5.0", "SOURCE", run_out, lambda ln: None,
+                             source_root=src_root, extra_env=_le)
+assert not any("match-index" in x for x in captured["args"]) and "SCANOSS_VERSION_INDEX" in captured["args"], captured["args"]
+del os.environ["SCANOSS_VERSION_INDEX"]
+# An engine that is not available: an address nothing answers, the marker, no network, no key.
+captured.clear()
+_le = {"DEEP_CVE": "true", "IDENTIFY_VENDORED": "true", "SCANOSS_API_KEY": "scanoss-secret-should-not-appear"}
+_lines, _rec = server.match_engine_apply(_le, {"state": "unavailable", "why": "no engine", "messages": ["[vendored] WARN: x"]}, True)
+assert _rec["source"] == "unavailable" and _lines == ["[vendored] WARN: x"], (_rec, _lines)
+rc = server.run_sibling_scan("ghcr.io/sktelecom/bomlens-deep-cve:1.5.0", "SOURCE", run_out, lambda ln: None,
+                             source_root=src_root, extra_env=_le)
+_a = captured["args"]
+assert "BOMLENS_MATCH_UNAVAILABLE=1" in _a and "BOMLENS_MATCH_SOURCE=local" in _a and "--network" not in _a, _a
+assert any(x.startswith("SCANOSS_API_URL=http://") for x in _a) and "SCANOSS_API_KEY" not in _a, _a
+# A state that is not local or unavailable changes nothing in the scan's environment.
+for _st in ("none", "unsupported", "off"):
+    _e = {"IDENTIFY_VENDORED": "true", "SCANOSS_API_KEY": "k"}
+    server.match_engine_apply(_e, {"state": _st, "messages": []}, False)
+    assert _e == {"IDENTIFY_VENDORED": "true", "SCANOSS_API_KEY": "k"}, (_st, _e)
+# In the scan's own container the line index cannot be mounted: the scan asks a short container (the
+# volume, the run and container ids label it), no network is joined and no notice says the index is unused.
+_e = {}
+_lines, _ = server.match_engine_apply(_e, _doc, False)
+assert "BOMLENS_MATCH_NETWORK" not in _e, _e
+assert _e["BOMLENS_MATCH_INDEX_VOLUME"] == "bomlens-match-index-2027.01" and _e["BOMLENS_MATCH_RUN_ID"] == "1767000000-123-456" \
+    and _e["BOMLENS_MATCH_UI_ID"] == "0123456789ab" and _e["BOMLENS_MATCH_LOOKUP_IMAGE"], _e
+assert not any("not used" in x for x in _lines), _lines
+# Without the helper's run id the lookup cannot be labelled: no volume is given and the log says so once.
+_e = {}
+_lines, _ = server.match_engine_apply(_e, {k: v for k, v in _doc.items() if k != "runId"}, False)
+assert "BOMLENS_MATCH_INDEX_VOLUME" not in _e and sum("line index could not be used" in x for x in _lines) == 1, (_e, _lines)
+# A volume or run id that is not a plain name is never passed on.
+for _bad in ({"indexVolume": "x --privileged"}, {"indexVolume": "-v/:/x"}, {"runId": "1 2"}):
+    _e = {}
+    server.match_engine_apply(_e, dict(_doc, **_bad), False)
+    assert "BOMLENS_MATCH_INDEX_VOLUME" not in _e and not any(k.startswith("BOMLENS_MATCH_RUN") for k in _e), (_bad, _e)
+# An index file given by the user wins.
+os.environ["SCANOSS_VERSION_INDEX"] = "/x/y.sqlite3"
+_e = {}
+server.match_engine_apply(_e, _doc, False)
+del os.environ["SCANOSS_VERSION_INDEX"]
+assert "BOMLENS_MATCH_INDEX_VOLUME" not in _e, _e
+# The file edition drops partial matches.
+_e = {"SCANOSS_SNIPPETS": "true", "BOMLENS_KEEP_MATCHES": "true"}
+server.match_engine_apply(_e, dict(_doc, dropSnippets=True), False)
+assert _e["SCANOSS_SNIPPETS"] == "false" and _e["BOMLENS_KEEP_MATCHES"] == "false", _e
+# An address that is not the engine's own form is never used.
+_e = {}
+_, _rec = server.match_engine_apply(_e, dict(_doc, address="http://evil.example/x"), False)
+assert _rec["source"] == "unavailable" and _e["SCANOSS_API_URL"] == "http://match-engine:5443/scan/direct", (_rec, _e)
+# A blank key or address is no setting: neither is forwarded by name.
+captured.clear()
+os.environ["SCANOSS_API_URL"] = "   "
+_e = {"DEEP_CVE": "true", "IDENTIFY_VENDORED": "true", "SCANOSS_API_KEY": "  "}
+rc = server.run_sibling_scan("ghcr.io/sktelecom/bomlens-deep-cve:1.5.0", "SOURCE", run_out, lambda ln: None, source_root=src_root, extra_env=_e)
+assert "SCANOSS_API_KEY" not in captured["args"] and "SCANOSS_API_URL" not in captured["args"], captured["args"]
+del os.environ["SCANOSS_API_URL"]
 # Hub lookup of the referenced models: source scans only, token by NAME ONLY.
 captured.clear()
 os.environ["HF_TOKEN"] = "hf-secret-should-not-appear"
@@ -15609,6 +15694,449 @@ while IFS= read -r line; do
 done <<< "$SBR"
 grep -qx "END" <<< "$SBR" || fail "source broker: the test script did not finish" "$(tail -5 <<< "$SBR")"
 rm -rf "$SB"
+
+echo "== the local match engine in a web UI scan =="
+cat > "$WORK/me.py" <<'PY'
+# The local match engine in a web UI scan, with a fake helper and a stub docker.
+import http.client, json, os, signal, socket, subprocess, sys, threading, time, urllib.parse, urllib.request
+
+ROOT, WORK = sys.argv[1], sys.argv[2]
+D = os.path.join(WORK, "me"); os.makedirs(os.path.join(D, "bin"), exist_ok=True)
+LOG = os.path.join(D, "events.log")
+FAILS = []
+def check(name, cond, detail=""):
+    print("PASS-LINE: " + name if cond else "FAIL: %s %s" % (name, detail))
+    if not cond:
+        FAILS.append(name)
+
+def script(path, text):
+    with open(path, "w") as fh:
+        fh.write(text)
+    os.chmod(path, 0o755)
+
+script(os.path.join(D, "bin", "docker"), '''#!/bin/bash
+echo "docker $*" >> "$ME_LOG"
+case "$1" in inspect) echo sha256:$(printf 'b%.0s' $(seq 64)) ;; esac
+exit 0
+''')
+script(os.path.join(D, "hold.sh"), r'''#!/bin/bash
+echo "hold $*" >> "$ME_LOG"
+case "$1" in
+    sweep) sleep "${ME_SWEEP_SLEEP:-0}"; echo "hold sweep-done" >> "$ME_LOG"; exit 0 ;;
+    lookup) sleep "${ME_LOOKUP_SLEEP:-0}"; printf '{"state":"%s","edition":"file","version":"2027.01"}\n' "${ME_LOOKUP:-local}"; exit 0 ;;
+esac
+trap 'echo "hold-signal $$" >> "$ME_LOG"; sleep "${ME_TERM_DELAY:-0}"; echo "hold-clean $$" >> "$ME_LOG"; exit 0' TERM INT HUP
+case "${ME_STATE:-local}" in
+    local) printf '{"state":"local","address":"http://bomlens-match-engine-%s:5443/scan/direct","network":"bomlens-match-%s","engine":"bomlens-match-engine-%s","edition":"file","version":"2027.01","indexVolume":"bomlens-match-index-2027.01","runId":"1767000000-%s-456","uiId":"0123456789ab","dropSnippets":%s,"messages":["[INFO] engine up"]}\n' $$ $$ $$ $$ "${ME_DROP:-false}" ;;
+    unavailable) printf '{"state":"unavailable","why":"the engine did not answer","address":"http://bomlens-match-engine-%s:5443/scan/direct","messages":["[vendored] WARN: the local match engine is not available (x)"]}\n' $$ ;;
+    none) printf '{"state":"none","messages":["[vendored] No local match database is installed"]}\n' ;;
+    hang) sleep 30 & wait $! ;;
+    badmsgs) printf '{"state":"local","address":"http://bomlens-match-engine-%s:5443/scan/direct","network":"bomlens-match-%s","engine":"e","edition":"file","version":"2027.01","messages":5}\n' $$ $$ ;;
+esac
+cat <&0 >/dev/null &
+wait $!
+trap '' TERM INT HUP
+echo "hold-eof $$" >> "$ME_LOG"; sleep "${ME_EOF_DELAY:-0}"; echo "hold-clean $$" >> "$ME_LOG"
+''')
+script(os.path.join(D, "run-scan"), r'''#!/bin/bash
+trap 'echo "scan-term $PROJECT_NAME" >> "$ME_LOG"; exit 143' TERM
+echo "scan $PROJECT_NAME url=[${SCANOSS_API_URL:-}] key=[${SCANOSS_API_KEY:-}] source=[${BOMLENS_MATCH_SOURCE:-}] unavail=[${BOMLENS_MATCH_UNAVAILABLE:-}] snippets=[${SCANOSS_SNIPPETS:-}] keep=[${BOMLENS_KEEP_MATCHES:-}] idxvol=[${BOMLENS_MATCH_INDEX_VOLUME:-}] idxrun=[${BOMLENS_MATCH_RUN_ID:-}]" >> "$ME_LOG"
+i=0; while [ "$i" -lt "${ME_SCAN_SLEEP:-0}" ]; do echo tick; sleep 0.2 & wait $!; i=$((i+1)); done
+echo "scan-end $PROJECT_NAME" >> "$ME_LOG"
+''')
+open(os.path.join(D, "marker"), "w").close(); open(os.path.join(D, "sock"), "w").close()
+
+def log():
+    try:
+        return open(LOG).read().splitlines()
+    except OSError:
+        return []
+def reset():
+    open(LOG, "w").close()
+
+def start(server=None, **extra):
+    with socket.create_server(("127.0.0.1", 0)) as s:
+        port = s.getsockname()[1]
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("SCANOSS_", "BOMLENS_", "DOCKER_", "ME_")) and k != "EXTERNAL_LOOKUP"}
+    out = os.path.join(D, "out"); os.makedirs(out, exist_ok=True)
+    env.update(SBOM_OUTPUT_DIR=out, UI_PORT=str(port), SBOM_UI_HOST_DIR=WORK, SBOM_RUN_SCAN=os.path.join(D, "run-scan"),
+               SBOM_MATCH_HOLD=os.path.join(D, "hold.sh"), SBOM_CONTAINER_MARKERS=os.path.join(D, "marker"),
+               SBOM_DOCKER_SOCK=os.path.join(D, "sock"), PATH=os.path.join(D, "bin") + ":" + env.get("PATH", ""),
+               ME_LOG=LOG, BOMLENS_REATTACH_GRACE="1", HOSTNAME="0123456789ab", BOMLENS_STATE_DIR=os.path.join(D, "state"))
+    env.update(extra)
+    proc = subprocess.Popen([sys.executable] + (server or [os.path.join(ROOT, "docker/web/server.py")]), env=env,
+                            stdout=subprocess.DEVNULL, stderr=open(os.path.join(D, "server.log"), "a"))
+    web = "http://127.0.0.1:%d" % port
+    for _ in range(100):
+        try:
+            urllib.request.urlopen(web + "/capabilities").read(); break
+        except OSError:
+            time.sleep(0.1)
+    return proc, web
+
+def stream(web, project, cancel_on=None, **q):
+    """A scan's events: (list of (event, data)), or cancelled when the line is in the log."""
+    query = dict(project=project, version="1.0", source="current-dir", identify_vendored="true")
+    query.update(q)
+    sock = socket.create_connection(("127.0.0.1", int(web.rsplit(":", 1)[1])), timeout=60)
+    sock.sendall(("GET /scan-stream?%s HTTP/1.0\r\nHost: %s\r\n\r\n" % (urllib.parse.urlencode(query), web[7:])).encode())
+    fp = sock.makefile("rb")
+    while fp.readline().strip():
+        pass
+    events, ev = [], None
+    if cancel_on:
+        sock.settimeout(0.3)
+    while True:
+        try:
+            line = fp.readline()
+        except socket.timeout:
+            line = b"\n"
+        if not line:
+            break
+        line = line.decode().rstrip("\n")
+        if line.startswith("event:"):
+            ev = line[6:].strip()
+        elif line.startswith("data:"):
+            events.append((ev, line[5:].strip()))
+            if ev == "done":
+                break
+        if cancel_on and any(cancel_on in l for l in log()):
+            fp.close()
+            sock.shutdown(socket.SHUT_RDWR)
+            sock.close()
+            return events
+    sock.close()
+    return events
+
+def done(events):
+    for ev, data in events:
+        if ev == "done":
+            return json.loads(data)
+def logs(events):
+    return [json.loads(d) for ev, d in events if ev == "log"]
+def errors(events):
+    return [json.loads(d) for ev, d in events if ev == "error"]
+def scan_line(project):
+    return next((l for l in log() if l.startswith("scan %s " % project)), "")
+def wait_for(pred, secs=10):
+    end = time.time() + secs
+    while time.time() < end:
+        if pred():
+            return True
+        time.sleep(0.1)
+    return False
+def started():
+    return [l for l in log() if l.startswith("hold run ")]
+
+# ---- one scan with the local engine
+proc, web = start(ME_SWEEP_SLEEP="2")
+try:
+    check("the server sweeps leftover engines when it starts, its own included", wait_for(lambda: any(l.startswith("hold sweep ") and "--own" in l and "--ui-id 0123456789ab" in l for l in log())), log())
+    check("the sweep is finished before the page answers", "hold sweep-done" in log(), log())
+    reset()
+    ev = stream(web, "one")
+    d = done(ev)
+    sl = scan_line("one")
+    check("the scan runs with the engine's address, the local marker and no key",
+          "url=[http://bomlens-match-engine-" in sl and ":5443/scan/direct]" in sl and "source=[local]" in sl and "key=[]" in sl and "unavail=[]" in sl, sl)
+    check("the helper got the image, the UI container id and --join (the scan runs in this container)",
+          len(started()) == 1 and "--ui-id 0123456789ab" in started()[0] and "--join 0123456789ab" in started()[0] and "--image sha256:" in started()[0], started())
+    check("the engine is gone before the done event", any(l.startswith("hold-eof ") for l in log()), log())
+    msgs = " ".join(str(x) for x in logs(ev))
+    check("the helper's lines are in the scan log and no notice says the index is unused", "[INFO] engine up" in msgs and "line index is not used" not in msgs, msgs[:400])
+    check("the scan gets the index volume and the run id for the lookup container",
+          "idxvol=[bomlens-match-index-2027.01]" in sl and "idxrun=[1767000000-" in sl and "-456]" in sl, sl)
+    check("the run records what was used", (d or {}).get("scanConfig", {}).get("matchSource") == {"source": "local", "edition": "file", "version": "2027.01"}, (d or {}).get("scanConfig"))
+finally:
+    proc.terminate(); proc.wait()
+
+# ---- two at once, and the cancel of one
+proc, web = start(ME_SCAN_SLEEP="40")
+try:
+    reset()
+    res = {}
+    t1 = threading.Thread(target=lambda: res.setdefault("a", stream(web, "pa")))
+    t2 = threading.Thread(target=lambda: res.setdefault("b", stream(web, "pb", cancel_on="scan pb ")))
+    t1.start(); wait_for(lambda: scan_line("pa")); t2.start()
+    wait_for(lambda: scan_line("pa") and scan_line("pb"))
+    check("two scans at once have two engines with different addresses",
+          len(started()) == 2 and scan_line("pa").split("url=[")[1].split("]")[0] != scan_line("pb").split("url=[")[1].split("]")[0], (started(), scan_line("pa"), scan_line("pb")))
+    t2.join()   # the client of "pb" left: that is a cancel
+    check("a cancelled scan stops the scan and its engine, and the other engine stays",
+          wait_for(lambda: any(l.startswith("scan-term pb") for l in log())) and wait_for(lambda: len([l for l in log() if l.startswith("hold-eof ")]) == 1)
+          and not any(l.startswith("scan-term pa") for l in log()), log())
+    os.kill(proc.pid, 0)
+finally:
+    proc.terminate(); proc.wait()
+    t1.join(timeout=30)
+check("the server ending (SIGTERM) also ends the other engine", wait_for(lambda: any(l.startswith("hold-signal ") for l in log())), log())
+
+# ---- the server is stopped (docker stop sends TERM to the one process): all engines go at once
+proc, web = start(ME_SCAN_SLEEP="60", ME_TERM_DELAY="1.5")
+try:
+    reset()
+    ts = [threading.Thread(target=lambda n=n: stream(web, n), daemon=True) for n in ("t1", "t2")]
+    for t in ts:
+        t.start()
+    wait_for(lambda: scan_line("t1") and scan_line("t2"))
+    t0 = time.time()
+    proc.terminate()
+    try:
+        rc = proc.wait(timeout=15)
+    except subprocess.TimeoutExpired:
+        rc = None
+    took = time.time() - t0
+    sigs = [l for l in log() if l.startswith("hold-signal ")]
+    check("SIGTERM: every helper is told to end, and the server exits", rc == 143 and len(sigs) == 2, (rc, sigs))
+    check("the helpers are ended in parallel (two that take 1.5 s each end in under 2.6 s)", took < 2.6, took)
+finally:
+    if proc.poll() is None:
+        proc.kill()
+    subprocess.run(["pkill", "-f", os.path.join(D, "run-scan")], check=False)
+
+# ---- a second signal, and a stop while a helper is already cleaning up: the server waits for the end
+proc, web = start(ME_SCAN_SLEEP="60", ME_TERM_DELAY="1.5")
+try:
+    reset()
+    threading.Thread(target=lambda: stream(web, "t3"), daemon=True).start()
+    wait_for(lambda: scan_line("t3"))
+    proc.terminate(); time.sleep(0.4); proc.send_signal(signal.SIGINT); time.sleep(0.2); proc.terminate()
+    rc = proc.wait(timeout=15)
+    check("a second signal does not end the server before the helper is done", rc == 143 and any(l.startswith("hold-clean ") for l in log()), (rc, log()))
+finally:
+    if proc.poll() is None:
+        proc.kill()
+    subprocess.run(["pkill", "-f", os.path.join(D, "run-scan")], check=False)
+proc, web = start(ME_EOF_DELAY="2")
+try:
+    reset()
+    threading.Thread(target=lambda: stream(web, "t4"), daemon=True).start()
+    wait_for(lambda: any(l.startswith("hold-eof ") for l in log()))
+    proc.terminate()
+    rc = proc.wait(timeout=15)
+    check("a stop waits for a helper whose scan just ended", rc == 143 and any(l.startswith("hold-clean ") for l in log()), (rc, log()))
+finally:
+    if proc.poll() is None:
+        proc.kill()
+
+# ---- the server is killed
+proc, web = start(ME_SCAN_SLEEP="60")
+try:
+    reset()
+    t = threading.Thread(target=lambda: stream(web, "kill"), daemon=True); t.start()
+    wait_for(lambda: scan_line("kill"))
+    os.kill(proc.pid, signal.SIGKILL); proc.wait()
+    check("a killed server: the helper's input closes and it cleans up", wait_for(lambda: any(l.startswith("hold-eof ") for l in log())), log())
+finally:
+    if proc.poll() is None:
+        proc.kill()
+    subprocess.run(["pkill", "-f", os.path.join(D, "run-scan")], check=False)
+
+# ---- cases where no engine is started, or an unusual result
+def run_case(name, want_hold, want_in_scan, not_in_scan=(), extra_env=None, state=None, q=None, key=None, drop=None):
+    env = dict(extra_env or {})
+    if state:
+        env["ME_STATE"] = state
+    if drop:
+        env["ME_DROP"] = "true"
+    proc, web = start(**env)
+    try:
+        reset()
+        qq = dict(q or {})
+        if key:
+            cred = json.loads(urllib.request.urlopen(urllib.request.Request(
+                web + "/git-cred", data=json.dumps({"token": key}).encode(), headers={"Content-Type": "application/json"})).read())["credId"]
+            qq["scanoss_cred"] = cred
+        ev = stream(web, "c", **qq)
+        sl = scan_line("c")
+        ok = bool(started()) == want_hold and all(w in sl for w in want_in_scan) and not any(w in sl for w in not_in_scan)
+        check(name, ok, (started(), sl, errors(ev)))
+        return ev
+    finally:
+        proc.terminate(); proc.wait()
+
+# Cancel while the helper is still preparing (it is in the middle of a pull): it is told to end now.
+proc, web = start(ME_STATE="hang")
+try:
+    reset()
+    t0 = time.time()
+    ev = stream(web, "hg", cancel_on="hold run ")
+    check("a cancel during the start ends the helper with TERM, not after its input is closed and 90 s",
+          wait_for(lambda: any(l.startswith("hold-signal ") for l in log()), 8) and time.time() - t0 < 9, (time.time() - t0, log()))
+    check("and the scan does not start", wait_for(lambda: not scan_line("hg"), 2), log())
+finally:
+    proc.terminate(); proc.wait()
+# An error after the helper started: the engine still goes (the finally of the scan).
+proc, web = start(ME_STATE="badmsgs")
+try:
+    reset()
+    ev = stream(web, "bm")
+    check("an error in the scan after the engine started: the engine is stopped while the server runs",
+          wait_for(lambda: any(l.startswith("hold-eof ") for l in log()), 8) and proc.poll() is None, (log(), (done(ev) or {}).get("ok")))
+finally:
+    proc.terminate(); proc.wait()
+
+run_case("a blank SCANOSS_API_KEY counts as unset: the engine starts and the blank value is not passed", True, ["source=[local]", "key=[]"], extra_env={"SCANOSS_API_KEY": "   "})
+run_case("a blank key or address is not passed to the scan either (no engine here)", False, ["key=[]", "url=[]", "source=[]"],
+         extra_env={"SCANOSS_API_KEY": "   ", "SCANOSS_API_URL": "  ", "SBOM_DOCKER_SOCK": os.path.join(D, "no-such.sock")})
+run_case("a blank SCANOSS_API_URL counts as unset", True, ["source=[local]", "url=[http://bomlens-match-engine-"], extra_env={"SCANOSS_API_URL": "  "})
+run_case("a key entered in the form: no engine, the key goes as before", False, ["key=[ui-typed-key]", "source=[]", "url=[]"], key="ui-typed-key")
+run_case("SCANOSS_API_URL on the server: no engine, the scan keeps no local marker", False, ["source=[]"], extra_env={"SCANOSS_API_URL": "https://team.example/api"})
+run_case("SCANOSS_API_KEY on the server: no engine", False, ["source=[]"], extra_env={"SCANOSS_API_KEY": "server-key"})
+run_case("BOMLENS_MATCH_ENGINE=off: no engine", False, ["source=[]"], extra_env={"BOMLENS_MATCH_ENGINE": "off"})
+ev = run_case("BOMLENS_MATCH_ENGINE invalid: the scan is an error and nothing runs", False, [""], not_in_scan=["scan c"], extra_env={"BOMLENS_MATCH_ENGINE": "yes"})
+check("the invalid value is named in the error", any("BOMLENS_MATCH_ENGINE=yes is not a valid value" in str(e) for e in errors(ev)), errors(ev))
+run_case("no identify_vendored: no engine", False, ["source=[]"], q={"identify_vendored": "false"})
+run_case("the engine is not available: the scan gets the marker and an address, never an empty one", True,
+         ["source=[local]", "unavail=[1]", "url=[http://"], state="unavailable")
+run_case("no database installed: the scan is as before", True, ["source=[]", "url=[]"], state="none")
+run_case("the file edition drops partial matches", True, ["snippets=[false]", "keep=[false]"], state=None, drop=True, q={"match_partial": "true"})
+run_case("no Docker socket: as before, nothing is started", False, ["source=[]"], extra_env={"SBOM_DOCKER_SOCK": os.path.join(D, "no-such.sock")})
+ev = run_case("a plain TCP engine: no engine container, unavailable with the reason", False, ["source=[local]", "unavail=[1]", "url=[http://"],
+              extra_env={"DOCKER_HOST": "tcp://127.0.0.1:2375"})
+check("the reason is in the scan log", any("plain TCP" in str(x) for x in logs(ev)), logs(ev)[:5])
+
+# ---- the scan form's lookup
+proc, web = start()
+try:
+    reset()
+    a = json.loads(urllib.request.urlopen(web + "/match-engine").read())
+    b = json.loads(urllib.request.urlopen(web + "/match-engine").read())
+    check("/match-engine: the installed database, asked for once in a few seconds",
+          a["local"] == {"state": "local", "edition": "file", "version": "2027.01", "why": ""} and a == b and len([l for l in log() if l.startswith("hold lookup")]) == 1, (a, log()))
+    check("/match-engine: no container runs for it", not any(l.startswith("docker run") for l in log()), log())
+finally:
+    proc.terminate(); proc.wait()
+for name, env, want in (("an address", {"SCANOSS_API_URL": "https://t.example"}, {"address": True}), ("a key", {"SCANOSS_API_KEY": "k"}, {"envKey": True}),
+                        ("off", {"BOMLENS_MATCH_ENGINE": "off"}, {"engine": "off"}), ("no socket", {"SBOM_DOCKER_SOCK": os.path.join(D, "none.sock")}, {}),
+                        ("an invalid value", {"BOMLENS_MATCH_ENGINE": "x"}, {"engine": "invalid"})):
+    proc, web = start(**env)
+    try:
+        reset()
+        a = json.loads(urllib.request.urlopen(web + "/match-engine").read())
+        check("/match-engine with %s: reported, no lookup" % name, a["local"] is None and all(a[k] == v for k, v in want.items()) and not any("hold lookup" in l for l in log()), (a, log()))
+    finally:
+        proc.terminate(); proc.wait()
+proc, web = start(SCANOSS_API_KEY="  ", SCANOSS_API_URL="   ")
+try:
+    a = json.loads(urllib.request.urlopen(web + "/match-engine").read())
+    check("/match-engine: a blank key and a blank address are not settings", a["address"] is False and a["envKey"] is False and a["local"] and a["local"]["state"] == "local", a)
+finally:
+    proc.terminate(); proc.wait()
+# Many requests at once ask for the database once.
+proc, web = start(ME_LOOKUP_SLEEP="1")
+try:
+    reset()
+    outs = []
+    ths = [threading.Thread(target=lambda: outs.append(urllib.request.urlopen(web + "/match-engine").read())) for _ in range(8)]
+    for t in ths:
+        t.start()
+    for t in ths:
+        t.join()
+    check("/match-engine: eight requests at once run one lookup and share its answer", len([l for l in log() if l.startswith("hold lookup")]) == 1 and len(set(outs)) == 1 and len(outs) == 8, (len(outs), log()))
+finally:
+    proc.terminate(); proc.wait()
+run_case("a plain TCP engine without an installed database: the scan goes as it did before", False, ["source=[]", "unavail=[]", "url=[]"],
+         extra_env={"DOCKER_HOST": "tcp://127.0.0.1:2375", "ME_LOOKUP": "none"})
+run_case("a plain TCP engine whose database cannot be read: nothing goes to the public service", False, ["source=[local]", "unavail=[1]", "url=[http://"],
+         extra_env={"DOCKER_HOST": "tcp://127.0.0.1:2375", "ME_LOOKUP": "unavailable"})
+run_case("this container's id cannot be read, no database installed: the scan is as before", False, ["source=[]", "unavail=[]", "url=[]"],
+         extra_env={"HOSTNAME": "", "ME_LOOKUP": "none"})
+run_case("this container's id cannot be read, a database installed: nothing goes to the public service", False, ["source=[local]", "unavail=[1]", "url=[http://"],
+         extra_env={"HOSTNAME": "", "ME_LOOKUP": "local"})
+proc, web = start(DOCKER_HOST="tcp://127.0.0.1:2375")
+try:
+    a = json.loads(urllib.request.urlopen(web + "/match-engine").read())
+    check("/match-engine over plain TCP: unavailable with the reason", a["local"]["state"] == "unavailable" and "TCP" in a["local"]["why"], a)
+finally:
+    proc.terminate(); proc.wait()
+
+# ---- the build broker cannot be set up: the scan runs in this container, with an engine it can reach
+script(os.path.join(D, "fallback.py"), '''import sys
+path = sys.argv[1]
+text = open(path, encoding="utf-8").read()
+patch = """
+def source_broker_wanted(): return True
+def source_broker_problem(*a, **k): return None
+def isolated_scan_sibling(mode, env):
+    return {"image": "own:img", "own_image": True, "source_root": "/x", "broker": True, "broker_required": True}, None
+def run_sibling_scan(*a, **k):
+    e = k["extra_env"]
+    with open(os.environ["ME_LOG"], "a") as fh:
+        fh.write("sibling net=[%s] idxvol=[%s]\\\\n" % (e.get("BOMLENS_MATCH_NETWORK", ""), e.get("BOMLENS_MATCH_INDEX_VOLUME", "")))
+    return SIBLING_BROKER_UNAVAILABLE
+"""
+main = 'if __name__ == "__main__":'
+head, tail = text.rsplit(main, 1)
+__file__ = path
+exec(compile(head + patch + main + tail, path, "exec"))
+''')
+proc, web = start(server=[os.path.join(D, "fallback.py"), os.path.join(ROOT, "docker/web/server.py")], SCANOSS_API_KEY=" ")
+try:
+    reset()
+    stream(web, "fb")
+    sl, runs = scan_line("fb"), started()
+    sib = next((l for l in log() if l.startswith("sibling ")), "")
+    check("broker fallback: the sibling had the engine's network", "net=[bomlens-match-" in sib, log())
+    check("broker fallback: the first engine ends and a second joins this container before the scan",
+          len(runs) == 2 and "--join" not in runs[0] and "--join 0123456789ab" in runs[1]
+          and [l.split()[0] for l in log() if l.startswith(("hold run", "hold-clean", "scan fb"))][:4] == ["hold", "hold-clean", "hold", "scan"], log())
+    check("broker fallback: the scan asks the second engine, with the run id for the index lookup",
+          "source=[local]" in sl and "idxrun=[1767" in sl and "unavail=[]" in sl, sl)
+finally:
+    proc.terminate(); proc.wait()
+
+# ---- a hold that starts during the shutdown does not survive
+import importlib.util
+os.environ.update(SBOM_MATCH_HOLD=os.path.join(D, "hold.sh"), ME_LOG=LOG, SBOM_OUTPUT_DIR=os.path.join(D, "out3"), BOMLENS_STATE_DIR=os.path.join(D, "state3"),
+                  PATH=os.path.join(D, "bin") + ":" + os.environ.get("PATH", ""))
+spec0 = importlib.util.spec_from_file_location("server_mod0", os.path.join(ROOT, "docker/web/server.py"))
+srv0 = importlib.util.module_from_spec(spec0); spec0.loader.exec_module(srv0)
+reset()
+h1 = srv0.MatchEngineHold("img", None, False)
+check("a hold answers and is listed", h1.wait_ready(lambda: False).get("state") == "local" and h1.proc in srv0._match_holds, log())
+check("the shutdown ends the live hold", srv0.shutdown_match_holds() == 1 and any(l.startswith("hold-signal ") for l in log()), log())
+before = len(started())
+h2 = srv0.MatchEngineHold("img", None, False)
+check("a hold that starts after the shutdown began is refused, and no helper runs",
+      h2.proc is None and (h2.result or {}).get("state") == "unavailable" and len(started()) == before and not srv0._match_holds, (h2.result, log()))
+
+# ---- the original of a match after a local scan
+os.environ.update(SBOM_OUTPUT_DIR=os.path.join(D, "out2"), BOMLENS_STATE_DIR=os.path.join(D, "state2"))
+sys.path.insert(0, os.path.join(ROOT, "docker/lib"))
+import importlib.util
+spec = importlib.util.spec_from_file_location("server_mod", os.path.join(ROOT, "docker/web/server.py"))
+srv = importlib.util.module_from_spec(spec); spec.loader.exec_module(srv)
+rdir = os.path.join(os.environ["SBOM_OUTPUT_DIR"], "lo_1.0"); os.makedirs(rdir, exist_ok=True)
+json.dump({"matchSource": {"source": "local", "edition": "file", "version": "2027.01"}}, open(os.path.join(rdir, ".scanmeta.json"), "w"))
+os.environ["SCANOSS_API_KEY"] = "server-key"; os.environ["SCANOSS_API_URL"] = "https://team.example"
+e = srv.origin_env("lo_1.0")
+check("origin_env after a local scan: no key, no address, the local marker", "SCANOSS_API_KEY" not in e and "SCANOSS_API_URL" not in e and e.get("BOMLENS_MATCH_SOURCE") == "local", {k: v for k, v in e.items() if "SCANOSS" in k})
+srv.keep_scan_scanoss_key("lo_1.0", "typed-key")
+check("even a key remembered for the run is not used after a local scan", "SCANOSS_API_KEY" not in srv.origin_env("lo_1.0"))
+os.makedirs(os.path.join(os.environ["SBOM_OUTPUT_DIR"], "ot_1.0"), exist_ok=True)
+check("a run that did not use the local database keeps the server's environment", srv.origin_env("ot_1.0").get("SCANOSS_API_KEY") == "server-key")
+mo = srv._match_origin()
+calls = []
+mo.download = lambda *a, **k: calls.append(a) or b""
+md5 = "0" * 32
+try:
+    mo.fetch({"hash": md5, "file_url": "https://api.scanoss.com/file_contents/" + md5, "file": "a.c"}, {"BOMLENS_MATCH_SOURCE": "local", "SCANOSS_API_KEY": "k"})
+    got = None
+except mo.OriginError as err:
+    got = (err.code, err.message)
+check("a match whose original is only on the service: a clear message, no request", got and got[0] == "not_found" and "local match database" in got[1] and not calls, (got, calls))
+try:
+    mo.fetch({"hash": md5, "file_url": "https://api.osskb.org/file_contents/" + md5}, {"BOMLENS_MATCH_SOURCE": "local"})
+    got = None
+except mo.OriginError as err:
+    got = err.code
+check("the public service is not asked either", got == "not_found" and not calls, (got, calls))
+sys.exit(1 if FAILS else 0)
+PY
+python3 -I "$WORK/me.py" "$ROOT_DIR" "$WORK" > "$WORK/me.out" 2>&1; ME_RC=$?
+pass_lines "$WORK/me.out"
+[ "$ME_RC" = 0 ] || fail "the local match engine checks for the web UI" "$(grep FAIL "$WORK/me.out" | head -5)"
 
 echo ""
 echo "Results: ${PASS} passed, ${FAIL} failed"

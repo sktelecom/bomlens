@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A source scan with Detect copied-in open source in the web UI, the desktop app and `bomlens-ui.bat` now starts the local match engine on the installed match database when no address or key is given, removes it when the scan ends, is cancelled or fails, and removes leftovers of a web UI container that is gone. The scan form says where the fingerprints go; after a local scan the originals of matches are not fetched from a match service.
+- `--install-match-db` installs the local match database into Docker volumes (from the latest release, or from a bundle folder with `--match-db-from`; the line index of the same version is installed with it unless `--no-match-index` is given; no release is published yet, so install from a bundle folder until one is) after checking its signature, hashes and a probe of the match engine, and `--remove-match-db` removes it. A scan with `--identify-vendored` and no `SCANOSS_API_URL` or `SCANOSS_API_KEY` then starts a local match engine on the installed database, in a private Docker network of its own that is removed when the scan ends; `BOMLENS_MATCH_ENGINE=off` turns that off. (guides/identify-vendored.md)
 - `--purl <purl>` writes the product's package URL on the root of a scan (its syntax is checked, and a version in it must equal `--version`), and `--first-party` and `--first-party-hash <file>` mark the product as your own software and record the SHA-512 of the delivered file. With `--supplier`, a merged SBOM then needs no purl for that product under `skt-submission`, and `--merge` keeps a stated purl.
 
 ### Changed

@@ -531,6 +531,20 @@ test("start passes the source-scan image settings to the UI container by name", 
   }
 });
 
+test("start passes the local match engine settings by name, never with a value", () => {
+  // 복사해 넣은 오픈소스 탐지가 쓰는 로컬 일치 엔진: off 또는 엔진 이미지. 값은 넘기지 않는다.
+  const src = fs.readFileSync(new URL("../lib/container.mjs", import.meta.url), "utf8");
+  for (const name of ["BOMLENS_MATCH_ENGINE", "BOMLENS_MATCH_ENGINE_IMAGE"]) {
+    assert.match(src, new RegExp(`"-e",\\s*"${name}",`), name);
+    assert.doesNotMatch(src, new RegExp(`"${name}=`), `${name} must not carry a value`);
+  }
+});
+
+test("the UI container gets time to remove its local match engines when the app quits", () => {
+  const src = fs.readFileSync(new URL("../lib/container.mjs", import.meta.url), "utf8");
+  assert.match(src, /await run\(dockerBin, \["stop", "-t", "10", id\]\);/);
+});
+
 test("androidBuildArgs mounts the build files read-only only when a Dockerfile is there", () => {
   const present = androidBuildArgs("/res/docker/android", { exists: () => true });
   assert.deepEqual(present, [

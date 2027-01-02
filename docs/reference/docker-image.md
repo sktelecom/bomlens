@@ -235,7 +235,7 @@ MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' docker run --rm \
 | `VEX_FILE` | — | - | Path inside the container of a VEX document to import (CLI `--vex`) |
 | `FAIL_ON` | — | - | The `--fail-on` conditions. The verdict is written to `{Project}_{Version}_gate.result`; the container's exit code does not carry it |
 | `SIGN_SBOM` | — | `false` | `true` signs the SBOM with cosign (CLI `--sign`). Needs `COSIGN_KEY`, a key file path inside the container, and `COSIGN_PASSWORD` when the key has one |
-| `IDENTIFY_VENDORED` | — | `false` | Identify open source copied into C/C++ source (CLI `--identify-vendored`). `SCANOSS_API_URL` and `SCANOSS_API_KEY` choose the engine, as in the CLI |
+| `IDENTIFY_VENDORED` | — | `false` | Identify open source copied into C/C++ source (CLI `--identify-vendored`). `SCANOSS_API_URL` and `SCANOSS_API_KEY` choose the engine, as in the CLI. In the web UI container, with neither and the Docker socket mounted, the installed match database is used through an engine the scan starts; `BOMLENS_MATCH_ENGINE=off` turns that off, and `BOMLENS_MATCH_ENGINE_IMAGE` sets the engine image |
 | `GENERATE_NOTICE` | — | `false` | Generate the open-source notice (CLI `--notice`) |
 | `GENERATE_SECURITY` | — | `false` | Generate the Trivy security report (CLI `--security`) |
 | `DEEP_LICENSE` | — | `false` | Detect licences in the project's own files with scancode (CLI `--deep-license`; needs scancode in the image) |

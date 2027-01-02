@@ -66,7 +66,9 @@ LICENSE_FILES="LICENSE NOTICE THIRD_PARTY_LICENSES.md"
 # firmware guide runs them by hand to build a binary knowledge base and to
 # review its results. javafp.py builds the class fingerprint database the Java
 # guide describes. All three use the Python standard library only.
-LIB_FILES="docker/lib/source-detect.sh docker/lib/build-images.txt docker/lib/build-prep.sh docker/lib/cdx-version.sh docker/lib/license-entry.sh docker/lib/cdx-spdx-ids.json docker/lib/image-sizes.json docker/lib/identify-conda.py docker/lib/read-python-venv.py docker/lib/binarykb.py docker/lib/binary-kb-review.py docker/lib/javafp.py docker/android/Dockerfile"
+# match-db.sh and match-engine.sh are sourced by bomlens.sh (so bomlens.sh --help needs them), and
+# match-db-steps.sh is the script --install-match-db mounts into containers.
+LIB_FILES="docker/lib/source-detect.sh docker/lib/build-images.txt docker/lib/build-prep.sh docker/lib/cdx-version.sh docker/lib/license-entry.sh docker/lib/cdx-spdx-ids.json docker/lib/image-sizes.json docker/lib/identify-conda.py docker/lib/read-python-venv.py docker/lib/binarykb.py docker/lib/binary-kb-review.py docker/lib/javafp.py docker/lib/match-db.sh docker/lib/match-db-steps.sh docker/lib/match-engine.sh docker/android/Dockerfile"
 
 # The Linux and macOS bundle: the scan script, the setup check the README runs
 # first, and the example project the README's first scan points at.
@@ -228,7 +230,7 @@ verify() {
         done
         # The paths the README's first commands and the zip's README.txt use,
         # and the database tools the firmware and Java guides run.
-        for name in scripts/bomlens.sh "$EXAMPLE_DIR/package.json" "$EXAMPLE_DIR/package-lock.json" docker/lib/binarykb.py docker/lib/binary-kb-review.py docker/lib/javafp.py; do
+        for name in scripts/bomlens.sh "$EXAMPLE_DIR/package.json" "$EXAMPLE_DIR/package-lock.json" docker/lib/binarykb.py docker/lib/binary-kb-review.py docker/lib/javafp.py docker/lib/match-db.sh docker/lib/match-db-steps.sh docker/lib/match-engine.sh; do
             [ -s "$dir/$name" ] || fail "$file: extracted bundle has no $name"
         done
         case "$kind" in
