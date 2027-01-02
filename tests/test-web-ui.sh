@@ -10274,6 +10274,8 @@ m = meta("rfs-deep")
 assert m["source"] == "rootfs-dir" and m["exclude"] == [] and m["buildTool"] == "auto", m
 assert meta("rfs-plain")["source"] == "rootfs-dir"
 assert meta("rfs-asrc")["source"] == "scan-target-src", meta("rfs-asrc")
+# The choice is recorded, so a re-scan with the same settings keeps it.
+assert meta("rfs-asrc")["asSource"] is True and meta("rfs-deep")["asSource"] is False, (meta("rfs-asrc"), meta("rfs-deep"))
 sse = open(lk + "/rfs-deep.sse").read()
 assert "do not apply to a root filesystem scan" in sse, sse[:800]
 assert "do not apply to a root filesystem scan" not in open(lk + "/rfs-plain.sse").read()
@@ -10296,6 +10298,30 @@ if grep -q "package database as a root" "$ROOT_DIR/docker/web/server.py"; then
     fail "the rerouted scan's log still says it reads the package database"
 else
     pass "the rerouted scan's log does not claim a package database"
+fi
+# A root filesystem with no package database goes to the firmware image when the
+# engine holds it; the deep CVE switch does not apply there, and the log says so.
+FWR="$WORK/fwr"; mkdir -p "$FWR/bin" "$FWR/out" "$FWR/root/nodb/etc" "$FWR/root/nodb/usr/bin" "$FWR/root/nodb/lib"
+cat > "$FWR/bin/docker" <<'FWDOCKER'
+#!/bin/bash
+echo "docker $*" >> "$FWR_DIR/docker.log"
+[ "$1 $2" = "image inspect" ] && exit 0
+exit 1
+FWDOCKER
+chmod +x "$FWR/bin/docker"; : > "$FWR/sock"
+FWR_PORT=$((PORT + 41))
+FWR_DIR="$FWR" PATH="$FWR/bin:$PATH" SBOM_OUTPUT_DIR="$FWR/out" UI_PORT="$FWR_PORT" SBOM_UI_SCAN_ROOTS="$FWR/root|/host/root" \
+    SBOM_DOCKER_SOCK="$FWR/sock" SBOM_FIRMWARE_IMAGE="fw:img" HOSTNAME=fwrselfcid python3 "$SERVER" > "$WORK/server-fwr.log" 2>&1 &
+FWR_PID=$!
+disown "$FWR_PID" 2>/dev/null || true
+for _ in $(seq 1 30); do curl -fsS "http://127.0.0.1:$FWR_PORT/capabilities" >/dev/null 2>&1 && break; sleep 0.3; done
+curl -sN --max-time 20 "http://127.0.0.1:$FWR_PORT/scan-stream?project=fwr&version=1.0&source=scan-target-src&target=$FWR/root/nodb&deep_cve=true" > "$FWR/sse" 2>/dev/null
+kill "$FWR_PID" 2>/dev/null
+if grep -q "identifying its binaries by signature with the firmware image" "$FWR/sse" \
+   && grep -q "Deep CVE matching does not apply to a firmware scan" "$FWR/sse"; then
+    pass "a root filesystem with no package database goes to the firmware image, and the log says deep CVE matching does not apply"
+else
+    fail "firmware route of a root filesystem with no package database" "$(head -c 900 "$FWR/sse")"
 fi
 # has_package_db mirrors the command line's; firmware_image_present asks the engine.
 mkdir -p "$LK/fw/bin" "$LK/pdb/var/lib/rpm" "$LK/pdb2/lib/apk/db"

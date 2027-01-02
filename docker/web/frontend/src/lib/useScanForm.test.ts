@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 import type { SourceType } from "./api";
-import { ACCEPT, asSourceToSend, composeRootfsTarget, TEXT_INPUT, UPLOAD_KIND } from "./useScanForm";
+import { ACCEPT, asSourceFromConfig, asSourceToSend, composeRootfsTarget, TEXT_INPUT, UPLOAD_KIND } from "./useScanForm";
 
 // useScanForm is a React hook. This repo's Vitest runs in the "node"
 // environment with no @testing-library/react or jsdom installed, so the
@@ -75,6 +75,19 @@ describe("ACCEPT", () => {
       expect(parts.every((p) => p.length > 1)).toBe(true);
       expect(parts.every((p) => p.startsWith("."))).toBe(true);
     }
+  });
+});
+
+describe("asSourceFromConfig", () => {
+  it("starts a re-scan with the choice the earlier scan recorded", () => {
+    expect(asSourceFromConfig({ asSource: true })).toBe(true);
+    expect(asSourceFromConfig({ asSource: false })).toBe(false);
+  });
+
+  it("is off for a scan that did not record it, and for a new scan", () => {
+    expect(asSourceFromConfig({})).toBe(false);
+    expect(asSourceFromConfig(undefined)).toBe(false);
+    expect(asSourceFromConfig(null)).toBe(false);
   });
 });
 

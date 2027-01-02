@@ -14624,6 +14624,9 @@ class Handler(BaseHTTPRequestHandler):
                 "gitRef": git_ref,
                 "exclude": scan_exclude,
                 "noComponents": no_components,
+                # Kept so a re-scan with the same settings keeps the source scan of a
+                # root-filesystem-shaped folder.
+                "asSource": g("as_source") == "true",
             }
             write_scanmeta(run_out, scan_config)
 
@@ -15187,6 +15190,10 @@ class Handler(BaseHTTPRequestHandler):
                         env["MODE"] = "FIRMWARE"
                         env.pop("TARGET_DIR", None)
                         env["TARGET_FILE"] = scan_dir
+                        if g("deep_cve") == "true":
+                            sse("log", json.dumps(
+                                "▶ Deep CVE matching does not apply to a firmware scan, so it "
+                                "was not used."))
                     else:
                         sse("log", json.dumps(
                             "[WARN] This root filesystem has no package database (apk/dpkg/rpm), "

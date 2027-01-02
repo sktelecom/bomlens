@@ -894,6 +894,9 @@ export interface ScanConfig {
   /** True when the scan was told not to read sbom-declared.cdx.json (the CLI's
    *  --no-components). Absent on scans that predate the option. */
   noComponents?: boolean;
+  /** True when the scan kept a root-filesystem-shaped folder as a source scan
+   *  (as_source). Absent on scans that predate the option. */
+  asSource?: boolean;
   /** Conformance check strictness this scan actually ran with ("default" or
    *  "skt-submission"). Absent on scans that predate the profile. */
   conformanceProfile?: string;

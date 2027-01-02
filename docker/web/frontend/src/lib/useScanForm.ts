@@ -77,6 +77,12 @@ export const TEXT_INPUT: Partial<
   "ai-model": { label: "source.aiModel", placeholder: "source.aiModelPlaceholder", hint: "source.aiModelHint" },
 };
 
+/** The "scan as source" choice a re-scan starts with: the one the earlier scan
+ *  recorded, off for a scan that did not record it. */
+export function asSourceFromConfig(config?: { asSource?: boolean } | null): boolean {
+  return config?.asSource === true;
+}
+
 /** Whether the request keeps a root-filesystem-shaped folder as a source scan:
  *  only when the folder is offered the deep scan, that is on, and the choice is
  *  made. Sent as true or left out, so a scan that does not use it is unchanged. */
@@ -224,7 +230,7 @@ export function useScanForm({
   // A picked folder that looks like a root filesystem is scanned as one even with
   // the switch above on. This keeps the source scan for a repository shaped like
   // one (the command line's --as-source).
-  const [asSource, setAsSource] = useState(false);
+  const [asSource, setAsSource] = useState(() => asSourceFromConfig(initialConfig));
   // Byte-stable (reproducible) output: identical SBOM when the same input is
   // re-scanned, so it can be diffed/checksummed.
   // Read a lock file that covers the tree instead of building (on by default; off
