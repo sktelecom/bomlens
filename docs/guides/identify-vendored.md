@@ -75,7 +75,7 @@ By default only full-file matches become components. Partial matches are asked f
 
 `--install-match-db` installs a match database on this computer as Docker volumes, and `--remove-match-db` removes it. Both run on their own: they need no `--project` or `--version`, and combining them with scan or UI options is an error.
 
-No release of the database and the match engine image is published yet, so the download stops with an error for now. Until one is, install from a folder with `--match-db-from`, with the engine image already loaded.
+No release of the database and the match engine image is published yet, so the download stops with an error for now. Until one is, install from a folder with `--match-db-from`, with the engine image already loaded. [A match server for a team](match-server.md) says how to load the image.
 
 ```bash
 ./scripts/bomlens.sh --install-match-db                # latest release, file edition, with the line index
