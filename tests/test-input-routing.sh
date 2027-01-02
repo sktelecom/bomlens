@@ -1860,5 +1860,50 @@ else
     fail "a git call on a scanned tree leaves fsmonitor or hooks on"
 fi
 
+echo "== bomlens.sh: leftover-cleanup records whose folder is gone =="
+# sweep_orphan_guard_records: the rules of the web UI's function of the same
+# name, on this shell's own paths.
+OGC="$WORK/og-cli"; mkdir -p "$OGC/state" "$OGC/home/p-live" "$OGC/bin"
+cat > "$OGC/bin/docker" <<'OGCDOCKER'
+#!/bin/sh
+echo "$*" >> "$OGC_DIR/docker.log"
+case "$*" in *fail-*) exit 1 ;; *run-live*) echo bomlens-scan-run-live ;; esac
+exit 0
+OGCDOCKER
+chmod +x "$OGC/bin/docker"
+ogc_rec() {  # <key char> <path> <owner or "">
+    local d
+    d="$OGC/state/$(printf "%064d" 0 | tr 0 "$1")"
+    mkdir -p "$d/snap"; : > "$d/snap/files.before"; printf '%s\n' "$2" > "$d/path"
+    [ -z "$3" ] || printf '%s\n' "$3" > "$d/owner"
+}
+ogc_rec 1 "$OGC/home/p-gone" bomlens-scan-dead
+ogc_rec 2 "$OGC/home/.srccopy/srccopy-gone" ""
+ogc_rec 3 "$OGC/home/p-live" bomlens-scan-dead
+ogc_rec 4 "$OGC/home/p-run" bomlens-scan-run-live
+ogc_rec 5 "$OGC/home/p-x" bomlens-scan-fail-x
+ogc_rec 6 "$OGC/home/p-lock" bomlens-scan-dead
+mkdir "$OGC/state/$(printf "%064d" 0 | tr 0 6).lock"
+ogc_rec 7 "relative/p" bomlens-scan-dead
+ogc_rec 8 "C:/Users/dev/p" bomlens-scan-dead
+ogc_rec 9 "/no-such-top-$$/p" bomlens-scan-dead
+ogc_rec a "$OGC/home/p-odd" 'bad;name'
+ln -s "$OGC/state/$(printf "%064d" 0 | tr 0 1)" "$OGC/state/$(printf "%064d" 0 | tr 0 b)"
+sweep_body="$(extract_fn sweep_orphan_guard_records)"
+if [ -n "$sweep_body" ]; then
+    # shellcheck disable=SC2034  # DOCKER_ENV and GUARD_STATE_DIR are read by the lifted function
+    ( eval "$sweep_body"; GUARD_STATE_DIR="$OGC/state"; DOCKER_ENV=(); export OGC_DIR="$OGC"
+      PATH="$OGC/bin:$PATH" sweep_orphan_guard_records )
+    ogc_left=""
+    for _ogc in "$OGC/state"/*; do
+        case "$_ogc" in *.lock) ;; *) ogc_left="$ogc_left$(basename "$_ogc" | cut -c1)" ;; esac
+    done
+    [ "$ogc_left" = "3456789ab" ] \
+        && pass "bomlens.sh: a record whose folder is gone, under a folder that is there, and whose container does not run is removed; the rest stay" \
+        || fail "bomlens.sh: the sweep of records whose folder is gone" "left: $ogc_left"
+else
+    fail "could not lift sweep_orphan_guard_records out of bomlens.sh"
+fi
+
 echo "== summary: $PASS passed, $FAIL failed =="
 [ "$FAIL" -eq 0 ]

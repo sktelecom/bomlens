@@ -7250,6 +7250,111 @@ def prepare_guard_state(env, on_log, cancel):
     return True
 
 
+# GUARD_PREPARED_ENV for a scan of a tree this server made for it and removes
+# after it (a copy of a picked folder or of the launch folder without the
+# excluded paths, an extracted upload, a clone): "left" makes every scanner
+# version write no leftover-cleanup record and start no cleanup container. A
+# record for such a tree could never be used, since the next scan of the same
+# folder scans a new copy, and the user's own folder is never built in. The
+# command line writes none for its clones, archives and copies either
+# (setup_guard_state in scripts/bomlens.sh).
+GUARD_NO_RECORD = "left"
+
+
+def _guard_path_norm(path):
+    """A recorded host path in the form source_lock_key compares (slashes,
+    no trailing slash), with the letters of a Windows drive path lowered only
+    for the comparison: (as written with slashes, as compared)."""
+    p = path.replace("\\", "/")
+    while len(p) > 1 and p.endswith("/") and not re.fullmatch(r"[A-Za-z]:/", p):
+        p = p[:-1]
+    cmp = p.translate(_ASCII_LOWER) if re.match(r"[A-Za-z]:(/|$)", p) else p
+    return p, cmp
+
+
+def guard_record_local_path(recorded):
+    """The path in this container of the host folder a leftover-cleanup record
+    names, or None when it is not below a folder this server has mounted and
+    can see (the results folder, the launch folder, an added folder). Only
+    then can this server tell that the folder is gone."""
+    if not recorded or not (recorded.startswith("/") or re.match(r"[A-Za-z]:[\\/]", recorded)):
+        return None
+    rec, rec_cmp = _guard_path_norm(recorded)
+    bases = [(OUTPUT_DIR, output_host_dir()), (SRC_DIR, os.environ.get("SBOM_UI_HOST_DIR", ""))]
+    bases += [(r.get("path") or "", r.get("hostPath") or "") for r in EXTRA_SCAN_ROOTS]
+    for local, host in bases:
+        if not local or not host or not os.path.isdir(local):
+            continue
+        h, h_cmp = _guard_path_norm(host)
+        if rec_cmp == h_cmp:
+            return local
+        if rec_cmp.startswith(h_cmp.rstrip("/") + "/"):
+            rest = rec[len(h.rstrip("/")) + 1:]
+            if any(part in ("", ".", "..") for part in rest.split("/")):
+                return None
+            return os.path.join(local, *rest.split("/"))
+    return None
+
+
+def _guard_owner_running(owner):
+    """True when the container a record names runs, or when that cannot be
+    told (no docker command, the engine does not answer, a name this tool
+    does not write)."""
+    if not owner:
+        return False
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", owner):
+        return True
+    try:
+        r = subprocess.run(["docker", "ps", "--filter", "name=^%s$" % owner, "--format", "{{.Names}}"],
+                           capture_output=True, text=True, timeout=20)
+    except (OSError, subprocess.SubprocessError):
+        return True
+    return r.returncode != 0 or bool(r.stdout.strip())
+
+
+def sweep_orphan_guard_records():
+    """Remove the leftover-cleanup records whose folder no longer exists (a
+    temporary tree removed after a cancelled scan, a folder the user deleted)
+    and whose scan container no longer runs. A record is kept when its folder
+    is not one this server can see (guard_record_local_path), while a scan of
+    it holds its lock, or when its container may still run. The same rules
+    as sweep_orphan_guard_records in scripts/bomlens.sh. Returns the paths of
+    the records removed."""
+    state = guard_state_dir()
+    removed = []
+    if not state:
+        return removed
+    try:
+        entries = list(os.scandir(state))
+    except OSError:
+        return removed
+    for e in entries:
+        try:
+            if not _SOURCE_LOCK_KEY_RE.fullmatch(e.name) or not e.is_dir(follow_symlinks=False):
+                continue
+            if os.path.lexists(os.path.join(state, e.name + ".lock")):
+                continue
+            pf, of = os.path.join(e.path, "path"), os.path.join(e.path, "owner")
+            if os.path.islink(pf) or os.path.islink(of) or not os.path.isfile(pf):
+                continue
+            with open(pf, encoding="utf-8", errors="replace") as fh:
+                recorded = fh.read(4096).strip()
+            local = guard_record_local_path(recorded)
+            if local is None or os.path.lexists(local):
+                continue
+            owner = ""
+            if os.path.isfile(of):
+                with open(of, encoding="utf-8", errors="replace") as fh:
+                    owner = fh.read(256).strip()
+            if _guard_owner_running(owner):
+                continue
+            shutil.rmtree(e.path, ignore_errors=True)
+            removed.append(recorded)
+        except OSError:
+            continue
+    return removed
+
+
 def release_source_lock(lock_dir):
     """Free a lock wait_for_source_lock took, if it still names this server."""
     if not lock_dir:
@@ -15620,6 +15725,11 @@ class Handler(BaseHTTPRequestHandler):
                 if source_lock_ref[0] and not prepare_guard_state(env, note_log, lambda: disconnected[0]):
                     stop_cancelled()
                     return
+                if cleanup_dir and (os.path.realpath(env["SOURCE_ROOT"]) + os.sep).startswith(
+                        os.path.realpath(cleanup_dir) + os.sep):
+                    # A tree made for this scan and removed after it: the scan
+                    # writes no record (GUARD_NO_RECORD), so none is left behind.
+                    env[GUARD_PREPARED_ENV] = GUARD_NO_RECORD
             if (sibling is not None and env.get("MODE") == "SOURCE" and sibling.get("source_root")
                     and not sibling.get("own_image")
                     and env.get("DEEP_LICENSE") == "true" and deep_license_capable()):
@@ -15905,6 +16015,13 @@ class Handler(BaseHTTPRequestHandler):
             # while this rmtree above might still be the one doing it.
             with _scan_lock:
                 _active_upload_tokens.discard(token)
+            # A record whose folder is gone, such as one a scanner from before
+            # GUARD_NO_RECORD wrote for the tree just removed.
+            if env.get("MODE") == "SOURCE":
+                try:
+                    sweep_orphan_guard_records()
+                except Exception:  # noqa: BLE001 - tidying must not break the stream's end
+                    pass
             # Last, so nothing above waits on it: a container the engine was
             # still creating when the cancel stopped its docker run client.
             # The run id stays claimed until this ends, so no new scan of the
@@ -15955,5 +16072,6 @@ if __name__ == "__main__":
     remove_labeled_containers()
     sweep_orphaned_image_saves()
     sweep_image_saves()
+    sweep_orphan_guard_records()
     print("[ui] BomLens Web UI listening on 0.0.0.0:%d" % PORT, flush=True)
     ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()

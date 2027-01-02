@@ -10300,6 +10300,7 @@ gp_scan() {  # gp_scan <version> <record: yes|no> <max seconds>
         local key
         key="$(printf '%s' "/host/gp/.uploads/$token/extracted" | sha256sum | awk '{print $1}')"
         mkdir -p "$GP/state/$key/snap"; echo old-sib > "$GP/state/$key/owner"
+        echo "/host/gp/.uploads/$token/extracted" > "$GP/state/$key/path"
     fi
     curl -sN --max-time "$3" "$GP_BASE/scan-stream?project=gp&version=$1&source=zip-upload&token=$token" > "$GP/$1.sse"
 }
@@ -10354,8 +10355,10 @@ for v in ("norec", "done", "left", "none", "bogus"):
     assert sc["ONLY"] == "", (v, sc)
     assert not any("BOMLENS-GUARD-PREPARED" in ln for ln in logs(v)), (v, logs(v))
     assert logs(v).count("[INFO] the scan runs") == 1, (v, logs(v))
-# No record: nothing runs before the scan, which is told there is nothing left.
-assert kv("norec.prep") is None and kv("norec.scan")["PREPARED"] == "done"
+# No record: nothing runs before the scan. An extracted upload is removed
+# after its scan, so the scan is told to write no record of its own
+# (GUARD_NO_RECORD), whatever the prepare-only run answered.
+assert kv("norec.prep") is None and kv("norec.scan")["PREPARED"] == "left"
 # A record: the prepare-only run comes first, under the same lock, with the
 # folder's host path and no answer of its own handed in.
 for v in ("done", "left", "none", "bogus"):
@@ -10363,14 +10366,13 @@ for v in ("done", "left", "none", "bogus"):
     tok = open(os.path.join(d, v + ".token")).read().strip()
     assert pr == {"HOST": "/host/gp/.uploads/%s/extracted" % tok, "HELD": kv(v + ".scan")["HELD"],
                   "LOCK_PID": pid, "PREPARED": ""}, (v, pr)
-assert kv("done.scan")["PREPARED"] == "done"
+assert kv("done.scan")["PREPARED"] == "left"
 lg = logs("done")
 i = lg.index("[INFO] cleaning up build artifacts a previous, interrupted scan of this folder left behind...")
 assert i < lg.index("[INFO] the scan runs"), lg
 assert kv("left.scan")["PREPARED"] == "left"
 assert any(ln.startswith("[WARN] found a leftover-cleanup record") for ln in logs("left")), logs("left")
-# No answer, or one it does not know: the scan looks itself.
-assert kv("none.scan")["PREPARED"] == "" and kv("bogus.scan")["PREPARED"] == ""
+assert kv("none.scan")["PREPARED"] == "left" and kv("bogus.scan")["PREPARED"] == "left"
 # A cancel while it runs: the scan never starts, the run is recorded as
 # cancelled, and no lock, upload folder or process is left.
 assert kv("hang.prep") is not None and kv("hang.scan") is None
@@ -10389,14 +10391,79 @@ assert kv("restore.scan") is None
 assert os.path.exists(os.path.join(d, "out", ".cancelled", "gp_restore.json"))
 assert not [n for n in os.listdir(os.path.join(d, "state")) if n.endswith(".lock")]
 assert subprocess.run(["pgrep", "-f", "gp-prep-hang-sleep"], stdout=subprocess.DEVNULL).returncode != 0
+# The records planted for the uploads name folders removed with them, and
+# their containers do not run: each scan's end removed them.
+assert not [n for n in os.listdir(os.path.join(d, "state")) if re.fullmatch(r"[0-9a-f]{64}", n)], os.listdir(os.path.join(d, "state"))
 PY
 then
-    pass "SOURCE scan: the server holds an upload's lock, deals with the folder's leftovers first (done, left, no answer, a cancel, a cancel during the restore that holds the lock until the cleanup ends) and hands the answer on"
+    pass "SOURCE scan: the server holds an upload's lock, deals with the folder's leftovers first (done, left, no answer, a cancel, a cancel during the restore that holds the lock until the cleanup ends), and a scan of the extracted upload writes no record"
 else
     fail "server-side leftover cleanup (see assertion above)" "$(tail -5 "$WORK/server-gp.log")"
 fi
 kill "$GP_PID" 2>/dev/null
 pkill -f gp-prep-hang-sleep 2>/dev/null
+
+# Records whose folder is gone: removed when the folder is one this server
+# can see and its container does not run (sweep_orphan_guard_records), kept
+# otherwise. The host paths map through the results folder, the launch
+# folder and an added folder, in a Windows drive form too.
+echo "== leftover-cleanup records whose folder is gone =="
+OG="$WORK/og"; mkdir -p "$OG/state" "$OG/out/.srccopy/srccopy-live" "$OG/src" "$OG/added/p" "$OG/bin"
+cat > "$OG/bin/docker" <<'OGDOCKER'
+#!/bin/sh
+echo "$*" >> "$OG_DIR/docker.log"
+case "$*" in *fail-*) exit 1 ;; *run-live*) echo bomlens-sib-run-live ;; esac
+exit 0
+OGDOCKER
+chmod +x "$OG/bin/docker"
+if OG_DIR="$OG" PATH="$OG/bin:$PATH" BOMLENS_STATE_DIR="$OG/state" SBOM_OUTPUT_DIR="$OG/out" SRC_DIR="$OG/src" \
+    SBOM_UI_HOST_DIR='C:\Users\Dev\proj' SBOM_UI_OUTPUT_HOST_DIR='C:\Users\Dev\sbom-output' \
+    SBOM_UI_SCAN_ROOTS="$OG/added|/home/dev/added" python3 - "$ROOT_DIR" "$OG" <<'PY'
+import os, sys
+root, og = sys.argv[1], sys.argv[2]
+sys.path.insert(0, os.path.join(root, "docker", "web"))
+import server
+server.SRC_DIR = os.path.join(og, "src")
+out = os.path.join(og, "out")
+lp = server.guard_record_local_path
+assert lp("C:\\Users\\Dev\\sbom-output\\.srccopy\\srccopy-0a") == os.path.join(out, ".srccopy", "srccopy-0a")
+assert lp("c:/users/dev/SBOM-OUTPUT/.uploads/t/extracted") == os.path.join(out, ".uploads", "t", "extracted")
+assert lp("C:/Users/Dev/proj/sub") == os.path.join(og, "src", "sub")
+assert lp("/home/dev/added/p") == os.path.join(og, "added", "p")
+assert lp("/home/dev/elsewhere") is None and lp("D:/other") is None and lp("relative/x") is None
+assert lp("C:/Users/Dev/sbom-output/../x") is None
+state = os.path.join(og, "state")
+def rec(key, path, owner):
+    d = os.path.join(state, key); os.makedirs(os.path.join(d, "snap"), exist_ok=True)
+    open(os.path.join(d, "snap", "files.before"), "w").close()
+    open(os.path.join(d, "path"), "w").write(path + "\n")
+    if owner is not None:
+        open(os.path.join(d, "owner"), "w").write(owner + "\n")
+k = lambda c: c * 64
+rec(k("1"), "C:\\Users\\Dev\\sbom-output\\.srccopy\\srccopy-gone", "bomlens-sib-dead")   # removed
+rec(k("2"), "C:/Users/Dev/sbom-output/.uploads/tok/extracted", None)                        # removed (no owner)
+rec(k("3"), "/home/dev/added/gone", "bomlens-sib-dead")                                       # removed
+rec(k("4"), "C:/Users/Dev/sbom-output/.srccopy/srccopy-live", "bomlens-sib-dead")             # folder there
+rec(k("5"), "C:/Users/Dev/sbom-output/.srccopy/srccopy-run", "bomlens-sib-run-live")          # container runs
+rec(k("6"), "C:/Users/Dev/sbom-output/.srccopy/srccopy-x", "bomlens-sib-fail-x")              # engine fails
+rec(k("7"), "/home/dev/elsewhere/p", "bomlens-sib-dead")                                      # not seen here
+rec(k("8"), "C:/Users/Dev/sbom-output/.srccopy/srccopy-lock", "bomlens-sib-dead")             # lock held
+os.mkdir(os.path.join(state, k("8") + ".lock"))
+rec(k("9"), "C:/Users/Dev/sbom-output/.srccopy/srccopy-odd", "bad name;x")                    # unknown owner form
+os.symlink(os.path.join(state, k("1")), os.path.join(state, "a" * 64))                        # a link
+removed = server.sweep_orphan_guard_records()
+left = sorted(n for n in os.listdir(state) if not n.endswith(".lock"))
+assert sorted(removed) == sorted(["C:\\Users\\Dev\\sbom-output\\.srccopy\\srccopy-gone",
+                                  "C:/Users/Dev/sbom-output/.uploads/tok/extracted", "/home/dev/added/gone"]), removed
+assert left == sorted([k("4"), k("5"), k("6"), k("7"), k("8"), k("9"), "a" * 64]), left
+os.environ["BOMLENS_STATE_DIR"] = os.path.join(og, "no-such")
+assert server.sweep_orphan_guard_records() == []
+PY
+then
+    pass "a record whose folder this server sees is gone and whose container does not run is removed; one whose folder is there, elsewhere or locked, whose container runs or cannot be asked about, or a link, stays"
+else
+    fail "the sweep of records whose folder is gone"
+fi
 
 # prepare_guard_state itself: no guard-state folder or no host path runs
 # nothing and sets nothing.
