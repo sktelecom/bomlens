@@ -330,6 +330,20 @@ guard_paths() {
     fi
 }
 
+# guard_dir_remove DIR: remove a snapshot folder. When the folder itself
+# cannot go, because it is a mount point (the web UI and entrypoint.sh mount
+# the record at $GUARD_STATE_ROOT/<key>), only its contents are removed and
+# the folder stays, empty, without an error line. A link is removed as a link.
+guard_dir_remove() {
+    [ -n "$1" ] || return 0
+    if [ -L "$1" ] || [ ! -d "$1" ]; then
+        rm -rf -- "$1"
+        return 0
+    fi
+    rm -rf -- "${1:?}"/* "${1:?}"/.[!.]* "${1:?}"/..?*
+    rmdir -- "$1" 2>/dev/null || true
+}
+
 guard_snapshot() {
     opted_out "${BOMLENS_KEEP_BUILD_OUTPUT:-}" && { log "source-tree guard off (BOMLENS_KEEP_BUILD_OUTPUT)"; return 0; }
     # Host-persistent guard state (BOMLENS_GUARD_ID, /bomlens-state -- see the
@@ -396,7 +410,7 @@ guard_git_tracked() {
 guard_restore() {
     [ -n "$GUARD_DIR" ] || return 0
     _g="$GUARD_DIR"; GUARD_DIR=""
-    cd "$SRC" 2>/dev/null || { rm -rf "$_g"; return 0; }
+    cd "$SRC" 2>/dev/null || { guard_dir_remove "$_g"; return 0; }
     for _w in ${GUARD_NOEXEC:-}; do
         [ -x "$_w" ] && chmod a-x "$_w" 2>/dev/null
     done
@@ -405,7 +419,7 @@ guard_restore() {
     # path would read as new and be removed. Drop the state instead.
     if [ ! -f "$_g/files.before" ] || [ ! -f "$_g/dirs.before" ]; then
         log "source-tree snapshot incomplete; nothing restored or removed"
-        rm -rf "$_g"
+        guard_dir_remove "$_g"
         return 0
     fi
     _g_git=0
@@ -534,7 +548,7 @@ guard_restore() {
     _gskip=$((_gskip + ${_gnlf:-0} + ${_gnld:-0}))
     [ "$_gskip" -eq 0 ] || log "WARN: $_gskip path(s) in the source tree were left as they are: the name holds a line break, or the path leads outside the scanned folder"
     [ "$_gbad" -eq 0 ] || log "WARN: $_gbad saved file(s) in the source-tree snapshot were not regular files and were not put back"
-    rm -rf "$_g"
+    guard_dir_remove "$_g"
     return 0
 }
 
@@ -1462,7 +1476,7 @@ if opted_out "${BOMLENS_GUARD_RESTORE_ONLY:-}"; then
             guard_restore
         else
             log "no complete source-tree snapshot for this folder; removing the record without touching the tree"
-            rm -rf "$GUARD_DIR"
+            guard_dir_remove "$GUARD_DIR"
             GUARD_DIR=""
         fi
     fi
