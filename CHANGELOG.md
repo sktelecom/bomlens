@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v1.19.8] - 2027-01-02
+
 ### Added
 
 - A source scan with Detect copied-in open source in the web UI, the desktop app and `bomlens-ui.bat` now starts the local match engine on the installed match database when no address or key is given, removes it when the scan ends, is cancelled or fails, and removes leftovers of a web UI container that is gone. The scan form says where the fingerprints go; after a local scan the originals of matches are not fetched from a match service.
