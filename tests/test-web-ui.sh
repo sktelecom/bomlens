@@ -14796,8 +14796,9 @@ case "$1" in
       inspect) case " ${BB_PRESENT:-} " in *" ${*: -1} "*) exit 0 ;; esac; exit 1 ;;
     esac ;;
   info) echo 8589934592; exit 0 ;;
-  pull) echo "pulling ${*: -1}"; exit 0 ;;
-  rm|stop) n="${*: -1}"; [ -f "$d/created-$n" ] || exit 1; : > "$d/removed-$n"; exit 0 ;;
+  pull) [ -z "${BB_PULL_SLEEP:-}" ] || sleep "$BB_PULL_SLEEP"; echo "pulling ${*: -1}"; exit 0 ;;
+  rm|stop) n="${*: -1}"; [ -f "$d/created-$n" ] || exit 1; [ "$1" = rm ] || : > "$d/stopped-$n"; : > "$d/removed-$n"; exit 0 ;;
+  container) [ -f "$d/created-${*: -1}" ]; exit $? ;;
 esac
 exit 0
 STUB
@@ -15150,13 +15151,28 @@ for delay in ("0", "1"):
     c.cancel(); t.join(20); a = answer(1); c.close()
     runs = argv_runs()
     name = next((r[r.index("--name") + 1] for r in runs if r[0] == "run" and "--name" in r), "")
-    out(not t.is_alive() and a is not None and a.get("rc") == 137 and os.path.exists(os.path.join(bb, "removed-" + name))
-        and sum(r[:3] == ["rm", "-f", name] for r in runs) >= (2 if delay == "1" else 1),
-        "a cancel %s removes the build container and the build's client returns" % ("while docker run is running" if delay == "0" else "before the container is created"),
-        (a, [r[:3] for r in runs]))
+    stops = sum(r[:2] == ["stop", "-t"] and r[-1] == name for r in runs)
+    out(not t.is_alive() and a is not None and a.get("rc") == 137 and os.path.exists(os.path.join(bb, "stopped-" + name))
+        and stops >= (2 if delay == "1" else 1) and ["rm", "-f", name] in [r[:3] for r in runs],
+        "a cancel %s sends docker stop with the grace once the container exists, removes it, and the build's client returns"
+        % ("while docker run is running" if delay == "0" else "before the container is created"),
+        (a, stops, [r[:3] for r in runs]))
     for f in os.listdir(bb):
-        if f.startswith(("created-", "removed-")): os.unlink(os.path.join(bb, f))
+        if f.startswith(("created-", "removed-", "stopped-")): os.unlink(os.path.join(bb, f))
     os.path.exists(os.path.join(broker, "log-1.txt")) and os.unlink(os.path.join(broker, "log-1.txt"))
+
+# A cancel during a pull (or a query) kills it at once.
+c = fresh(); c.ctx.env["BB_PULL_SLEEP"] = "30"
+put(1, {"op": "pull", "image": J25}); reset()
+t = threading.Thread(target=c.handle_pending); t.start()
+for _ in range(200):
+    if c.aux is not None: break
+    time.sleep(0.02)
+t0 = time.monotonic(); c.cancel(); t.join(10); took = time.monotonic() - t0; a = answer(1); c.close()
+out(not t.is_alive() and took < 5 and a == {"ok": True, "pulled": False}, "a cancel during a pull kills it at once (%.1fs)" % took, (a, took))
+c = fresh(); c.cancel(); put(1, {"op": "image-present", "image": NODE}); reset(); c.handle_pending(); c.close()
+out(not argv_runs(), "nothing starts once the scan is cancelled", argv_runs())
+for f in os.listdir(broker): os.unlink(os.path.join(broker, f))
 
 # A folder flooded with entries is not read again; a folder named like a
 # request is answered once.
@@ -15190,6 +15206,21 @@ envs = [run[i + 1] for i, x in enumerate(run[:-1]) if x == "-e"]
 out(a is not None and a.get("rc") == 0 and "BOMLENS_EXTRA_CA_CERTS=/bomlens-tools/extra-ca.pem" in envs
     and "BOMLENS_EXTRA_CA_CERTS" not in envs and open(os.path.join(bb, "tools", "extra-ca.pem")).read() == "CA\n",
     "the extra CA bundle is copied to the read-only tools folder and named there", envs)
+# The CA bundle is opened once: a link to a file is followed, a FIFO is not
+# waited on, and a file over 4 MiB is not copied.
+os.symlink(ca, os.path.join(bb, "outside", "ca-link.pem"))
+os.mkfifo(os.path.join(bb, "outside", "ca-fifo"))
+with open(os.path.join(bb, "outside", "ca-big"), "wb") as f: f.write(b"x" * (4 * 1024 * 1024 + 1))
+for what, path, ok in (("a link to a file", "ca-link.pem", True), ("a FIFO", "ca-fifo", False), ("a file over 4 MiB", "ca-big", False)):
+    try: os.unlink(os.path.join(bb, "tools", "extra-ca.pem"))
+    except OSError: pass
+    c = fresh(env=dict(env, BOMLENS_EXTRA_CA_CERTS=os.path.join(bb, "outside", path)))
+    put(1, BUILD); reset(); del logs[:]; c.handle_pending(); a = answer(1); c.close()
+    run = next((r for r in argv_runs() if r[0] == "run" and "-u" in r), [])
+    handed = "BOMLENS_EXTRA_CA_CERTS=/bomlens-tools/extra-ca.pem" in run
+    out(a is not None and a.get("rc") == 0 and handed == ok and os.path.exists(os.path.join(bb, "tools", "extra-ca.pem")) == ok
+        and (ok or any("could not be handed to the cdxgen container" in l for l in logs)),
+        "a CA bundle that is %s is %s" % (what, "copied" if ok else "not copied, with a warning"), (a, handed, logs))
 fresh().close()
 out(server.BrokerContext(broker, {server.BUILD_BROKER_ENV: "x"}, "/s", "/o").env == {}, "the broker never hands BOMLENS_BUILD_BROKER to the build")
 PY

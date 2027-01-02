@@ -9526,9 +9526,6 @@ _BROKER_MAX_REQUESTS = 64
 # The folder is read as it is listed; past this many entries it is not read
 # again for the scan (a scan flooding it with files).
 _BROKER_MAX_ENTRIES = 256
-# How long cancel() keeps removing a build container whose docker client has
-# not returned, before it kills the client.
-_BROKER_CANCEL_WAIT = 600
 _BROKER_MAX_CA_BYTES = 4 * 1024 * 1024
 # Every operation and the exact fields it takes besides "op".
 _BROKER_FIELDS = {
@@ -9606,6 +9603,10 @@ def build_image_allowlist(env):
     return build, pull, android
 
 
+class _BrokerCancelled(subprocess.SubprocessError):
+    """A command the broker did not start because the scan was cancelled."""
+
+
 def _broker_no_duplicates(pairs):
     seen = {}
     for k, v in pairs:
@@ -9678,6 +9679,7 @@ class BuildBroker:
         self.engine_info = None
         self.running = None
         self.proc = None
+        self.aux = None
         self.cancelled = False
         self.stopped = False
         self._lock = threading.Lock()
@@ -9734,29 +9736,44 @@ class BuildBroker:
         return len(ids)
 
     def cancel(self):
-        """Stop the build this broker runs, if any, and take no more requests.
-        A build not started yet does not start. One whose docker client is
-        running is stopped by name (BOMLENS_CANCEL_GRACE to restore the tree),
-        then removed by name again until the client has returned: a container
-        created after the first removal (an image still being pulled) goes
-        too."""
+        """Stop what this broker runs and take no more requests. A pull, a
+        query or the free-space probe in progress is killed. A build not
+        started yet does not start. For one whose docker client is running,
+        `docker stop` (BOMLENS_CANCEL_GRACE, so build-prep.sh restores the
+        tree) is sent once its container exists, which may be after the
+        cancel (an image still being pulled), then the container is removed
+        by name; this repeats until the client has returned, for at most
+        BOMLENS_GUARD_RESTORE_WAIT (the same bound the web UI puts on waiting
+        for a restore), after which the client is killed and the container
+        removed."""
         with self._lock:
             self.cancelled = True
-            name, proc = self.running, self.proc
+            name, proc, aux = self.running, self.proc, self.aux
+        if aux is not None:
+            aux.kill()
         if not name:
             return
-        self._quiet_docker(["stop", "-t", str(CANCEL_GRACE_SECONDS), name], CANCEL_GRACE_SECONDS + 30)
-        deadline = time.monotonic() + _BROKER_CANCEL_WAIT
+        stopped = False
+        deadline = time.monotonic() + _guard_restore_wait_seconds()
         while True:
-            self._quiet_docker(["rm", "-f", name], 60)
             with self._lock:
                 proc = self.proc or proc
                 done = self.running != name
             if done or (proc is not None and proc.poll() is not None):
                 return
+            if not stopped:
+                r = self._cleanup_docker(["stop", "-t", str(CANCEL_GRACE_SECONDS), name], CANCEL_GRACE_SECONDS + 30)
+                stopped = r is not None and r.returncode == 0
+                if not stopped:
+                    # A container that is there but would not stop is removed.
+                    r = self._cleanup_docker(["container", "inspect", "--format", "{{.Id}}", name], 30)
+                    stopped = r is not None and r.returncode == 0
+            if stopped:
+                self._cleanup_docker(["rm", "-f", name], 60)
             if time.monotonic() > deadline:
                 if proc is not None:
                     proc.kill()
+                self._cleanup_docker(["rm", "-f", name], 60)
                 return
             time.sleep(0.5)
 
@@ -9893,6 +9910,8 @@ class BuildBroker:
         else:
             try:
                 result = self._run(n, op, data)
+            except _BrokerCancelled:
+                result = {"ok": False, "error": "the scan was cancelled"}
             except Exception as e:  # noqa: BLE001 - every request read is answered
                 self._warn("request %d could not be run (%s)." % (n, e.__class__.__name__))
                 result = {"ok": False, "error": "the operation could not be run (%s)" % e.__class__.__name__}
@@ -9938,14 +9957,44 @@ class BuildBroker:
 
     # -- running --------------------------------------------------------------
 
-    def _docker(self, args, timeout=120, **kw):
-        return subprocess.run(self.ctx.docker + args, env=self.ctx.env, timeout=timeout, check=False, **kw)
+    def _spawn(self, argv, timeout, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL):
+        """Run a command cancel() can kill (a pull, a query, the free-space
+        probe, the environment names): none starts once the scan is
+        cancelled."""
+        with self._lock:
+            if self.cancelled:
+                raise _BrokerCancelled(argv)
+            p = subprocess.Popen(argv, env=self.ctx.env, stdout=stdout, stderr=stderr)
+            self.aux = p
+        try:
+            out, _err = p.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            p.kill()
+            p.communicate()
+            raise
+        finally:
+            with self._lock:
+                if self.aux is p:
+                    self.aux = None
+        return subprocess.CompletedProcess(argv, p.returncode, out, None)
+
+    def _docker(self, args, timeout=120, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL):
+        return self._spawn(self.ctx.docker + args, timeout, stdout, stderr)
 
     def _quiet_docker(self, args, timeout):
-        """A docker command whose failure or timeout does not matter: its
-        output, or None."""
+        """A docker command whose failure, timeout or cancel does not matter:
+        its output, or None."""
         try:
             return self._docker(args, timeout=timeout, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        except (OSError, subprocess.SubprocessError):
+            return None
+
+    def _cleanup_docker(self, args, timeout):
+        """A docker command that stops or removes a build; it runs after a
+        cancel too. Its output, or None."""
+        try:
+            return subprocess.run(self.ctx.docker + args, env=self.ctx.env, timeout=timeout, check=False,
+                                  stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
         except (OSError, subprocess.SubprocessError):
             return None
 
@@ -9995,8 +10044,7 @@ class BuildBroker:
         scan's environment: names only, their values come from that
         environment through the docker client."""
         script = os.path.join(LIB_DIR, "source-detect.sh")
-        r = subprocess.run(["bash", "-c", '. "$1"; build_prep_env_args', "_", script], env=self.ctx.env,
-                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=60, check=False)
+        r = self._spawn(["bash", "-c", '. "$1"; build_prep_env_args', "_", script], 60, stdout=subprocess.PIPE)
         words = r.stdout.decode("utf-8", "replace").split()
         names = [w for w in words if w != "-e"]
         return [n for n in names if _ENV_NAME_RE.fullmatch(n)]
@@ -10025,10 +10073,25 @@ class BuildBroker:
         ca = self.ctx.env.get("BOMLENS_EXTRA_CA_CERTS") or ""
         if ca:
             try:
-                st = os.stat(ca)
-                if not stat.S_ISREG(st.st_mode) or st.st_size > _BROKER_MAX_CA_BYTES:
-                    raise OSError("not a regular file of at most 4 MiB")
-                shutil.copyfile(ca, os.path.join(d, "extra-ca.pem"))
+                # Opened once (a link is followed, as the scan would), then
+                # checked and read through that one descriptor.
+                fd = os.open(ca, os.O_RDONLY | os.O_NONBLOCK | os.O_NOCTTY | os.O_CLOEXEC)
+                try:
+                    st = os.fstat(fd)
+                    if not stat.S_ISREG(st.st_mode) or st.st_size > _BROKER_MAX_CA_BYTES:
+                        raise OSError("not a regular file of at most 4 MiB")
+                    data = b""
+                    while len(data) <= _BROKER_MAX_CA_BYTES:
+                        chunk = os.read(fd, 1024 * 1024)
+                        if not chunk:
+                            break
+                        data += chunk
+                    if len(data) > _BROKER_MAX_CA_BYTES:
+                        raise OSError("larger than 4 MiB")
+                finally:
+                    os.close(fd)
+                with open(os.path.join(d, "extra-ca.pem"), "wb") as f:
+                    f.write(data)
                 args += ["-e", "BOMLENS_EXTRA_CA_CERTS=%s/extra-ca.pem" % BROKER_TOOLS_TARGET]
             except OSError:
                 self.on_log("[WARN] BOMLENS_EXTRA_CA_CERTS (%s) could not be handed to the cdxgen container; it runs without the extra CA bundle." % ca)
@@ -10149,7 +10212,7 @@ class BuildBroker:
             # A container created after the cancel's removals (its client was
             # still pulling the image) goes now.
             if started and was_cancelled:
-                self._quiet_docker(["rm", "-f", name], 60)
+                self._cleanup_docker(["rm", "-f", name], 60)
             self._drop_guard_record(guard_key, name)
             shutil.rmtree(work, ignore_errors=True)
         return {"ok": True, "rc": rc, "oomKilled": oom, "reachabilityNonce": nonce}
