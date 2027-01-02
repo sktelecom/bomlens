@@ -66,7 +66,7 @@ LICENSE_FILES="LICENSE NOTICE THIRD_PARTY_LICENSES.md"
 # firmware guide runs them by hand to build a binary knowledge base and to
 # review its results. javafp.py builds the class fingerprint database the Java
 # guide describes. All three use the Python standard library only.
-LIB_FILES="docker/lib/source-detect.sh docker/lib/build-prep.sh docker/lib/cdx-version.sh docker/lib/license-entry.sh docker/lib/cdx-spdx-ids.json docker/lib/image-sizes.json docker/lib/identify-conda.py docker/lib/read-python-venv.py docker/lib/binarykb.py docker/lib/binary-kb-review.py docker/lib/javafp.py docker/android/Dockerfile"
+LIB_FILES="docker/lib/source-detect.sh docker/lib/build-images.txt docker/lib/build-prep.sh docker/lib/cdx-version.sh docker/lib/license-entry.sh docker/lib/cdx-spdx-ids.json docker/lib/image-sizes.json docker/lib/identify-conda.py docker/lib/read-python-venv.py docker/lib/binarykb.py docker/lib/binary-kb-review.py docker/lib/javafp.py docker/android/Dockerfile"
 
 # The Linux and macOS bundle: the scan script, the setup check the README runs
 # first, and the example project the README's first scan points at.

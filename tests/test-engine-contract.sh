@@ -1024,11 +1024,11 @@ for lang in rust go ruby java "java '$J24SRC'" "java '$J25SRC'" "java '$WORK/pla
     jq -e --arg i "${img%:*}" --arg t "${img##*:}" '.tag == $t and (.digests[$i] // "" | startswith("sha256:"))' \
         "$ROOT_DIR/docker/lib/cdxgen-images.json" >/dev/null || missing="$missing $img"
 done
-# The language list above is fixed, so a language added to img_for_lang later
-# would pass unchecked. Read the case labels of img_for_lang itself and check
-# every one of them too.
-derived="$(awk '/^img_for_lang\(\)/,/^}/' "$ROOT_DIR/docker/lib/source-detect.sh" | sed -n 's/^ *\([a-z0-9_|-][a-z0-9_|-]*\)).*/\1/p' | tr '|' '\n' | grep -v '^$')"
-[ "$(printf '%s\n' $derived | wc -l | tr -d ' ')" -ge 9 ] || missing="$missing (could not read the img_for_lang case labels)"
+# The language list above is fixed, so a language added to the image table
+# later would pass unchecked. Read the languages of build-images.txt (the
+# table img_for_lang picks from) and check every one of them too.
+derived="$(awk '$1 == "lang" { print $2 }' "$ROOT_DIR/docker/lib/build-images.txt") java unknown"
+[ "$(printf '%s\n' $derived | wc -l | tr -d ' ')" -ge 9 ] || missing="$missing (could not read the languages of build-images.txt)"
 for lang in $derived; do
     img="$(bash -c ". '$ROOT_DIR/docker/lib/source-detect.sh' >/dev/null 2>&1; img_for_lang $lang")"
     jq -e --arg i "${img%:*}" --arg t "${img##*:}" '.tag == $t and (.digests[$i] // "" | startswith("sha256:"))' \

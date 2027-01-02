@@ -1469,19 +1469,47 @@ END { if (cur != "") flush(cur) }
 AWK
 }
 
-# The JDKs the published cdxgen Java images carry, and the one used when
-# nothing in the build asks for another. Every image also has its own Gradle
-# (8.14.5), used when the build has no wrapper.
-CDXGEN_JAVA_JDKS="8 11 17 21 24 25"
-CDXGEN_JAVA_DEFAULT=21
+# The cdxgen image table, build-images.txt beside this file (the web UI's
+# build broker reads the same file): CDXGEN_LANG_IMAGES and
+# CDXGEN_JDK_IMAGES hold "key=name" words, CDXGEN_JAVA_JDKS the JDKs the
+# published cdxgen Java images carry and CDXGEN_JAVA_DEFAULT the one used when
+# nothing in the build asks for another. Every Java image also has its own
+# Gradle (8.14.5), used when the build has no wrapper.
+CDXGEN_LANG_IMAGES=""
+CDXGEN_JDK_IMAGES=""
+CDXGEN_JAVA_JDKS=""
+CDXGEN_JAVA_DEFAULT=""
+_load_build_images() {
+    local f kind key name _rest
+    f="$(dirname "${BASH_SOURCE[0]}")/build-images.txt"
+    if [ ! -r "$f" ]; then
+        echo "[ERROR] $f is missing, so no cdxgen image can be chosen. Reinstall BomLens." >&2
+        return 0
+    fi
+    while read -r kind key name _rest || [ -n "$kind" ]; do
+        key="${key%$'\r'}"; name="${name%$'\r'}"
+        case "$kind" in
+            lang) CDXGEN_LANG_IMAGES="${CDXGEN_LANG_IMAGES:+$CDXGEN_LANG_IMAGES }$key=$name" ;;
+            jdk)  CDXGEN_JDK_IMAGES="${CDXGEN_JDK_IMAGES:+$CDXGEN_JDK_IMAGES }$key=$name"
+                  CDXGEN_JAVA_JDKS="${CDXGEN_JAVA_JDKS:+$CDXGEN_JAVA_JDKS }$key" ;;
+            default-jdk) CDXGEN_JAVA_DEFAULT="$key" ;;
+        esac
+    done < "$f"
+}
+_load_build_images
+
+# _build_image_name <key=name words> <key>: the name the table gives <key>.
+_build_image_name() {
+    local e
+    for e in $1; do
+        [ "${e%%=*}" != "$2" ] || { echo "${e#*=}"; return 0; }
+    done
+    return 1
+}
 
 # _java_image_name <jdk>: the cdxgen image name for a JDK in CDXGEN_JAVA_JDKS.
-# The Java 11 and 17 images are not named temurin.
 _java_image_name() {
-    case "$1" in
-        11|17) echo "cdxgen-java$1" ;;
-        *)     echo "cdxgen-temurin-java$1" ;;
-    esac
+    _build_image_name "$CDXGEN_JDK_IMAGES" "$1"
 }
 
 # _java_has_image <jdk>: true when a published image has that JDK.
@@ -2100,13 +2128,13 @@ java_retry_image() {
 # looks, so an offline run does not try; SBOM_PULL=always pulls a present
 # image too and uses the local copy when that pull fails.
 java_retry_image_ready() {
-    if [ "${SBOM_PULL:-missing}" != always ] && docker image inspect "$1" >/dev/null 2>&1; then
+    if [ "${SBOM_PULL:-missing}" != always ] && engine_image_present "$1"; then
         return 0
     fi
     [ "${SBOM_PULL:-missing}" != never ] || return 1
     echo "[INFO] Pulling $1..."
-    docker pull "$1" && return 0
-    [ "${SBOM_PULL:-missing}" = always ] && docker image inspect "$1" >/dev/null 2>&1 || return 1
+    engine_pull "$1" && return 0
+    [ "${SBOM_PULL:-missing}" = always ] && engine_image_present "$1" || return 1
     echo "[WARN] Could not pull $1 (SBOM_PULL=always); using the copy already here."
 }
 
@@ -2127,21 +2155,17 @@ java_mixed_note() {
 img_for_lang() {
     local p="$CDXGEN_IMAGE_PREFIX" v=""
     case "$1" in
-        rust)   echo "${p}cdxgen-debian-rust:$CDXGEN_TAG" ;;
-        go)     echo "${p}cdxgen-debian-golang124:$CDXGEN_TAG" ;;
-        ruby)   echo "${p}cdxgen-debian-ruby34:$CDXGEN_TAG" ;;
         java)   v="$(_java_image_override)"
                 if [ -n "$v" ]; then echo "$v"; return 0; fi
                 _java_choose "${2:-}"
                 echo "${p}$(_java_image_name "$JAVA_PICK_JDK"):$CDXGEN_TAG" ;;
-        python) echo "${p}cdxgen-python312:$CDXGEN_TAG" ;;
-        node)   echo "${p}cdxgen-alpine-node24:$CDXGEN_TAG" ;;
-        php)    echo "${p}cdxgen-debian-php84:$CDXGEN_TAG" ;;
-        dotnet) echo "${p}cdxgen-debian-dotnet9:$CDXGEN_TAG" ;;
-        swift)  echo "${p}cdxgen-debian-swift:$CDXGEN_TAG" ;;
-        # mixed / unknown: the all-in-one image, from the mirror too unless
-        # CDXGEN_ALLINONE names another
-        *)      case "$CDXGEN_ALLINONE" in
+        # a language in build-images.txt; a mixed or unknown tree gets the
+        # all-in-one image, from the mirror too unless CDXGEN_ALLINONE names
+        # another
+        *)      if v="$(_build_image_name "$CDXGEN_LANG_IMAGES" "${1:-}")"; then
+                    echo "${p}$v:$CDXGEN_TAG"; return 0
+                fi
+                case "$CDXGEN_ALLINONE" in
                     ghcr.io/cdxgen/*) echo "${p}${CDXGEN_ALLINONE#ghcr.io/cdxgen/}" ;;
                     *) echo "$CDXGEN_ALLINONE" ;;
                 esac ;;
@@ -2160,7 +2184,11 @@ img_for_lang() {
 # because the web UI keeps only the lines that start with it.
 warn_low_engine_memory() {  # warn_low_engine_memory <build-kind>
     local bytes mb
-    bytes=$(docker info --format '{{.MemTotal}}' 2>/dev/null) || return 0
+    if _broker_ready; then
+        bytes=$(broker_engine_value memBytes) || return 0
+    else
+        bytes=$(docker info --format '{{.MemTotal}}' 2>/dev/null) || return 0
+    fi
     bytes=${bytes%%$'\r'*}
     case "$bytes" in ''|*[!0-9]*) return 0 ;; esac
     mb=$((bytes / 1024 / 1024))
@@ -2349,6 +2377,31 @@ image_size_note() {
 }
 
 # _engine_docker <args>: docker, through DOCKER_ENV where bomlens.sh defines it.
+# _broker_ready: true when a web UI scan runs with the build broker on
+# (BOMLENS_BUILD_BROKER, build-broker.sh, which only entrypoint.sh sources):
+# the engine is reached through it. Never for the command line.
+_broker_ready() {
+    [ -n "${BOMLENS_BUILD_BROKER:-}" ] && declare -F broker_request >/dev/null 2>&1
+}
+
+# engine_image_present <image>: true when the image is on the engine.
+engine_image_present() {
+    if _broker_ready; then
+        broker_image_present "$1"
+        return
+    fi
+    _engine_docker image inspect "$1" >/dev/null 2>&1
+}
+
+# engine_pull <image>: pull the image, with docker's own output.
+engine_pull() {
+    if _broker_ready; then
+        broker_pull "$1"
+        return
+    fi
+    docker pull "$1"
+}
+
 _engine_docker() {
     if declare -p DOCKER_ENV >/dev/null 2>&1 && [ "${#DOCKER_ENV[@]}" -gt 0 ]; then
         "${DOCKER_ENV[@]}" docker "$@"
@@ -2399,6 +2452,10 @@ engine_free_mb() {
         fi
         echo "$mb"; return 0
     fi
+    if _broker_ready; then
+        broker_engine_value freeMb
+        return
+    fi
     command -v docker >/dev/null 2>&1 || return 1
     if [ -z "$probe" ] || ! _engine_docker image inspect "$probe" >/dev/null 2>&1; then
         probe="$(_engine_docker image ls --format '{{.Repository}}:{{.Tag}}' 2>/dev/null | grep -v '<none>' | head -n 1)"
@@ -2425,7 +2482,7 @@ disk_check_verdict() {
     DISK_NEED_MB=0; DISK_FREE_MB=""
     [ "${BOMLENS_SKIP_DISK_CHECK:-}" = "1" ] && return 0
     for img in "$@"; do
-        if _engine_docker image inspect "$img" >/dev/null 2>&1; then continue; fi
+        if engine_image_present "$img"; then continue; fi
         mb="$(image_size_mb "$img")" || continue
         DISK_NEED_MB=$((DISK_NEED_MB + mb))
     done

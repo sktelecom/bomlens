@@ -1,0 +1,25 @@
+# The cdxgen images a source scan builds in, by the name that follows the
+# registry prefix (CDXGEN_IMAGE_PREFIX) and comes before the tag (CDXGEN_TAG,
+# both in source-detect.sh). img_for_lang in source-detect.sh picks from this
+# table, and the web UI's build broker (server.py) allows only the images it
+# lists, so the two cannot drift apart. One entry per line:
+#   lang <language> <image name>    the image for a detected language
+#   jdk <version> <image name>      the Java image with that JDK
+#   default-jdk <version>           the JDK used when the build asks for none
+# A mixed or unknown tree uses CDXGEN_ALLINONE, and Android a locally built
+# image (ANDROID_IMAGE_PREFIX); neither is listed here.
+lang rust cdxgen-debian-rust
+lang go cdxgen-debian-golang124
+lang ruby cdxgen-debian-ruby34
+lang python cdxgen-python312
+lang node cdxgen-alpine-node24
+lang php cdxgen-debian-php84
+lang dotnet cdxgen-debian-dotnet9
+lang swift cdxgen-debian-swift
+jdk 8 cdxgen-temurin-java8
+jdk 11 cdxgen-java11
+jdk 17 cdxgen-java17
+jdk 21 cdxgen-temurin-java21
+jdk 24 cdxgen-temurin-java24
+jdk 25 cdxgen-temurin-java25
+default-jdk 21
