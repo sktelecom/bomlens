@@ -1860,5 +1860,18 @@ else
     fail "a git call on a scanned tree leaves fsmonitor or hooks on"
 fi
 
+echo "== bomlens.sh: no sweep of leftover-cleanup records =="
+# The command line writes no record for its own temporary trees and removes a
+# record only for its own scan (drop_unused_guard_state). A folder that is gone
+# may be gone for a while only (a disk not plugged in, a renamed folder), so a
+# record whose folder is missing stays for the next scan of it.
+if grep -q 'sweep_orphan_guard_records' "$ROOT_DIR/scripts/bomlens.sh"; then
+    fail "bomlens.sh: removes leftover-cleanup records of other scans"
+elif grep -q 'GUARD_STATE_DIR"\?/\*' "$ROOT_DIR/scripts/bomlens.sh"; then
+    fail "bomlens.sh: walks the records of the guard-state folder"
+else
+    pass "bomlens.sh: removes only its own scan's record, never one of another folder"
+fi
+
 echo "== summary: $PASS passed, $FAIL failed =="
 [ "$FAIL" -eq 0 ]
