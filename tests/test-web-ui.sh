@@ -7935,6 +7935,44 @@ if ma_start "$MA_OUT" "$MA_STATE"; then
 else
     fail "the adoption server did not start" "$(tail -5 "$WORK/mr-server.log")"
 fi
+# Adoption is once per results folder: a state folder first used with another
+# results folder (SBOM_OUTPUT_DIR) still adopts the earlier results of the
+# default one the first time it is used, and only those from before the first
+# adoption; a later start with it adopts nothing.
+MB_STATE="$WORK/mb-state"; MB_OTHER="$WORK/mb-other"; MB_OUT="$WORK/mb-out"
+mkdir -p "$MB_STATE" "$MB_OTHER"
+cp -r "$WORK/ma-out-nostate" "$MB_OUT"
+touch -d '2 days ago' "$MB_OUT"/*/*_bom.json
+if ma_start "$MB_OTHER" "$MB_STATE"; then
+    mr_stop
+    mkdir -p "$MB_OUT/malate_1.0"
+    cp "$WORK/malate.bom.json" "$MB_OUT/malate_1.0/malate_1.0_bom.json"
+    printf '%s' '{"source":"sbom-merge","mode":"MERGE"}' > "$MB_OUT/malate_1.0/.scanmeta.json"
+    touch -d '+1 minute' "$MB_OUT/malate_1.0/malate_1.0_bom.json"
+    if ma_start "$MB_OUT" "$MB_STATE"; then
+        mr_check maold_1.0 true hidden,lodash "layer-marks: trusted" && mr_check macli_1.0 true hidden,lodash "layer-marks: trusted" \
+            && mr_check malate_1.0 false evil,hidden,lodash \
+            && pass "a results folder used for the first time after another one adopts its results from before the first adoption, and not one added later" \
+            || fail "the earlier results of a second results folder were not adopted once"
+        mr_stop
+        cp -r "$MB_OUT/malate_1.0" "$MB_OUT/malate2_1.0"
+        mv "$MB_OUT/malate2_1.0/malate_1.0_bom.json" "$MB_OUT/malate2_1.0/malate2_1.0_bom.json"
+        sed -i 's/"malate"/"malate2"/' "$MB_OUT/malate2_1.0/malate2_1.0_bom.json"
+        touch -d '3 days ago' "$MB_OUT/malate2_1.0/malate2_1.0_bom.json"
+        if ma_start "$MB_OUT" "$MB_STATE"; then
+            mr_check malate2_1.0 false evil,hidden,lodash \
+                && pass "a later start with the same results folder adopts nothing" \
+                || fail "a results folder was adopted twice"
+            mr_stop
+        else
+            fail "the adoption server did not start again" "$(tail -5 "$WORK/mr-server.log")"
+        fi
+    else
+        fail "the adoption server did not start with the second results folder" "$(tail -5 "$WORK/mr-server.log")"
+    fi
+else
+    fail "the adoption server did not start with the first results folder" "$(tail -5 "$WORK/mr-server.log")"
+fi
 if ma_start "$WORK/ma-out-nostate" "$WORK/no-such-state"; then
     mr_check maold_1.0 false evil,hidden,lodash && [ ! -e "$WORK/no-such-state" ] \
         && [ ! -e "$WORK/ma-out-nostate/.adopted" ] \

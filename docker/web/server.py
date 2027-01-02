@@ -3216,11 +3216,34 @@ def recorded_file_mode(path):
         return _run_records_mem.get(digest)
 
 
-# Written in the run-records folder once the results that were already in the
-# output folder when this version first started with a guard-state folder
-# have been adopted (adopt_existing_runs). Its presence stops any later start
-# from adopting again.
+# Written in the run-records folder the first time the results already in a
+# results folder are adopted (adopt_existing_runs); its time is the cutoff for
+# every results folder adopted later. Each results folder adopted also gets
+# its own marker (adoption_marker), whose presence stops any later start with
+# that folder from adopting again.
 RUN_RECORD_ADOPTED = ".adopted"
+
+
+def adoption_marker(d):
+    """The marker in run-records folder `d` of the results folder this server
+    writes to: .adopted-<16 hex> of its host path (the folder as the launcher
+    named it, the same from one start to the next) and its path here."""
+    ident = "%s\n%s" % (_guard_path_norm(output_host_dir())[1] if output_host_dir() else "",
+                         os.path.realpath(OUTPUT_DIR))
+    return os.path.join(d, "%s-%s" % (RUN_RECORD_ADOPTED, hashlib.sha256(ident.encode("utf-8", "surrogateescape")).hexdigest()[:16]))
+
+
+def _adoption_cutoff(d):
+    """The time of the first adoption in run-records folder `d`, or None when
+    there has been none."""
+    try:
+        with open(os.path.join(d, RUN_RECORD_ADOPTED), encoding="utf-8") as fh:
+            at = _as_dict(json.loads(fh.read(4096))).get("at")
+        if isinstance(at, (int, float)) and not isinstance(at, bool):
+            return float(at)
+        return os.stat(os.path.join(d, RUN_RECORD_ADOPTED)).st_mtime
+    except (OSError, ValueError, RecursionError):
+        return None
 # Set while no adoption is under way. The server adopts in the background so
 # it answers at once (the launchers wait for it to answer), and reading a
 # run's mode waits for this, so no answer or cache ever holds the mode a run
@@ -3247,19 +3270,24 @@ def _legacy_scan_mode(run_id):
 
 
 def adopt_existing_runs():
-    """Once per guard-state folder: record the mode of every result already in
+    """Once per results folder: record the mode of every result already in
     the output folder, as the server before the run records read it, so an
     upgrade does not change how those results open. Runs only with a
-    guard-state folder and when it holds no RUN_RECORD_ADOPTED marker, which
-    it writes at the end; a result put in the output folder after that has no
-    record and opens as received. An SBOM that already has a record keeps it.
-    Returns the number of SBOM files recorded, or None when it did not run."""
+    guard-state folder and when it holds no marker for this results folder
+    (adoption_marker), which it writes at the end; a result put in the folder
+    after that has no record and opens as received. A results folder used for
+    the first time after another one was adopted (the UI was started with
+    another SBOM_OUTPUT_DIR first) has only its SBOMs from before that first
+    adoption (RUN_RECORD_ADOPTED) recorded. An SBOM that already has a record
+    keeps it. Returns the number of SBOM files recorded, or None when it did
+    not run."""
     d = run_record_dir(create=True)
     if d is None:
         return None
-    marker = os.path.join(d, RUN_RECORD_ADOPTED)
+    marker = adoption_marker(d)
     if os.path.exists(marker):
         return None
+    cutoff = _adoption_cutoff(d)
     count = 0
     try:
         names = [n for n in sorted(os.listdir(OUTPUT_DIR)) if not n.startswith(".") and scan_id_ok(n)]
@@ -3289,13 +3317,20 @@ def adopt_existing_runs():
             p = run_file(name, suffix)
             if not p or not os.path.isfile(p) or os.path.dirname(p) != rd:
                 continue
+            try:
+                if cutoff is not None and os.stat(p).st_mtime > cutoff:
+                    continue
+            except OSError:
+                continue
             if recorded_file_mode(p) is None and record_file_mode(p, mode):
                 count += 1
-    try:
-        with open(marker, "w", encoding="utf-8") as fh:
-            json.dump({"adopted": count, "at": int(time.time())}, fh)
-    except OSError:
-        pass
+    now = int(time.time())
+    for path in ([os.path.join(d, RUN_RECORD_ADOPTED)] if cutoff is None else []) + [marker]:
+        try:
+            with open(path, "w", encoding="utf-8") as fh:
+                json.dump({"adopted": count, "at": now}, fh)
+        except OSError:
+            pass
     return count
 
 
@@ -16060,7 +16095,7 @@ if __name__ == "__main__":
         finally:
             _adoption_done.set()
     _adrd = run_record_dir(create=True)
-    if _adrd is not None and not os.path.exists(os.path.join(_adrd, RUN_RECORD_ADOPTED)):
+    if _adrd is not None and not os.path.exists(adoption_marker(_adrd)):
         _adoption_done.clear()
         try:
             threading.Thread(target=_adopt, name="adopt-runs", daemon=True).start()
