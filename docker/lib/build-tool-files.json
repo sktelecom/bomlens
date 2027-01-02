@@ -1,0 +1,18 @@
+{
+  "comment": "Files that Autoconf, Automake, Libtool, gettext, gtk-doc, intltool and texinfo copy unchanged into every project, and the unchanged GNU licence texts (COPYING and its GPL, LGPL and AGPL forms). A file match on one of these says nothing about what a project copied, so identify-vendored.sh takes them out of the raw match result once, at scan time (snippet-review.py drop-build-files); the component list, the review and the counts are then made from the same result. Matched on the scanned file's own name. 'names' are exact, 'patterns' are regular expressions that must match the whole name, 'po_names' count only inside a folder called po, 'licence_patterns' are the GNU texts, which carry no holder's name; MIT, BSD and ISC texts name a copyright holder and stay evidence. Names that can be a project's own code (configure, aclocal.m4, Makefile.in, plain .c and .h names) are not listed.",
+  "names": [
+    "ABOUT-NLS", "INSTALL", "ar-lib", "compile", "config.guess", "config.rpath", "config.sub", "depcomp",
+    "elisp-comp", "gendocs.sh", "gendocs_template", "gtk-doc.make", "install-sh", "ltcf-c.sh", "ltcf-cxx.sh", "ltcf-gcj.sh", "ltconfig", "ltmain.sh", "mdate-sh",
+    "missing", "mkinstalldirs", "py-compile", "tap-driver.sh", "tap-driver.pl", "test-driver",
+    "texinfo.tex", "ylwrap", "Rules-quot", "en@quot.header", "en@boldquot.header", "insert-header.sin",
+    "remove-potcdate.sin", "quot.sed", "boldquot.sed", "gtk-doc.m4", "intltool.m4"
+  ],
+  "patterns": [
+    "lt[a-z~]*\\.m4", "libtool\\.m4", "intltool-[a-z]+\\.in", "(fdl|gpl|lgpl|agpl)(-[0-9.]+)?\\.texi",
+    "(gettext|iconv|lib-link|lib-prefix|lib-ld|nls|po|progtest|codeset|intlmacosx|build-to-host|host-cpu-c-abi)\\.m4"
+  ],
+  "po_names": ["Makevars", "Makefile.in.in"],
+  "licence_patterns": [
+    "COPYING([23]|\\.(lib|lesser|gpl|lgpl|agpl|gpl-?v?[23]|lgpl-?v?[23]|agpl-?v?3))?"
+  ]
+}

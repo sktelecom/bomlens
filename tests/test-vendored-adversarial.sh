@@ -424,6 +424,66 @@ SCANOSS_RAW_FIXTURE="$WORK/cov.json" SCANOSS_MIN_FILES=1 PATH="$WORK/bin:$PATH" 
 n1=$(jq '[.components[]?]|length' "$WORK/cov1.json" 2>/dev/null)
 [ "$n1" = "4" ] && pass "SCANOSS_MIN_FILES=1 disables the filter (all 4 names kept)" || fail "min_files=1 produced $n1 components, expected 4"
 
+echo "== build-tool and licence files are no evidence of a copy =="
+# Autotools, libtool, gettext and texinfo copy these files unchanged into every project, so a component named
+# only by them is not listed, and they add nothing to a real component's file count, licence or version.
+cat > "$WORK/bt.json" <<'BT'
+{
+ "build-aux/compile":[{"id":"file","component":"lldpd","version":"1.0.12","purl":["pkg:github/lldpd/lldpd"],"licenses":[{"name":"ISC"}],"matched":"100%"}],
+ "build-aux/depcomp":[{"id":"file","component":"lldpd","version":"1.0.12","purl":["pkg:github/lldpd/lldpd"],"licenses":[{"name":"ISC"}],"matched":"100%"}],
+ "po/Makevars":[{"id":"file","component":"ypbind-mt","version":"2.1","purl":["pkg:github/x/ypbind-mt"],"matched":"100%"}],
+ "po/Rules-quot":[{"id":"file","component":"ypbind-mt","version":"2.1","purl":["pkg:github/x/ypbind-mt"],"matched":"100%"}],
+ "m4/ltoptions.m4":[{"id":"file","component":"libpng","version":"1.6.20","purl":["pkg:github/x/libpng"],"matched":"100%"}],
+ "ltmain.sh":[{"id":"file","component":"libpng","version":"1.6.20","purl":["pkg:github/x/libpng"],"matched":"100%"}],
+ "COPYING":[{"id":"file","component":"gpl-holder","version":"1.0","purl":["pkg:github/x/gpl-holder"],"licenses":[{"name":"GPL-2.0-or-later"}],"matched":"100%"}],
+ "include/json.hpp":[{"id":"file","component":"json","version":"3.11","purl":["pkg:github/x/json"],"matched":"100%"}],
+ "LICENSE.MIT":[{"id":"file","component":"json","version":"3.11","purl":["pkg:github/x/json"],"licenses":[{"name":"MIT"}],"matched":"100%"}],
+ "none.c":[{"id":"none"}],
+ "build-aux/missing":[{"id":"none"}],
+ "lib/strlcat.c":[{"id":"file","component":"openntpd","version":"5.9p1","purl":["pkg:github/x/openntpd"],"licenses":[{"name":"ISC"}],"matched":"100%"}],
+ "lib/strlcpy.c":[{"id":"file","component":"openntpd","version":"5.9p1","purl":["pkg:github/x/openntpd"],"licenses":[{"name":"ISC"}],"matched":"100%"}],
+ "lib/config.sub":[{"id":"file","component":"openntpd","version":"4.0","purl":["pkg:github/x/openntpd"],"licenses":[{"name":"GPL-3.0-or-later"}],"matched":"100%"}],
+ "a/Makevars":[{"id":"file","component":"realmake","version":"1.0","purl":["pkg:github/x/realmake"],"matched":"100%"}],
+ "b/Makevars":[{"id":"file","component":"realmake","version":"1.0","purl":["pkg:github/x/realmake"],"matched":"100%"}],
+ "configure":[{"id":"file","component":"cfgowner","version":"1.0","purl":["pkg:github/x/cfgowner"],"matched":"100%"}],
+ "cfg/configure":[{"id":"file","component":"cfgowner","version":"1.0","purl":["pkg:github/x/cfgowner"],"matched":"100%"}]
+}
+BT
+SCANOSS_RAW_FIXTURE="$WORK/bt.json" PATH="$WORK/bin:$PATH" \
+    bash "$VENDORED" "$WORK/srctree" "$WORK/bt-out.json" "1.0" > "$WORK/bt.log" 2>&1
+names=$(jq -r '[.components[].name] | sort | join(",")' "$WORK/bt-out.json" 2>/dev/null)
+[ "$names" = "cfgowner,json,openntpd,realmake" ] && pass "components named only by build-tool or licence files are not listed" || fail "build-tool files: components='$names'"
+jq -e '.components[]|select(.name=="openntpd")|(.version=="5.9p1") and (.licenses|map(.license.name)==["ISC"])' "$WORK/bt-out.json" >/dev/null 2>&1 \
+    && pass "a build-tool file gives a real component no version or licence" || fail "openntpd carries the build-tool file's version or licence"
+nf=$(jq -r '.components[]|select(.name=="openntpd")|.properties[]|select(.name=="bomlens:scanoss:files")|.value' "$WORK/bt-out.json" 2>/dev/null)
+[ "$nf" = "2" ] && pass "a build-tool file is not counted in a component's files" || fail "openntpd files='$nf', expected 2"
+grep -qF '[vendored] 8 build-tool or licence file match(es) left out' "$WORK/bt.log" \
+    && pass "the log says how many files were left out" || fail "log: $(grep -F 'left out' "$WORK/bt.log")"
+SCANOSS_RAW_FIXTURE="$WORK/bt.json" SCANOSS_MIN_FILES=1 PATH="$WORK/bin:$PATH" \
+    bash "$VENDORED" "$WORK/srctree" "$WORK/bt1-out.json" "1.0" >/dev/null 2>&1
+names=$(jq -r '[.components[].name] | sort | join(",")' "$WORK/bt1-out.json" 2>/dev/null)
+[ "$names" = "cfgowner,json,openntpd,realmake" ] && pass "SCANOSS_MIN_FILES=1 keeps every single-file match except build-tool and licence files" || fail "min_files=1 with build-tool files: '$names'"
+jq -e '.components[]|select(.name=="json")|.licenses[0].license.name=="MIT"' "$WORK/bt-out.json" >/dev/null 2>&1 \
+    && pass "an MIT licence text still counts (json.hpp + LICENSE.MIT is listed, with its licence)" || fail "json + LICENSE.MIT lost"
+# The step does not fail the scan: a list that cannot be read, or a result that cannot be rewritten.
+mkdir -p "$WORK/nolistlib" && cp -R "$WORK/lib/." "$WORK/nolistlib/" && rm -f "$WORK/nolistlib/build-tool-files.json"
+SCANOSS_RAW_FIXTURE="$WORK/bt.json" SCANOSS_MIN_FILES=1 PATH="$WORK/bin:$PATH" \
+    bash "$WORK/nolistlib/identify-vendored.sh" "$WORK/srctree" "$WORK/bt3-out.json" "1.0" > "$WORK/bt3.log" 2>&1
+grep -qF '[vendored] WARN: could not leave out the build-tool files' "$WORK/bt3.log" \
+    && jq -e '[.components[].name] | index("lldpd")' "$WORK/bt3-out.json" >/dev/null 2>&1 \
+    && pass "a missing build-tool list warns and keeps every file match" || fail "missing list: $(cat "$WORK/bt3.log")"
+cp "$WORK/bt.json" "$WORK/bt-ro.json"
+( ulimit -f 1 2>/dev/null; python3 "$LIB/snippet-review.py" drop-build-files "$WORK/bt-ro.json" >/dev/null 2>&1; echo $? > "$WORK/bt-rc" )
+cmp -s "$WORK/bt.json" "$WORK/bt-ro.json" && [ "$(cat "$WORK/bt-rc")" != 0 ] && [ ! -e "$WORK/bt-ro.json.part" ] \
+    && pass "a result that cannot be rewritten is left as it was and the step fails" || fail "drop-build-files with a write limit: rc=$(cat "$WORK/bt-rc") $(ls "$WORK"/bt-ro*)"
+# A decisions file that names a match on such a file is applied without an error.
+printf '%s\n' '[{"component":"pkg:github/lldpd/lldpd","decision":"ours","reason":"written here"},{"component":"pkg:github/x/openntpd","decision":"coincidence","reason":"x"}]' > "$WORK/bt-decisions.json"
+SCANOSS_RAW_FIXTURE="$WORK/bt.json" SCANOSS_DECISIONS="$WORK/bt-decisions.json" VENDORED_DECISIONS_APPLIED_FILE="$WORK/bt-applied" \
+    PATH="$WORK/bin:$PATH" bash "$VENDORED" "$WORK/srctree" "$WORK/bt2-out.json" "1.0" > "$WORK/bt2.log" 2>&1
+names=$(jq -r '[.components[].name] | sort | join(",")' "$WORK/bt2-out.json" 2>/dev/null)
+[ "$names" = "cfgowner,json,realmake" ] && [ "$(cat "$WORK/bt-applied" 2>/dev/null)" = 1 ] && ! grep -q 'could not apply' "$WORK/bt2.log" \
+    && pass "a decisions file naming a left-out match is applied without an error" || fail "decisions with a left-out match: '$names'" "$(cat "$WORK/bt2.log")"
+
 echo "== a failed scan names its cause =="
 mkdir -p "$WORK/failbin" "$WORK/failsrc"; echo 'int main(void){return 0;}' > "$WORK/failsrc/m.c"
 printf '%s\n' '#!/bin/bash' 'cat "$SCANOSS_FAIL_LOG"; exit 1' > "$WORK/failbin/scanoss-mock"

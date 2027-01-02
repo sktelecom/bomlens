@@ -253,6 +253,18 @@ if [ ! -s "$RAW" ] || ! jq empty "$RAW" >/dev/null 2>&1; then
     exit 0
 fi
 
+# Files that Autoconf, Automake, Libtool, gettext and the like copy unchanged into every project (and the
+# unchanged GNU licence texts) are no evidence of a copy: they are taken out of the raw result here, once, so that
+# the component list, the version lookup, the source match review and its counts are all made from the same files
+# (build-tool-files.json). Nothing else filters them later, so a result written earlier is read as it is.
+if LEFT_OUT="$("$SCANOSS_PYTHON" -I "$SCRIPT_DIR/snippet-review.py" drop-build-files "$RAW" 2>/dev/null)"; then
+    if [ "${LEFT_OUT:-0}" -gt 0 ] 2>/dev/null; then
+        echo "[vendored] $LEFT_OUT build-tool or licence file match(es) left out (they say nothing about what the project copied)."
+    fi
+else
+    echo "[vendored] WARN: could not leave out the build-tool files; every file match is kept." >&2
+fi
+
 # Transform raw SCANOSS JSON -> CycloneDX components.
 #   - keep only full-file matches (.id == "file")
 #   - carry SCANOSS' cpe through when present (lets Trivy match CVEs directly;
@@ -274,7 +286,7 @@ fi
 # when at least SCANOSS_MIN_FILES files agree on it; single-file fork noise is
 # dropped. Within a kept group the version and PURL are the consensus (most common)
 # value, which also fixes per-file version disagreement. Set SCANOSS_MIN_FILES=1 to
-# disable the filter (keep every single-file match).
+# disable the filter (keep every single-file match). The build-tool and GNU licence files above stay out then too.
 MIN_FILES="${SCANOSS_MIN_FILES:-2}"
 case "$MIN_FILES" in ''|*[!0-9]*) MIN_FILES=2 ;; esac
 COMPS_FILE="$WORK/comps.json"

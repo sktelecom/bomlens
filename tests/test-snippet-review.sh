@@ -881,6 +881,42 @@ python3 "$TOOL" state "$TMP/eq.json" --decisions "$TMP/eq-extra.json" 2>/dev/nul
 python3 "$TOOL" apply-bom "$TMP/later-bom.json" "$TMP/raw.json" "$TMP/eq-long.json" >/dev/null 2>&1; [ $? = 2 ] \
     && pass "apply-bom does not apply a decision whose reason is over its limit" || fail "apply-bom took an over-long reason"
 
+# ---- files every project gets from its build tools ---------------------------------------
+cat > "$TMP/bt-raw.json" <<'JSON'
+{"build-aux/compile":[{"id":"file","matched":"100%","lines":"all","purl":["pkg:github/acme/lldpd"],"component":"lldpd","version":"1.0","licenses":[{"name":"ISC"}],"file_hash":"b1"}],
+ "build-aux/depcomp":[{"id":"file","matched":"100%","lines":"all","purl":["pkg:github/acme/lldpd"],"component":"lldpd","version":"1.0","licenses":[{"name":"ISC"}],"file_hash":"b2"}],
+ "po/Makevars":[{"id":"snippet","matched":"90%","lines":"1-60","purl":["pkg:github/acme/gtx"],"component":"gtx","version":"1","licenses":[{"name":"MIT"}],"file_hash":"b3"}],
+ "src/Makevars":[{"id":"snippet","matched":"90%","lines":"1-60","purl":["pkg:github/acme/ownmk"],"component":"ownmk","version":"1","licenses":[{"name":"MIT"}],"file_hash":"b4"}],
+ "COPYING":[{"id":"file","matched":"100%","lines":"all","purl":["pkg:github/acme/gplholder"],"component":"gplholder","version":"1","licenses":[{"name":"GPL-2.0-only"}],"file_hash":"b5"}],
+ "lib/strlcpy.c":[{"id":"file","matched":"100%","lines":"all","purl":["pkg:github/acme/openntpd"],"component":"openntpd","version":"5.9","licenses":[{"name":"ISC"}],"file_hash":"b6"}],
+ "lib/strlcat.c":[{"id":"file","matched":"100%","lines":"all","purl":["pkg:github/acme/openntpd"],"component":"openntpd","version":"5.9","licenses":[{"name":"ISC"}],"file_hash":"b7"}]}
+JSON
+# drop-build-files runs once at scan time; the review then reads the result as it is.
+cp "$TMP/bt-raw.json" "$TMP/bt-drop.json"
+[ "$(python3 "$TOOL" drop-build-files "$TMP/bt-drop.json")" = 4 ] && [ "$(jq -r 'keys | join(",")' "$TMP/bt-drop.json")" = "lib/strlcat.c,lib/strlcpy.c,src/Makevars" ] \
+    && pass "drop-build-files takes the build-tool files out of the raw result, says how many" || fail "drop-build-files" "$(jq -r 'keys | join(",")' "$TMP/bt-drop.json")"
+ls "$TMP"/bt-drop.json.part >/dev/null 2>&1 && fail "drop-build-files left a temporary file"
+python3 "$TOOL" index "$TMP/bt-drop.json" | jq -e '([.items[].name] | sort) == ["openntpd", "ownmk"]' >/dev/null 2>&1 \
+    && pass "the review of a filtered result offers no build-tool match" || fail "review of the filtered result" "$(python3 "$TOOL" index "$TMP/bt-drop.json" | jq -c '[.items[].name]')"
+# A result written before the filter existed is read as it is, so its decisions keep working.
+python3 "$TOOL" index "$TMP/bt-raw.json" | jq -e '[.items[].name] | index("lldpd") != null' >/dev/null 2>&1 \
+    && pass "an old unfiltered result still offers its build-tool matches" || fail "old result filtered on read"
+cat > "$TMP/bt-raw2.json" <<'JSON'
+{"build-aux/compile":[{"id":"file","matched":"100%","lines":"all","purl":["pkg:github/acme/lldpd"],"component":"lldpd","version":"1.0","licenses":[{"name":"ISC"}],"file_hash":"b1"}],
+ "build-aux/install-sh":[{"id":"file","matched":"100%","lines":"all","purl":["pkg:github/acme/pinned"],"component":"pinned","version":"1.0","licenses":[{"name":"MIT"}],"file_hash":"c1","source_hash":"c1"}],
+ "src/p.c":[{"id":"file","matched":"100%","lines":"all","purl":["pkg:github/acme/pinned"],"component":"pinned","version":"1.0","licenses":[{"name":"MIT"}],"file_hash":"c2","source_hash":"c2"}]}
+JSON
+cat > "$TMP/bt-decisions.json" <<'JSON'
+[{"component":"pkg:github/acme/lldpd","decision":"coincidence","reason":"x"},
+ {"component":"pkg:github/acme/pinned","decision":"ours","reason":"x","files":[{"key":"c1:all"},{"key":"c2:all"}]}]
+JSON
+echo '{"version":1,"components":[{"name":"lldpd","properties":[{"name":"bomlens:identifiedBy","value":"scanoss"}]},{"name":"pinned","properties":[{"name":"bomlens:identifiedBy","value":"scanoss"}]}]}' > "$TMP/bt-bom.json"
+python3 "$TOOL" apply-bom "$TMP/bt-bom.json" "$TMP/bt-raw2.json" "$TMP/bt-decisions.json" 2>"$TMP/bt.err" >"$TMP/bt-out.json"; rc=$?
+[ "$rc" = 0 ] && [ "$(tail -1 "$TMP/bt.err" | jq -c '[.decisions, .matched, .leftOut]')" = "[2,2,2]" ] && [ "$(jq '.components | length' "$TMP/bt-out.json")" = 0 ] \
+    && pass "decisions on an old result, one pinned to an install-sh file, still apply as before" || fail "old result with decisions" "$rc $(cat "$TMP/bt.err")"
+python3 "$TOOL" counts "$TMP/bt-raw2.json" --decisions "$TMP/bt-decisions.json" | jq -e '.recheck == 0 and .decided == 2' >/dev/null 2>&1 \
+    && pass "counts and queue agree on an old result with those decisions" || fail "counts on the old result" "$(python3 "$TOOL" counts "$TMP/bt-raw2.json" --decisions "$TMP/bt-decisions.json")"
+
 echo
 echo "snippet review: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

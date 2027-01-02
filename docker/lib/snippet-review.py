@@ -10,6 +10,7 @@ Usage:
   snippet-review.py counts <scan-raw.json> [--decisions file.json]
   snippet-review.py apply <components.json> <scan-raw.json> <decisions.json> [--root <source dir>] [--quiet] > components.json
   snippet-review.py stamp <scan-raw.json> --root <source dir>
+  snippet-review.py drop-build-files <scan-raw.json>    (in place; prints the number of files left out)
   snippet-review.py apply-bom <bom.json> <scan-raw.json> <decisions.json> [--out reviewed-bom.json] [--quiet] > reviewed-bom.json
   snippet-review.py index <scan-raw.json> --root <source dir> [--origin <release sources dir>] [--texts-out texts.json] > review.json
   snippet-review.py texts <scan-raw.json> --root <source dir> [--origin <release sources dir>] > texts.json
@@ -111,6 +112,42 @@ def line_count(lines, whole):
         except ValueError:
             pass
     return total
+
+
+def _load_build_files():
+    """The names in build-tool-files.json, ready to test a path against; None when the list cannot be read."""
+    try:
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "build-tool-files.json"), encoding="utf-8") as fh:
+            d = json.load(fh)
+        return {"names": frozenset(d["names"]), "po": frozenset(d["po_names"]),
+                "patterns": re.compile("(?:" + "|".join(d["patterns"]) + ")"),
+                "licence": re.compile("(?:" + "|".join(d["licence_patterns"]) + ")")}
+    except (OSError, ValueError, KeyError, TypeError, re.error) as exc:
+        print(f"[snippet-review] cannot read build-tool-files.json: {exc}", file=sys.stderr)
+        return None
+
+
+BUILD_FILES = _load_build_files()
+
+
+def is_build_file(path):
+    """True for a file that a build tool copies into every project (or an unchanged GNU licence text): its
+    match says nothing about what a project copied. Used once at scan time (drop-build-files); a result
+    written before that is read as it is."""
+    if not BUILD_FILES or not isinstance(path, str):
+        return False
+    parts = path.replace("\\", "/").split("/")
+    base = parts[-1]
+    return (base in BUILD_FILES["names"] or bool(BUILD_FILES["patterns"].fullmatch(base))
+            or bool(BUILD_FILES["licence"].fullmatch(base)) or (base in BUILD_FILES["po"] and "po" in parts[:-1]))
+
+
+def without_build_files(raw):
+    """(raw result without the files is_build_file names, how many files were left out)."""
+    if not isinstance(raw, dict):
+        return raw, 0
+    kept = {k: v for k, v in raw.items() if not is_build_file(k)}
+    return kept, len(raw) - len(kept)
 
 
 def name_key(m):
@@ -1015,6 +1052,34 @@ def cmd_texts(args):
     return write_review_data(args, "texts")
 
 
+def cmd_drop_build_files(args):
+    """Take the files of build-tool-files.json out of a raw result, in place; prints how many file or snippet
+    matches were left out. Fails, leaving the result as it is, when the list cannot be read or the write fails."""
+    if BUILD_FILES is None:
+        return 1
+    raw = read_raw(args.raw)
+    if raw is None:
+        return 1
+    kept, _ = without_build_files(raw)
+    dropped = sum(1 for k in raw if k not in kept and any(isinstance(m, dict) and m.get("id") in ("file", "snippet")
+                                                           for m in (raw[k] if isinstance(raw[k], list) else [])))
+    if len(kept) != len(raw):
+        tmp = args.raw + ".part"
+        try:
+            with open(tmp, "w", encoding="utf-8") as fh:
+                json.dump(kept, fh)
+            os.replace(tmp, args.raw)
+        except OSError as exc:
+            print(f"[snippet-review] cannot write {args.raw}: {exc}", file=sys.stderr)
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+            return 1
+    print(dropped)
+    return 0
+
+
 def cmd_stamp(args):
     """Write the content keys into the raw result while the sources are at hand, so that decisions made on
     a page built with --root still match when they are applied after the sources are gone."""
@@ -1563,6 +1628,7 @@ def main(argv=None):
     n = sub.add_parser("counts"); n.add_argument("raw"); n.add_argument("--decisions"); n.set_defaults(fn=cmd_counts)
     a = sub.add_parser("apply"); a.add_argument("components"); a.add_argument("raw"); a.add_argument("decisions"); a.add_argument("--root"); a.set_defaults(fn=cmd_apply)
     s = sub.add_parser("stamp"); s.add_argument("raw"); s.add_argument("--root", required=True); s.set_defaults(fn=cmd_stamp)
+    d = sub.add_parser("drop-build-files"); d.add_argument("raw"); d.set_defaults(fn=cmd_drop_build_files)
     b = sub.add_parser("apply-bom"); b.add_argument("bom"); b.add_argument("raw"); b.add_argument("decisions"); b.add_argument("--out"); b.set_defaults(fn=cmd_apply_bom)
 
     for name, fn in (("index", cmd_index), ("texts", cmd_texts)):
