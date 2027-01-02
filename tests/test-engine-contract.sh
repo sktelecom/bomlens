@@ -3573,7 +3573,7 @@ case "$1" in
         {
             echo 'log() { echo "[build-prep] $*"; }'
             echo 'opted_out() { case "$1" in 1|true) return 0 ;; esac; return 1; }'
-            for fn in guard_entry_ok guard_put_back guard_saved_ok guard_paths_out guard_paths guard_snapshot guard_git_tracked guard_restore; do
+            for fn in guard_entry_ok guard_put_back guard_saved_ok guard_paths_out guard_paths guard_dir_remove guard_snapshot guard_git_tracked guard_restore; do
                 awk -v fn="$fn" '$0 ~ "^" fn "\\(\\) +\\{" { i = 1 } i { print } i && $0 == "}" { exit }' "${SL_BUILD_PREP:?}"
             done
         } > "$drv"
@@ -4073,6 +4073,32 @@ if command -v git >/dev/null 2>&1; then
         pass "BOMLENS_KEEP_BUILD_OUTPUT=1 leaves what stage 1 wrote in a git work tree"
     else
         fail "the guard opt-out in a git work tree" "$(head -5 "$GK/s3.log")"
+    fi
+    rm -rf "$GK/src/gradle/wrapper/gradle-wrapper.jar" "$GK/src/docs/generated" "$GK/src"/demo_1.0_* "$GK/src/Cargo.lock"
+    # A record folder that cannot be removed itself (the web UI and
+    # entrypoint.sh mount it at <state>/<key>; here its parent is read-only,
+    # which rmdir meets the same way): its contents go, the folder stays
+    # empty, no rm error is printed, and the restore is done as before.
+    if [ "$(id -u)" != 0 ]; then
+        mkdir -p "$GK/state/k5" "$GK/state/k6"; chmod 555 "$GK/state"
+        gk_stage1 k5 1 > "$GK/s5.log" 2>&1
+        gk_stage1 k6 0 > "$GK/s6.log" 2>&1
+        _k6_left="$(ls -A "$GK/state/k6" | wc -l)"
+        rm -f "$GK/src"/demo_1.0_*
+        gk_restore_only k6 > "$GK/ro6.log"
+        chmod 755 "$GK/state"
+        if [ ! -e "$GK/src/Cargo.lock" ] && [ -f "$GK/src/notes.txt" ] && grep -q 'new ignored paths removed' "$GK/s5.log" \
+           && [ -d "$GK/state/k5" ] && [ -z "$(ls -A "$GK/state/k5")" ] \
+           && [ -d "$GK/state/k6" ] && [ -z "$(ls -A "$GK/state/k6")" ] && [ "$_k6_left" -gt 0 ] \
+           && ! grep -q 'rm: ' "$GK/s5.log" "$GK/s6.log" "$GK/ro6.log" \
+           && grep -q 'the git comparison is skipped' "$GK/ro6.log"; then
+            pass "a record folder that cannot be removed (a mount point) is emptied without an error and the tree is restored"
+        else
+            fail "the restore into a record folder that cannot be removed" "$(cat "$GK/s5.log" "$GK/ro6.log"; ls -A "$GK/state/k5" "$GK/state/k6" 2>&1 | tr '\n' ' ')"
+        fi
+        rm -rf "$GK/state/k5" "$GK/state/k6"
+    else
+        echo "  SKIP: running as root, a read-only parent folder does not stop rmdir"
     fi
 else
     echo "  (skip: no git here for the guard-state git-list checks)"

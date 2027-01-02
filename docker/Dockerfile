@@ -592,6 +592,8 @@ RUN if [ "$SBOM_PDF" = "true" ]; then \
       echo "[build] PDF renderer (weasyprint) skipped (SBOM_PDF=false)"; \
     fi
 
+# build-broker: run-scan takes its build container from the web UI
+# (BOMLENS_BUILD_BROKER, docker/lib/build-broker.sh).
 # Reflects the firmware build flavor. When SBOM_FIRMWARE=true the image bundles GPL
 # tools (cve-bin-tool, ubi_reader); the source-offer label points to the inventory.
 LABEL com.sktelecom.sbom.firmware-tools="${SBOM_FIRMWARE}" \
@@ -601,6 +603,7 @@ LABEL com.sktelecom.sbom.firmware-tools="${SBOM_FIRMWARE}" \
       com.sktelecom.sbom.pdf-tools="${SBOM_PDF}" \
       com.sktelecom.sbom.deep-license-tools="${SBOM_DEEP_LICENSE}" \
       com.sktelecom.sbom.deep-cve-tools="${SBOM_DEEP_CVE}" \
+      com.sktelecom.sbom.build-broker="1" \
       com.sktelecom.sbom.gpl-source-offer="https://github.com/sktelecom/bomlens/blob/main/THIRD_PARTY_LICENSES.md"
 
 COPY entrypoint.sh /usr/local/bin/run-scan

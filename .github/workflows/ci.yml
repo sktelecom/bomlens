@@ -769,7 +769,7 @@ jobs:
             fi
           }
 
-          emit web      '^(docker/web/|docker/Dockerfile|docker/entrypoint\.sh|scripts/bomlens\.sh|tests/test-web-e2e\.sh|tests/test-image-save-parity\.sh|tests/test-source-input-parity\.sh|tests/test-guard-cleanup-docker\.sh|\.github/workflows/heavy-e2e\.yml)'
+          emit web      '^(docker/web/|docker/Dockerfile|docker/entrypoint\.sh|docker/lib/build-broker\.sh|scripts/bomlens\.sh|tests/test-web-e2e\.sh|tests/test-image-save-parity\.sh|tests/test-source-input-parity\.sh|tests/test-source-broker-parity\.sh|tests/test-guard-cleanup-docker\.sh|\.github/workflows/heavy-e2e\.yml)'
           emit frontend '^(docker/web/frontend/|docker/shared/|docker/entrypoint\.sh$|docker/lib/(build-prep|scan-firmware)\.sh$|docker/lib/snippet-review\.py$)'
           emit docs     '(\.md$|^docs/|^docs-site/|^\.github/markdown-link-check-config\.json$|^scripts/check-doc-ci-examples\.sh$)'
           emit examples '^examples/'
