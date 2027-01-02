@@ -396,7 +396,7 @@ UI_MOUNTS=()
 for _arg in "$@"; do
     case "$_arg" in
         --install-match-db|--remove-match-db|--no-match-index|--match-db-from)
-            match_db_prescan "$@" || exit 1
+            match_db_prescan "$@" || exit $?
             break ;;
     esac
 done
